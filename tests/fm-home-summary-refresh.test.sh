@@ -467,6 +467,24 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
   ' >/dev/null || fail "fleet reused a mate sample superseded during the next ledger read"
 [ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the later ledger read"
 
+mv "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/before-legacy-ledger-race.json"
+jq '.counts.holds = "2"' "$TMP_ROOT/before-legacy-ledger-race.json" > "$LOCAL_MATE/state/home-summary.json"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "captain_decision"
+      and .provenance.summary_source == "local-ledger" and .counts.holds == "2")
+  ' >/dev/null || fail "durable-only validation rejected a baseline local ledger"
+PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
+  FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate"
+      and .current == {state:"unknown",reason:"task generation changed during snapshot"}
+      and .provenance.selected == "unknown" and .reconcile_inventory == null
+      and .holds == [] and .queued == [] and .landed == [])
+    and any(.secondmate_current.records[]; .id == "zz-later-mate" and .current.state == "captain_decision")
+  ' >/dev/null || fail "late generation downgrade projected unusable inventory from a baseline ledger"
+[ ! -e "$resampled_meta" ] || fail "the mate did not launch during the baseline ledger race"
+mv "$TMP_ROOT/before-legacy-ledger-race.json" "$LOCAL_MATE/state/home-summary.json"
+
 mv "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/before-fallback-race.json"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
 local_parent_snapshot | jq -e '
@@ -766,8 +784,17 @@ chmod +x "$FAKEBIN/zellij"
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fixture-zellij:7" \
   "backend=zellij" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
 for tab in fm-local-mate unrelated-task; do
-  expected_exists=false
-  if [ "$tab" = fm-local-mate ]; then expected_exists=true; fi
+  case "$tab" in
+    fm-local-mate)
+      expected_exists=true
+      expected_detail='no current-state source available (endpoint present, agent unverified)' ;;
+    *)
+      expected_exists=false
+      expected_detail='backend unreachable (zellij endpoint state unverified)' ;;
+  esac
+  mate_state=$(FM_TEST_ZELLIJ_TAB="$tab" read_local_mate)
+  [ "$mate_state" = "state: unknown · source: none · $expected_detail" ] \
+    || fail "the standalone read did not respect label-bound Zellij presence"
   FM_TEST_ZELLIJ_TAB="$tab" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
     || fail "the Zellij endpoint blocked summary publication"
   jq -e --argjson exists "$expected_exists" '
@@ -901,6 +928,13 @@ printf '%s\0' /fixture/codex-aarch64-apple-darwin-helper > "$LOCAL_PROC/1008/cmd
 FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a similarly named process did not publish"
 assert_local_parent_unverified "tmux process with truncated Codex name and unrelated argv0"
+FM_TEST_META_HARNESS=exec record_local_mate "worktree=$LOCAL_MATE"
+mate_state=$(FM_TEST_MATE_PID=1000 read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \
+  || fail "the standalone read attributed raw launch liveness to a shell supervisor"
+FM_TEST_MATE_PID=1000 publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "raw tmux launch prevented summary publication"
+assert_local_parent_unverified "raw tmux launch with a shell supervisor"
 while read -r harness command verdict; do
   fm_test_record_proc "$LOCAL_PROC" 1010 "${command##*/}" "$LOCAL_MATE"
   printf '%s\0' "$command" > "$LOCAL_PROC/1010/cmdline"

@@ -1488,9 +1488,9 @@ SNAPSHOT_COLLECT_DIR=
 SNAPSHOT_CACHE_AVAILABLE=0
 SNAPSHOT_COLLECTION_TIMED_OUT=0
 
-summary_file_read() {  # <file> <expected-home> <output-file> [durable]
+summary_file_read() {  # <file> <expected-home> <output-file>
   local summary
-  summary=$(fm_home_summary_read "$1" "$2" "${4:-}" 2>/dev/null) || return 1
+  summary=$(fm_home_summary_read "$1" "$2" 2>/dev/null) || return 1
   printf '%s\n' "$summary" > "$3"
 }
 
@@ -2027,7 +2027,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         else
           reason="structured home ledger is missing, unreadable, or invalid and no valid cached copy is available"
         fi
-      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file" durable; then
+      elif summary_file_read "$home/state/home-summary.json" "$home" "$summary_file"; then
         summary_source='local-ledger'
       elif summary_file_oversized "$home/state/home-summary.json"; then
         reason="structured home ledger exceeded byte limit"
@@ -2041,8 +2041,12 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     fi
     if [ -z "$reason" ] && [ "$remote" = false ] \
       && { [ -n "$sampled_spawn_gen" ] || jq -e '.endpoint.target != null' <<< "$task" >/dev/null; }; then
-      reason="structured home ledger has no receipt bound to the current launch"
-      summary_historical=true
+      if jq -e "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS"' durable_inventory_valid' "$summary_file" >/dev/null 2>&1; then
+        reason="structured home ledger has no receipt bound to the current launch"
+        summary_historical=true
+      else
+        reason="structured home ledger is missing, unreadable, or invalid"
+      fi
     fi
     if [ -z "$reason" ] || [ "$summary_historical" = true ]; then
       summary_sampled=true
@@ -2175,10 +2179,16 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
   no_activities=$(bounded_parent_activities_json "") || return 1
-  jq --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" --argjson no_activities "$no_activities" "$FM_SECONDMATE_DURABLE_JQ_DEFS"'
+  jq --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" --argjson no_activities "$no_activities" \
+    "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS"'
     ($changed | split("\n")) as $ids
     | .records |= map(if .remote == false and (.id as $id | $ids | index($id) != null) then
         .current = {state:"unknown",reason:"task generation changed during snapshot"}
+        | if .provenance.summary_source == "local-ledger" and (durable_inventory_valid | not) then
+            .provenance = {selected:"unknown",structured_home:.home,parent_event_role:"fallback-only-not-current"}
+            | .freshness += {status:"unknown",age_seconds:null}
+            | . + {invalidity:null,decisions_open:[],holds:[],queued:[],landed:[],counts:{},omitted:[]}
+          else . end
         | retain_durable_inventory
         | .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
                            open_decisions:[],activity_scan:$no_activities}

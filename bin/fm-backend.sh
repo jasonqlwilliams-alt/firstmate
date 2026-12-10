@@ -1395,8 +1395,19 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
   [ "$(fm_backend_meta_exact_value "$meta" kind)" = secondmate ] \
     && [ -z "$(fm_meta_get "$meta" remote_host)" ] || { printf 'unverified'; return 0; }
   backend=$(fm_backend_of_meta "$meta")
-  case "$backend" in tmux|herdr) ;; *) printf 'unverified'; return 0 ;; esac
   target=$(fm_backend_meta_exact_value "$meta" window) || { printf 'unverified'; return 0; }
+  case "$backend" in
+    zellij)
+      if fm_backend_target_exists zellij "$target" "fm-$id"; then
+        printf 'present'
+      else
+        printf 'unverified'
+      fi
+      return 0
+      ;;
+    tmux|herdr) ;;
+    *) printf 'unverified'; return 0 ;;
+  esac
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
     tmux)
