@@ -70,7 +70,7 @@
 #     useful return-channel supervision data; remote secondmates use "unknown"
 #     without a probe, and other tasks use "not_checked".
 #   scout_reports[]: present data/<id>/report.md pointers.
-#   main_inventory: {valid,reason,orphan_in_flight[],unowned_current[],unstructured_current_count} -
+#   main_inventory: {valid,reason,orphan_in_flight[],unowned_current[],refused_metadata[],unstructured_current_count} -
 #     main-home current-inventory checks shared with secondmate_home_summary_json
 #     (orphan structured in-flight ids with no worker or registered custom check,
 #     unowned non-held child metadata, and unstructured
@@ -611,23 +611,6 @@ snapshot_wait_current_reads() {  # <pid>...
   return "$rc"
 }
 
-snapshot_capture_status() {  # <source> <destination>
-  local source=$1 destination=$2
-  [ ! -L "$source" ] && [ -f "$source" ] && [ -r "$source" ] || return 0
-  perl -MErrno=ENOENT,ELOOP,EACCES -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK -MFile::Copy=copy -e '
-    my ($source, $destination) = @ARGV;
-    my $file;
-    unless (sysopen($file, $source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)) {
-      exit 0 if $! == ENOENT || $! == ELOOP || $! == EACCES;
-      die "cannot open status capture: $!";
-    }
-    my @facts = stat($file) or die "cannot stat status capture: $!";
-    exit 0 unless -f _;
-    copy($file, $destination) or die "cannot copy status capture: $!";
-    utime($facts[8], $facts[9], $destination) or die "cannot preserve status capture timestamp: $!";
-  ' "$source" "$destination"
-}
-
 snapshot_mark_optional_present() {  # <source> <destination>
   local source=$1 destination=$2
   [ -f "$source" ] || return 0
@@ -673,7 +656,7 @@ prefetch_task_observations() {  # <meta> <id>
 
   snapshot_task_generation_is_current "$meta" "$id" || generation_current=0
   if [ "$generation_current" = 1 ]; then
-    snapshot_capture_status "$status_log" "$status_capture" || current_rc=1
+    status_capture_file "$status_log" "$status_capture" || current_rc=1
     snapshot_mark_optional_present "$report_path" "$report_capture" || current_rc=1
   fi
 
@@ -1109,11 +1092,12 @@ registered_check_ids_json() {  # <backlog-json-file>
 
 # Main-home inventory shares the home summary's orphan checks. Metadata remains
 # the sole source of workers; pending teardown is disclosed as unavailable.
-main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json>
+main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json> <secondmate-current-json-file>
   jq -n \
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
     --argjson checks "$3" \
+    --slurpfile secondmates "$4" \
     --slurpfile tasks "$2" '
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
@@ -1138,13 +1122,21 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-che
          | select(held_child($backlog) | not)
          | select(.id as $id | [$owned_in_flight[].id] | index($id) | not)
          | .id ]) as $unowned_children
+    | ([ $tasks[]
+         | select(.kind == null)
+         | .id as $id
+         | select(any($owned_in_flight[]; .id == $id) | not)
+         | select(any($secondmates[0].registry.records[]?; .id == $id) | not)
+         | $id ]) as $refused_metadata
     | (($unstructured_current | length) == 0
        and ($orphan_in_flight | length) == 0
        and ($unowned_children | length) == 0
+       and ($refused_metadata | length) == 0
        and ($pending | length) == 0) as $valid
     | (if ($unstructured_current | length) > 0 then "unstructured current backlog row"
        elif ($orphan_in_flight | length) > 0 then "in-flight backlog item has no child metadata"
        elif ($unowned_children | length) > 0 then "live child state has no in-flight backlog item"
+       elif ($refused_metadata | length) > 0 then "task metadata is not a regular file: " + ($refused_metadata | join(", "))
        elif ($pending | length) > 0 then "task teardown pending: " + ($pending | join(", "))
        else null end) as $reason
     | {
@@ -1152,6 +1144,7 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-che
         reason:$reason,
         orphan_in_flight:$orphan_in_flight,
         unowned_current:$unowned_children,
+        refused_metadata:$refused_metadata,
         unstructured_current_count:($unstructured_current | length)
       }'
 }
@@ -2330,10 +2323,10 @@ fi
 
 scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
-main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" > "$MAIN_INVENTORY_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
   || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
+main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$SECONDMATE_CURRENT_JSON_FILE" \
+  > "$MAIN_INVENTORY_JSON_FILE" || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 snapshot_revalidate_secondmates "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
   || { echo "fm-fleet-snapshot: secondmate generation validation failed" >&2; exit 1; }
 secondmate_landed_from_current_json "$SECONDMATE_CURRENT_JSON_FILE" "$SECONDMATE_LANDED_JSON_FILE" \

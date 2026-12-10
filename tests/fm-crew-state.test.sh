@@ -681,14 +681,13 @@ test_herdr_socket_event_requires_current_daemon_evidence() {
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: connection refused" \
     "a later note cannot hide a confirmed outage for an open blocker"
-  printf '%s\n' 'blocked [key=pipeline]: no-mistakes daemon: daemon is not running' \
-    >> "$d/state/feat-herdr-socket.status"
+  printf '%s\n' 'blocked: daemon is not running' > "$d/state/feat-herdr-socket.status"
   out=$(run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "the canonical diagnostic still requires current confirmation"
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
-  assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: daemon is not running" \
+  assert_contains "$out" "state: blocked · source: status-log · daemon is not running" \
     "the canonical daemon-down diagnostic is reported when confirmed"
-  printf '%s\n' 'resolved [key=pipeline]: daemon recovered' >> "$d/state/feat-herdr-socket.status"
+  printf '%s\n' 'resolved: daemon recovered' >> "$d/state/feat-herdr-socket.status"
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "a resolved pipeline blocker cannot override an attributed run"
   printf '%s\n' 'blocked [key=container]: Docker daemon connection refused while running no-mistakes' \
@@ -1848,6 +1847,31 @@ test_no_run_idle_pane_uses_log() {
   local out; out=$(run_crew_state "$d" feat-i)
   assert_contains "$out" "state: parked" "needs-decision log -> parked"
   assert_contains "$out" "source: status-log" "idle pane -> status-log source"
+  local real_perl real_grep
+  real_perl=$(command -v perl)
+  real_grep=$(command -v grep)
+  printf 'blocked: foreign status note\n' > "$d/foreign.status"
+  cat > "$d/fakebin/replace-status" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = "$FM_TEST_STATUS_SOURCE" ] && [ ! -L "$arg" ]; then
+    mv "$arg" "$arg.original" && ln -s "$FM_TEST_FOREIGN_STATUS" "$arg" || exit 1
+    break
+  fi
+done
+case "${0##*/}" in
+  grep) exec "$FM_TEST_REAL_GREP" "$@" ;;
+  perl) exec "$FM_TEST_REAL_PERL" "$@" ;;
+esac
+SH
+  chmod +x "$d/fakebin/replace-status"
+  ln -s replace-status "$d/fakebin/grep"
+  ln -s replace-status "$d/fakebin/perl"
+  out=$(FM_TEST_STATUS_SOURCE="$d/state/feat-i.status" FM_TEST_FOREIGN_STATUS="$d/foreign.status" \
+    FM_TEST_REAL_PERL="$real_perl" FM_TEST_REAL_GREP="$real_grep" run_crew_state "$d" feat-i)
+  [ -L "$d/state/feat-i.status" ] || fail "the standalone status path was not replaced during capture"
+  assert_contains "$out" "state: unknown · source: none" "refusing the replacement leaves no status fallback"
+  assert_not_contains "$out" "foreign status note" "a replacement symlink cannot supply the latest status event"
   pass "no run + idle pane uses the status-log verb"
 }
 

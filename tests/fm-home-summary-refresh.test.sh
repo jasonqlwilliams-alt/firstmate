@@ -717,6 +717,7 @@ FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" local_parent_snapshot | jq
       and .current.reason == "task metadata is not a regular file" and .active_children == [] and .endpoints == []
       and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason)
     and .main_inventory.valid and .main_inventory.unowned_current == []
+    and .main_inventory.refused_metadata == []
   ' >/dev/null || fail "Fleet lost the unavailable task or followed symlinked metadata"
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
@@ -754,6 +755,7 @@ local_parent_snapshot | jq -e '
   any(.tasks[]; .id == "refused-worker" and .kind == null and .current_state.state == "unknown")
   and (.main_inventory.valid | not)
   and .main_inventory.orphan_in_flight == ["refused-worker"]
+  and .main_inventory.refused_metadata == []
 ' >/dev/null || fail "refused worker metadata covered an in-flight inventory gap"
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
@@ -766,6 +768,27 @@ publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "refused worker metad
 jq -e '(.valid | not) and .invalidity == {kind:"orphan_in_flight",ids:["refused-worker"]}
   and any(.endpoints[]; .id == "refused-worker" and .state == "unknown" and .endpoint.exists == null)' \
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the writer treated refused worker metadata as usable"
+sed '/^- \[ \] refused-worker /d' "$LOCAL_PARENT/data/backlog.md" > "$TMP_ROOT/no-refused-worker-backlog"
+mv "$TMP_ROOT/no-refused-worker-backlog" "$LOCAL_PARENT/data/backlog.md"
+local_parent_snapshot | jq -e '
+  (.main_inventory.valid | not)
+  and .main_inventory.refused_metadata == ["refused-worker"]
+  and .main_inventory.orphan_in_flight == [] and .main_inventory.unowned_current == []
+  and any(.tasks[]; .id == "refused-worker" and .kind == null and .endpoint.exists == null)
+' >/dev/null || fail "Fleet omitted refused metadata without an in-flight owner"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+  "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+    all(.in_flight[]; .id != "refused-worker")
+    and any(.unhealthy_endpoints[]; .id == "refused-worker" and .exists == null and .agent == "unknown"
+      and .reason == "task metadata is not a regular file")
+    and any(.gates[]; .id == "(main-inventory)" and (.title | contains("refused-worker")))
+  ' >/dev/null || fail "Bearings hid the unresolved metadata diagnostic or invented a live worker"
+publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "unowned refused metadata prevented summary publication"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and (.invalidity.ids | index("refused-worker") != null)
+  and any(.endpoints[]; .id == "refused-worker" and .state == "unknown" and .endpoint.exists == null)' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the writer lost the refused child invalidity"
 unlink "$LOCAL_PARENT/state/refused-worker.meta"
 mv "$TMP_ROOT/before-refused-worker-backlog" "$LOCAL_PARENT/data/backlog.md"
 
@@ -1348,13 +1371,13 @@ jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:[
 active_run_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=package]: waiting for the package' \
-  'blocked [key=pipeline]: no-mistakes daemon: daemon is not running' > "$rendered_home/state/ledger-task.status"
+  'blocked [key=pipeline]: daemon is not running' > "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
     and .hints.pending_decision and .hints.blocked_event
     and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
       [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"]]
-    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon: daemon is not running")
+    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: daemon is not running")
 ' >/dev/null || fail "reconciling a historical socket event lost unrelated keys or the source event"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
   FM_TEST_DAEMON_PROBE_MARK="$TMP_ROOT/daemon-confirmation-started" run_rendered_fixture "$WRITER" \
@@ -1381,7 +1404,7 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --js
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish during a confirmed outage"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .active_children == []
-  and any(.holds[]; .id == "ledger-task" and (.reason | contains("no-mistakes daemon: daemon is not running")))
+  and any(.holds[]; .id == "ledger-task" and (.reason | contains("daemon is not running")))
   and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")
   and [.decisions_open[] | select(.id == "ledger-task") | .key] == ["release","package","pipeline","container"]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
@@ -1442,6 +1465,23 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == [] and .decisi
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "the writer published evidence from a foreign status log"
 unlink "$rendered_home/state/ledger-task.status"
+
+no_status_capture_bin="$TMP_ROOT/no-status-capture-bin"
+mkdir "$no_status_capture_bin"
+printf '#!/bin/sh\nexit 127\n' > "$no_status_capture_bin/perl"
+chmod +x "$no_status_capture_bin/perl"
+printf 'blocked [key=pipeline]: daemon is not running\n' > "$rendered_home/state/ledger-task.status"
+PATH="$no_status_capture_bin:$PATH" FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 \
+  run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+    any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+      and (.paths.status_log.present | not) and .hints.open_decisions == [])
+  ' >/dev/null || fail "an unavailable status capture masked the independently attributed run"
+PATH="$no_status_capture_bin:$PATH" FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 \
+  run_rendered_fixture "$WRITER" || fail "unavailable status capture prevented publication"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .decisions_open == [] and .holds == []
+  and any(.active_children[]; .id == "ledger-task" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "publication lost independent evidence when status capture was unavailable"
 
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
   "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"

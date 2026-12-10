@@ -478,9 +478,13 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | ([$main_workers[].id]) as $live_ids
   | ([$main_workers[] | select(.current_state.state == "working") | .id]) as $working_ids
   | ($live_ids + $done_ids) as $rel_ids
+  | (.main_inventory.refused_metadata // []) as $refused_metadata
   | ([ .tasks[]
-       | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
-       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive} ]
+       | .id as $id
+       | ($refused_metadata | index($id) != null) as $refused
+       | select($refused or .endpoint.exists == false or .endpoint.agent_alive == "dead")
+       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive}
+         + (if $refused then {reason:.current_state.detail} else {} end) ]
      + [ (.secondmate_current.records // [])[] as $m | $m.endpoints[]?
          | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
          | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),exists:.endpoint.exists,agent:.endpoint.agent_alive} ]) as $unhealthy_all

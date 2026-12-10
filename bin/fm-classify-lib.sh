@@ -173,6 +173,7 @@ status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
   note=${fields#*$'\t'}
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
+    'daemon is not running') printf '%s' "$note"; return ;;
     'no-mistakes daemon '*) lowered=${lowered#'no-mistakes daemon '} ;;
     'no-mistakes daemon:'*)
       lowered=${lowered#'no-mistakes daemon:'}
@@ -589,6 +590,20 @@ status_open_decisions() {  # <status-file> [with-outage-history]
     printf '%s\n' "$outage_history"
   fi
   printf '%s' "$open"
+}
+
+status_capture_file() {  # <source> <private-destination>
+  local source=$1 destination=$2
+  [ ! -L "$source" ] && [ -f "$source" ] && [ -r "$source" ] || return 0
+  command -v perl >/dev/null 2>&1 || return 0
+  perl -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK -MFile::Copy=copy -e '
+    my ($source, $destination) = @ARGV;
+    sysopen(my $file, $source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 0;
+    my @facts = stat($file) or exit 0;
+    exit 0 unless -f _;
+    copy($file, $destination) or exit 1;
+    utime($facts[8], $facts[9], $destination) or exit 1;
+  ' "$source" "$destination" 2>/dev/null || rm -f -- "$destination"
 }
 
 # 0 when <key> has a record in a folded "<key>\t<verb>\t<note>" open set.
