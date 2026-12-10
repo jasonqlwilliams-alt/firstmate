@@ -681,6 +681,13 @@ test_herdr_socket_event_requires_current_daemon_evidence() {
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: connection refused" \
     "a later note cannot hide a confirmed outage for an open blocker"
+  printf '%s\n' 'blocked [key=pipeline]: no-mistakes daemon: daemon is not running' \
+    >> "$d/state/feat-herdr-socket.status"
+  out=$(run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "the canonical diagnostic still requires current confirmation"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: daemon is not running" \
+    "the canonical daemon-down diagnostic is reported when confirmed"
   printf '%s\n' 'resolved [key=pipeline]: daemon recovered' >> "$d/state/feat-herdr-socket.status"
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "a resolved pipeline blocker cannot override an attributed run"

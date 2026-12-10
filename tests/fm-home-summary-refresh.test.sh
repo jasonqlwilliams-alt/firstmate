@@ -1348,13 +1348,13 @@ jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:[
 active_run_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=package]: waiting for the package' \
-  'blocked [key=pipeline]: no-mistakes daemon: connection refused' > "$rendered_home/state/ledger-task.status"
+  'blocked [key=pipeline]: no-mistakes daemon: daemon is not running' > "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
     and .hints.pending_decision and .hints.blocked_event
     and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
       [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"]]
-    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon: connection refused")
+    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon: daemon is not running")
 ' >/dev/null || fail "reconciling a historical socket event lost unrelated keys or the source event"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
   FM_TEST_DAEMON_PROBE_MARK="$TMP_ROOT/daemon-confirmation-started" run_rendered_fixture "$WRITER" \
@@ -1381,7 +1381,7 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --js
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish during a confirmed outage"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .active_children == []
-  and any(.holds[]; .id == "ledger-task" and (.reason | contains("no-mistakes daemon: connection refused")))
+  and any(.holds[]; .id == "ledger-task" and (.reason | contains("no-mistakes daemon: daemon is not running")))
   and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")
   and [.decisions_open[] | select(.id == "ledger-task") | .key] == ["release","package","pipeline","container"]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
@@ -1397,17 +1397,26 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "resolving the pipeline key lost the attributed run or unrelated open decisions"
 
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS=completed \
+  run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+    any(.tasks[]; .id == "ledger-task" and .current_state.state == "done" and .current_state.source == "run-step"
+      and [.hints.open_decisions[].key] == ["release","package","container"])
+  ' >/dev/null || fail "completion after outage resolution lost unrelated decision keys"
+
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=container]: Docker daemon connection refused' > "$rendered_home/state/ledger-task.status"
-for run_status in completed failed; do
+for run_status in running completed failed; do
   expected_state=$run_status
-  [ "$run_status" != completed ] || expected_state=done
+  case "$run_status" in
+    running) expected_state=working ;;
+    completed) expected_state=done ;;
+  esac
   FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS="$run_status" \
     run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg state "$expected_state" '
       any(.tasks[]; .id == "ledger-task" and .current_state.state == $state and .current_state.source == "run-step"
         and .hints.open_decisions == [] and (.hints.pending_decision | not) and (.hints.blocked_event | not)
         and .paths.status_log.last_event.raw == "blocked [key=container]: Docker daemon connection refused")
-    ' >/dev/null || fail "an unrelated terminal Herdr run retained stale decisions or lost the status event"
+    ' >/dev/null || fail "a Herdr run without outage history retained stale decisions or lost the status event"
 done
 
 printf '%s\n' 'blocked [key=pipeline]: no-mistakes daemon: connection refused' \
@@ -1417,6 +1426,22 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS=completed \
     any(.tasks[]; .id == "ledger-task" and .current_state.state == "done" and .current_state.source == "run-step"
       and [.hints.open_decisions[].key] == ["release","container"])
   ' >/dev/null || fail "a terminal run with a superseded socket blocker lost unrelated open keys"
+
+mv "$rendered_home/state/ledger-task.status" "$TMP_ROOT/foreign-status"
+printf '%s\n' 'note: other home event' >> "$TMP_ROOT/foreign-status"
+ln -s "$TMP_ROOT/foreign-status" "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+    any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+      and (.paths.status_log.present | not) and .paths.status_log.last_event.raw == ""
+      and .hints.open_decisions == [])
+  ' >/dev/null || fail "Fleet attributed a foreign status log to the task"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
+  || fail "the writer failed when the status log was refused"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == [] and .decisions_open == []
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "the writer published evidence from a foreign status log"
+unlink "$rendered_home/state/ledger-task.status"
 
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
   "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"

@@ -180,7 +180,7 @@ status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
     *) return 1 ;;
   esac
   case "$lowered" in
-    'connection refused'*|'connections refused'*|'socket connection refused'*|\
+    'daemon is not running'|'connection refused'*|'connections refused'*|'socket connection refused'*|\
     'socket refused connection'*|'socket refuses connection'*|'socket refusing connection'*|\
     'socket missing'*|'socket is missing'*|'missing socket'*) printf '%s' "$note" ;;
     *) return 1 ;;
@@ -569,15 +569,25 @@ _fm_decision_fold_line() {  # <open-set> <status-line> <resolve-verb> <held-verb
 # before any read - a cheap builtin, unlike fm_wake_latest_event's O_NOFOLLOW
 # subprocess read, which exists for that function's much narrower payload-driven
 # path resolution rather than this directory-local glob.
-status_open_decisions() {  # <status-file>
-  local f=$1 line resolve held open=''
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+status_open_decisions() {  # <status-file> [with-outage-history]
+  local f=$1 mode=${2:-} line resolve held open='' outage_history=no opening
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
-  while IFS= read -r line || [ -n "$line" ]; do
-    _fm_decision_may_transition "$line" "$resolve" "$held" || continue
-    open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held")
-  done < "$f"
+  if [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      _fm_decision_may_transition "$line" "$resolve" "$held" || continue
+      open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held")
+      if [ "$mode:$outage_history" = with-outage-history:no ]; then
+        opening=${open%$'\n'}
+        if status_no_mistakes_socket_blocker_note "${opening##*$'\n'}" >/dev/null; then
+          outage_history=yes
+        fi
+      fi
+    done < "$f"
+  fi
+  if [ "$mode" = with-outage-history ]; then
+    printf '%s\n' "$outage_history"
+  fi
   printf '%s' "$open"
 }
 

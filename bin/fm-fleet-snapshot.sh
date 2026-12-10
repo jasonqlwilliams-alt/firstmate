@@ -611,16 +611,21 @@ snapshot_wait_current_reads() {  # <pid>...
   return "$rc"
 }
 
-snapshot_capture_optional() {  # <source> <destination>
+snapshot_capture_status() {  # <source> <destination>
   local source=$1 destination=$2
-  [ -f "$source" ] || return 0
-  cp -p -- "$source" "$destination" && return 0
-  # Teardown may remove an optional observation after the existence check.
-  if [ ! -e "$source" ]; then
-    rm -f -- "$destination"
-    return 0
-  fi
-  return 1
+  [ ! -L "$source" ] && [ -f "$source" ] && [ -r "$source" ] || return 0
+  perl -MErrno=ENOENT,ELOOP,EACCES -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK -MFile::Copy=copy -e '
+    my ($source, $destination) = @ARGV;
+    my $file;
+    unless (sysopen($file, $source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)) {
+      exit 0 if $! == ENOENT || $! == ELOOP || $! == EACCES;
+      die "cannot open status capture: $!";
+    }
+    my @facts = stat($file) or die "cannot stat status capture: $!";
+    exit 0 unless -f _;
+    copy($file, $destination) or die "cannot copy status capture: $!";
+    utime($facts[8], $facts[9], $destination) or die "cannot preserve status capture timestamp: $!";
+  ' "$source" "$destination"
 }
 
 snapshot_mark_optional_present() {  # <source> <destination>
@@ -668,7 +673,7 @@ prefetch_task_observations() {  # <meta> <id>
 
   snapshot_task_generation_is_current "$meta" "$id" || generation_current=0
   if [ "$generation_current" = 1 ]; then
-    snapshot_capture_optional "$status_log" "$status_capture" || current_rc=1
+    snapshot_capture_status "$status_log" "$status_capture" || current_rc=1
     snapshot_mark_optional_present "$report_path" "$report_capture" || current_rc=1
   fi
 
@@ -822,7 +827,7 @@ task_json_one() {  # <captured-meta>
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source current_detail pending_decision blocked_event report_present=0 pr_from_status
   local cancelled_pr_awaiting_merge=false
-  local open_decisions_tsv open_decisions_json retained_decisions_tsv decision
+  local open_decisions_tsv open_decisions_json outage_history=no decision
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -900,26 +905,25 @@ task_json_one() {  # <captured-meta>
   # never clear another concern's keyed decision. A parked/blocked state, or a
   # non-authoritative status-log/none read on a still-live task, keeps the fold's
   # open decision surfacing.
-  open_decisions_tsv=$(status_open_decisions "$status_log")
+  if [ "$kind" != secondmate ] && [ "$backend:$current_source" = herdr:run-step ]; then
+    open_decisions_tsv=$(status_open_decisions "$status_log" with-outage-history)
+    outage_history=${open_decisions_tsv%%$'\n'*}
+    open_decisions_tsv=${open_decisions_tsv#"$outage_history"}
+    open_decisions_tsv=${open_decisions_tsv#$'\n'}
+  else
+    open_decisions_tsv=$(status_open_decisions "$status_log")
+  fi
   if [ "$kind" != secondmate ]; then
-    case "$backend:$current_source:$current_state" in
-      herdr:run-step:*)
-        retained_decisions_tsv=$(
+    case "$backend:$current_source:$outage_history:$current_state" in
+      herdr:run-step:yes:*)
+        open_decisions_tsv=$(
           while IFS= read -r decision; do
             status_no_mistakes_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
           done <<< "$open_decisions_tsv"
         )
-        case "$current_state" in
-          done|failed)
-            if [ "$retained_decisions_tsv" = "$open_decisions_tsv" ]; then
-              retained_decisions_tsv=
-            fi
-            ;;
-        esac
-        open_decisions_tsv=$retained_decisions_tsv
         ;;
-      herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
-      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
+      herdr:pane:*:unknown|*:*:*:parked|*:*:*:blocked) ;;
+      *:run-step:*:*|*:pane:*:*|*:*:*:done|*:*:*:failed) open_decisions_tsv= ;;
     esac
   fi
   open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
