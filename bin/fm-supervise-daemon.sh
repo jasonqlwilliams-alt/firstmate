@@ -765,11 +765,8 @@ pane_input_pending() {  # <target> [backend]
   [ "$(fm_backend_composer_state "$backend" "$target" 2>/dev/null)" != empty ]
 }
 
-# stale_window_is_busy: 0 when the task is PROVABLY working through the
-# semantic busy-state contract (bin/fm-busy-lib.sh), 1 when it is not, and 2
-# when the endpoint could not be read at all. Only an exact busy verdict is
-# working: unknown semantic state never becomes busy and never becomes a
-# silent idle, so a stale pane whose state cannot be proven surfaces.
+# stale_window_is_busy: 0 for a busy observation under the action policy
+# (bin/fm-busy-lib.sh), 1 for other verdicts, and 2 for an unreadable endpoint.
 stale_window_is_busy() {  # <window> <state> <task>
   local win=$1 state=$2 task=$3 meta backend harness label tail40 verdict
   meta="$state/$task.meta"
@@ -781,7 +778,7 @@ stale_window_is_busy() {  # <window> <state> <task>
     stale_zellij_owner_matches "$win" "$state" "$task" || return 2
   fi
   tail40=$(fm_backend_capture "$backend" "$win" 40 "$label" 2>/dev/null) || return 2
-  verdict=$(fm_busy_classify "$backend" "$win" "$harness" "$task" "$state" "$tail40")
+  verdict=$(fm_busy_classify "$backend" "$win" "$harness" "$task" "$state" "$tail40" action)
   [ "${verdict%% *}" = busy ]
 }
 

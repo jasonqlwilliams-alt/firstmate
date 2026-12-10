@@ -356,7 +356,7 @@ agent_state() {
 }
 
 busy_verdict() {
-  fm_busy_classify_meta "$META" "$ID" "$STATE"
+  fm_busy_classify_meta "$META" "$ID" "$STATE" '' action
 }
 
 # wait_agent_state <wanted...> <timeout>: poll until agent_state prints one of

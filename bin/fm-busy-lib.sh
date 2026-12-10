@@ -47,7 +47,7 @@
 #   fm-interrupt     the legacy Claude fm-send --key Escape idle event
 #   fm-recovery      a documented recovery reset after relaunch
 # Classifier-only sources (never written into a record):
-#   endpoint-gone, grok-regex, rovo-regex, muse-session-log,
+#   endpoint-gone, herdr-native, grok-regex, rovo-regex, muse-session-log,
 #   cursor-transcript, missing, malformed, gen-mismatch, source-mismatch,
 #   kimi-unverified, codex-unverified, herdr-rendered-unbound, capture-failed, no-target
 #
@@ -856,12 +856,11 @@ fm_busy_rovo_tail_busy() {
 
 # fm_busy_classify: semantic classification for a task whose endpoint the
 # caller has already established as present. Prints "<verdict> <source>":
-# busy|idle|unknown plus the producing source (see header). Never probes
-# process state. <tail40> is optional pre-captured plain output used only by
-# the Grok arm; when absent the Grok arm captures through fm_backend_capture
-# if available, else reports unknown capture-failed.
-fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
-  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-}
+# busy|idle|unknown plus the producing source (see header). <tail40> is optional
+# pre-captured output for the Grok and Rovo fallbacks. Action callers also use
+# Herdr's native busy observation when there is no worker record.
+fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [action]
+  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} purpose=${7-}
   local out rc r_state r_source log
   case "$harness" in
     kimi*)
@@ -913,9 +912,19 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
       return 0
       ;;
   esac
-  case "$backend:$harness" in
-    herdr:grok*|herdr:rovo*) printf 'unknown herdr-rendered-unbound'; return 0 ;;
-  esac
+  if [ "$backend" = herdr ]; then
+    if [ "$purpose" = action ]; then
+      if command -v fm_backend_busy_state >/dev/null 2>&1 \
+        && [ "$(fm_backend_busy_state "$backend" "$target" 2>/dev/null || true)" = busy ]; then
+        printf 'busy herdr-native'
+        return 0
+      fi
+    else
+      case "$harness" in
+        grok*|rovo*) printf 'unknown herdr-rendered-unbound'; return 0 ;;
+      esac
+    fi
+  fi
   case "$harness" in
     muse*)
       # Semantic, on demand: fold this task's bound session log. An open run is
@@ -999,9 +1008,9 @@ fm_busy_classify_live() {  # <backend> <target> <harness> <id> <state-dir> [expe
 # fm_busy_classify_meta: classify a task from its recorded metadata, so every
 # consumer resolves backend, target, and harness the same way instead of
 # re-deriving them. Requires fm-backend.sh to be sourced. <tail40> is
-# optional pre-captured plain output reused by the Grok arm.
-fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40]
-  local meta=$1 id=$2 state=$3 tail40=${4-} backend target harness
+# optional pre-captured plain output for the Grok and Rovo fallbacks.
+fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40] [action]
+  local meta=$1 id=$2 state=$3 tail40=${4-} purpose=${5-} backend target harness
   [ -f "$meta" ] || { printf 'unknown missing'; return 0; }
   backend=$(fm_backend_of_meta "$meta")
   target=$(fm_backend_target_of_meta "$meta")
@@ -1010,7 +1019,7 @@ fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40]
     printf 'unknown no-target'
     return 0
   fi
-  fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40"
+  fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40" "$purpose"
 }
 
 # fm_busy_is_busy: boolean view for callers that only gate on provable

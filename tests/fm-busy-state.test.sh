@@ -399,8 +399,56 @@ test_herdr_native_status_requires_worker_evidence() {
   FAKE_NATIVE=busy
   out=$(fm_busy_classify herdr s:p claude t1 "$state")
   [ "$out" = "idle claude-hook" ] || fail "the adapter record must outrank herdr's native verdict, got '$out'"
+  out=$(fm_busy_classify herdr s:p claude t1 "$state" '' action)
+  [ "$out" = "idle claude-hook" ] || fail "action guards must also prefer the trusted idle record, got '$out'"
   unset -f fm_backend_busy_state
   pass "unbound native Herdr status leaves worker state unknown unless a trusted record exists"
+}
+
+test_herdr_reports_and_action_guards_use_distinct_evidence() {
+  local state
+  state=$(new_state_dir herdr-action)
+  (
+    FM_HOME=${state%/*}
+    # shellcheck source=bin/fm-supervise-daemon.sh
+    . "$ROOT/bin/fm-supervise-daemon.sh"
+    native=busy
+    footer='unchanged pane'
+    # shellcheck disable=SC2329
+    fm_backend_busy_state() {
+      [ "$1:$2" = herdr:fixture:w1:p3 ] || return 1
+      printf '%s\n' "$native"
+    }
+    # shellcheck disable=SC2329
+    fm_backend_capture() {
+      [ "$1:$2" = herdr:fixture:w1:p3 ] || return 1
+      printf '%s\n' "$footer"
+    }
+    fm_write_meta "$state/t1.meta" "window=fixture:w1:p3" "backend=herdr"
+    out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state")
+    [ "$out" = "unknown missing" ] || fail "native busy alone must leave the report unknown"
+    stale_window_is_busy fixture:w1:p3 "$state" t1 || fail "native busy must still suppress a possible wedge"
+
+    native=idle
+    for harness in grok rovo; do
+      fm_write_meta "$state/t1.meta" "window=fixture:w1:p3" "backend=herdr" "harness=$harness"
+      case "$harness" in
+        grok) footer='Ctrl+c:cancel' ;;
+        rovo) footer='Rovo is thinking...' ;;
+      esac
+      out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state")
+      [ "$out" = "unknown herdr-rendered-unbound" ] || fail "the $harness footer leaked into the report"
+      out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state" '' action)
+      [ "$out" = "busy $harness-regex" ] || fail "the $harness footer must still trigger interrupt-before-exit"
+      footer='quiet pane'
+      out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state" '' action)
+      case "$harness:$out" in
+        'grok:idle grok-regex'|'rovo:unknown rovo-regex') ;;
+        *) fail "the $harness action policy changed for a quiet pane: $out" ;;
+      esac
+    done
+  ) || fail "Herdr reporting and action policy diverged from their contracts"
+  pass "Herdr supervisor and lifecycle guards retain their busy evidence while reports stay unknown"
 }
 
 # The record parser runs inside sourcing callers (the watcher, the daemon, the
@@ -486,6 +534,7 @@ test_kimi_unverified_gate
 test_cursor_ignores_rendered_and_native_signals
 test_dead_endpoint_overrides
 test_herdr_native_status_requires_worker_evidence
+test_herdr_reports_and_action_guards_use_distinct_evidence
 test_record_read_leaves_caller_shell_intact
 test_boolean_view_never_promotes_unknown
 
