@@ -687,11 +687,10 @@ prefetch_task_observations() {  # <meta> <id>
             presence_rc=0
             fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
             printf "%s\n" "$presence_rc"
-            if [ "$2:$presence_rc" = tmux:1 ]; then
-              printf "missing\n"
-            else
-              fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7"
-            fi
+            case "$2:$presence_rc" in
+              tmux:1) printf "missing\n" ;;
+              tmux:*|herdr:*) fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7" ;;
+            esac
           ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" "$id" \
             "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
         presence_rc=${endpoint_sample%%$'\n'*}

@@ -751,6 +751,32 @@ for outcome in closed unverified; do
   [ -e "$TMP_ROOT/fleet-empty-ps-$outcome" ] || fail "Fleet skipped the empty foreground probe"
 done
 
+cat > "$FAKEBIN/zellij" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'list-sessions --short --no-formatting') printf '%s\n' 'fixture-zellij' ;;
+  '--session fixture-zellij action list-panes --json')
+    printf '%s\n' '[{"id":7,"is_plugin":false,"tab_id":3}]' ;;
+  '--session fixture-zellij action list-tabs --json')
+    printf '[{"tab_id":3,"name":"%s"}]\n' "$FM_TEST_ZELLIJ_TAB" ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$FAKEBIN/zellij"
+fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fixture-zellij:7" \
+  "backend=zellij" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
+for tab in fm-local-mate unrelated-task; do
+  expected_exists=false
+  if [ "$tab" = fm-local-mate ]; then expected_exists=true; fi
+  FM_TEST_ZELLIJ_TAB="$tab" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "the Zellij endpoint blocked summary publication"
+  jq -e --argjson exists "$expected_exists" '
+    any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+      and .endpoint.exists == $exists and .endpoint.agent_alive == "unknown")
+  ' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+    || fail "agent uncertainty replaced the Zellij pane ownership verdict"
+done
+
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
 LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"
 mkdir -p "$LOCAL_HERDR_BIN"

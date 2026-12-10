@@ -679,6 +679,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | ([($m.omitted // [])[] | select(.surface == "active_children") | .count] | add // 0) as $n
          | if $n > 0 then {surface:("secondmate " + $m.id + " active children omitted by snapshot bound: \($n)"), reveal:"raise FM_SNAPSHOT_SECONDMATE_CHILDREN"} else empty end),
         (($snap.secondmate_current.records // [])[] as $m
+         | select($m.provenance.summary_source == "local-ledger"
+                  and $m.provenance.parent_event_role == "fallback-only-not-current")
          | $m.omitted[]? as $gap
          | select($gap.surface == "decisions_open" or $gap.surface == "holds" or $gap.surface == "queued")
          | {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory incomplete"),

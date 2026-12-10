@@ -3419,6 +3419,26 @@ SH
   pass "large local snapshot preserves serial parity and refuses a failed parallel row"
 }
 
+test_trusted_ledger_bounds_keep_baseline_notices() {
+  local parent fakebin ledger json
+  parent=$(make_home trusted-ledger-bounds)
+  make_remote_ledger_fleet "$parent" 1
+  fakebin=$(make_remote_ledger_ssh "$parent/remote-ssh")
+  ledger="$TMP_ROOT/remote-ledger-home-1/state/home-summary.json"
+  jq '.counts.queued = 3 | .counts.decisions_open = 3
+    | .omitted = [{surface:"queued",count:1},{surface:"decisions_open",count:1}]' "$ledger" > "$ledger.bounded"
+  mv "$ledger.bounded" "$ledger"
+  json=$(run_remote_ledger_bearings "$parent" "$fakebin" 1100)
+  printf '%s' "$json" | jq -e '
+    any(.secondmates[]; .id == "ledger-1" and .state == "captain_decision" and .freshness == "fresh")
+    and any(.decisions_open[]; .id == "ledger-1/remote-parked")
+    and any(.gates[]; .id == "remote-aged" and .owner == "ledger-1")
+    and all(.omitted[]; .surface != "secondmate ledger-1 queued inventory incomplete"
+      and .surface != "secondmate ledger-1 decisions_open inventory incomplete")
+  ' >/dev/null || fail "ordinary bounds on a trusted remote ledger changed the inventory notices"
+  pass "trusted ledger bounds retain baseline inventory notices"
+}
+
 test_remote_ledgers_share_one_concurrent_budget_and_fall_back_to_cache() {
   local parent fakebin json i remote_home pid collector_pid sleeper_pid duplicate_base cache_file candidate tmp approved_pr
   parent=$(make_home concurrent-remote-ledgers)
@@ -3646,6 +3666,7 @@ test_current_state_uses_captured_status_observation
 test_duplicate_tmux_presence_stays_unknown
 test_relaunched_task_does_not_inherit_reused_endpoint_state
 test_large_local_snapshot_overlaps_local_reads_without_projection_drift
+test_trusted_ledger_bounds_keep_baseline_notices
 test_remote_ledgers_share_one_concurrent_budget_and_fall_back_to_cache
 test_a_remote_home_without_any_ledger_is_explicitly_unreadable_without_remote_compute
 test_domain_alpha_stale_parent_event_does_not_become_current_work
