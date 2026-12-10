@@ -822,7 +822,7 @@ task_json_one() {  # <captured-meta>
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source current_detail pending_decision blocked_event report_present=0 pr_from_status
   local cancelled_pr_awaiting_merge=false
-  local open_decisions_tsv open_decisions_json socket_key='' socket_note=''
+  local open_decisions_tsv open_decisions_json retained_decisions_tsv decision decision_fields
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -902,11 +902,21 @@ task_json_one() {  # <captured-meta>
   # open decision surfacing.
   open_decisions_tsv=$(status_open_decisions "$status_log")
   if [ "$kind" != secondmate ]; then
-    if [ "$backend:$current_source" = herdr:run-step ] \
-      && [ "$(status_line_verb "$last_event_raw")" = blocked ] \
-      && status_reports_daemon_socket_down "$last_event_raw"; then
-      socket_key=$(_fm_decision_key "$last_event_raw") || socket_key=''
-      socket_note=$(status_line_note "$last_event_raw")
+    retained_decisions_tsv=$open_decisions_tsv
+    if [ "$backend:$current_source" = herdr:run-step ]; then
+      retained_decisions_tsv=$(
+        while IFS= read -r decision; do
+          decision_fields=${decision#*$'\t'}
+          if [ "${decision_fields%%$'\t'*}" = blocked ] \
+            && status_reports_no_mistakes_socket_down "${decision_fields#*$'\t'}"; then
+            continue
+          fi
+          printf '%s\n' "$decision"
+        done <<< "$open_decisions_tsv"
+      )
+    fi
+    if [ "$retained_decisions_tsv" != "$open_decisions_tsv" ]; then
+      open_decisions_tsv=$retained_decisions_tsv
     else
       case "$backend:$current_source:$current_state" in
         herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
@@ -914,10 +924,10 @@ task_json_one() {  # <captured-meta>
       esac
     fi
   fi
-  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s --arg key "$socket_key" --arg note "$socket_note" '
+  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
     [ splits("\n") | select(length > 0)
       | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
-      | select(. != null and ([.key,.verb,.summary] != [$key,"blocked",$note])) ]')
+      | select(. != null) ]')
   pending_decision=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "needs-decision") then 1 else 0 end')
   blocked_event=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "blocked") then 1 else 0 end')
 

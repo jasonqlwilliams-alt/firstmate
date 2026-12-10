@@ -1353,6 +1353,25 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "a stalled daemon probe lost the attributed run or the unrelated decisions"
 
+printf '%s\n' 'blocked [key=container]: Docker daemon connection refused' \
+  'note: documented the release steps' >> "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and .hints.pending_decision and .hints.blocked_event
+    and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
+      [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"],
+       ["container","blocked","Docker daemon connection refused"]]
+    and .paths.status_log.last_event.raw == "note: documented the release steps")
+' >/dev/null || fail "a later note masked unrelated decisions or a Docker error was treated as a pipeline blocker"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish after an ordinary note"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
+  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] ==
+    [["release","needs-decision"],["package","blocked"],["container","blocked"]]' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "the published summary lost the attributed run or unrelated keys after an ordinary note"
+
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
   "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"
 printf 'needs-decision [key=storage]: choose a storage engine\n' > "$rendered_home/state/ledger-task.status"

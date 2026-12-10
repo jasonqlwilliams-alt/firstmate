@@ -783,8 +783,10 @@ if [ "$HAVE_RUN" = 1 ]; then
   case "$LOG_VERB" in
     needs-decision|blocked)
       if [ "$LOG_VERB" = blocked ] \
-        && status_reports_daemon_socket_down "$LOG_LINE" \
-        && { [ "$REPORT_HERDR" = false ] || nm_daemon_probe_down confirmed; }; then
+        && { { [ "$REPORT_HERDR" = true ] \
+          && status_reports_no_mistakes_socket_down "$(status_line_note "$LOG_LINE")" \
+          && nm_daemon_probe_down confirmed; } \
+          || { [ "$REPORT_HERDR" = false ] && status_reports_daemon_socket_down "$LOG_LINE"; }; }; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
       if [ "$RUN_STATE" != parked ]; then

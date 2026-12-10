@@ -675,6 +675,10 @@ test_herdr_socket_event_requires_current_daemon_evidence() {
   assert_contains "$out" "state: blocked · source: status-log" "confirmed current daemon failure preserves the blocker"
   [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-socket)" = none ] \
     || fail "reporting policy changed watcher absorption for an established socket blocker"
+  printf 'blocked [key=container]: Docker daemon connection refused while running no-mistakes\n' \
+    > "$d/state/feat-herdr-socket.status"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "an unrelated daemon blocker cannot override an attributed run"
   pass "Herdr reports current daemon failure and keeps historical socket events subordinate to an attributed run"
 }
 
