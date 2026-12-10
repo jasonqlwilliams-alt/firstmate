@@ -660,18 +660,26 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
   FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .endpoint.exists == null and .endpoint.agent_alive == "unknown"
       and .current_state.detail == "task generation changed during snapshot")
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .current.reason == "task generation changed during snapshot" and .active_children == [] and .endpoints == []
+      and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason)
   ' >/dev/null || fail "Fleet retained an observation after the live record became a symlink"
 [ -L "$LOCAL_PARENT/state/local-mate.meta" ] || fail "the fixture did not replace the record with a symlink"
 FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .kind == null and .endpoint.target == null
-      and .endpoint.exists == null and .current_state.state == "unknown")
-    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown")
+      and .endpoint.exists == null and .current_state.state == "unknown"
+      and .current_state.detail == "task metadata is not a regular file")
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .current.reason == "task metadata is not a regular file" and .active_children == [] and .endpoints == []
+      and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason)
     and .main_inventory.valid and .main_inventory.unowned_current == []
   ' >/dev/null || fail "Fleet lost the unavailable task or followed symlinked metadata"
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
   "$ROOT/bin/fm-bearings-snapshot.sh" --json --fields endpoints | jq -e '
     any(.endpoints[]; .id == "local-mate" and .exists == null and .agent == "unknown")
+    and any(.secondmates[]; .id == "local-mate" and .state == "unknown"
+      and .reason == "task metadata is not a regular file")
     and all(.in_flight[]; .id != "local-mate")
     and all(.reports[]; .id != "local-mate")
     and all(.gates[]; .id != "(main-inventory)")
@@ -1254,6 +1262,33 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]} and .state == "no_active_wor
 run_rendered_fixture "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
   any(.in_flight[]; .id == "ledger-task" and .state == "idle" and .doing == "harness idle (claude-hook)")
 ' >/dev/null || fail "Bearings did not report the verified idle replacement"
+
+printf '%s\n' 'needs-decision [key=storage]: choose a storage engine' \
+  'resolved [key=access]: access restored' >> "$rendered_home/state/ledger-task.status"
+run_rendered_fixture "$WRITER" || fail "the writer could not publish after the idle worker resolved a key"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .state == "captain_decision"
+  and .active_children == []
+  and any(.endpoints[]; .id == "ledger-task" and .state == "idle" and .source == "pane")
+  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["storage","needs-decision"]]' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "resolving a key masked verified idle or closed another decision"
+unlink "$rendered_home/state/ledger-task.status"
+run_rendered_fixture "$WRITER" || fail "the writer could not publish verified idle without a status log"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .state == "no_active_work"
+  and .active_children == [] and .decisions_open == []
+  and any(.endpoints[]; .id == "ledger-task" and .state == "idle" and .source == "pane")' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "a missing status log masked verified idle or reported active work"
+
+fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
+  "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"
+printf 'needs-decision [key=storage]: choose a storage engine\n' > "$rendered_home/state/ledger-task.status"
+run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .backend == "tmux"
+    and .current_state.state == "unknown" and .current_state.source == "pane"
+    and .hints.open_decisions == [] and .hints.pending_decision == false
+    and .paths.status_log.last_event.note == "choose a storage engine")
+' >/dev/null || fail "the Herdr decision exception changed tmux lifecycle folding or erased the event"
 
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
   "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$TMP_ROOT/missing-mate-home"

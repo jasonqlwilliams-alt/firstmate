@@ -892,14 +892,7 @@ task_json_one() {  # <captured-meta>
   # (fm-classify-lib.sh's status_open_decisions) so a later unrelated event can
   # never mask a still-open captain decision. The set is derived purely from the
   # keyed fold - never from report bodies or decision-like prose - and then
-  # reconciled against the crew LIFECYCLE, which only clears a stale decision the
-  # crew has provably moved past. Two lifecycle signals clear it, neither of which
-  # reads any report content:
-  #   - a live activity read (run-step or busy pane) that is working/done, so a
-  #     crew that resumed past a gate is not still reported as parked; and
-  #   - a TERMINAL done/failed state on a single-owner task (scout or ship), whose
-  #     deliverable is its report or PR, so a COMPLETED scout surfaces only as a
-  #     report POINTER, never as a reopened pending decision.
+  # reconciled against the crew lifecycle.
   # Secondmates are excluded from lifecycle clearing: they are persistent and
   # multiplex many concerns onto one stream, so activity on one concern must
   # never clear another concern's keyed decision. A parked/blocked state, or a
@@ -907,8 +900,9 @@ task_json_one() {  # <captured-meta>
   # open decision surfacing.
   open_decisions_tsv=$(status_open_decisions "$status_log")
   if [ "$kind" != secondmate ]; then
-    case "$current_source:$current_state" in
-      run-step:working|pane:working|*:done|*:failed) open_decisions_tsv= ;;
+    case "$backend:$current_source:$current_state" in
+      herdr:pane:unknown|herdr:pane:idle|*:*:parked|*:*:blocked) ;;
+      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
     esac
   fi
   open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
@@ -2189,18 +2183,18 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
     [ ($tasks[0][] | select(.kind == "secondmate" and .remote == null) | .id),
       ($current[0].records[]? | select(.remote == false) | .id) ] | unique[]
   ') || return 1
-  : > "$CHANGED_SECONDMATE_IDS_FILE" || return 1
+  : > "$UNVERIFIED_SECONDMATE_IDS_FILE" || return 1
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
-      printf '%s\n' "$id" >> "$CHANGED_SECONDMATE_IDS_FILE" || return 1
+      printf '%s\n' "$id" >> "$UNVERIFIED_SECONDMATE_IDS_FILE" || return 1
     fi
   done <<< "$ids"
-  [ -s "$CHANGED_SECONDMATE_IDS_FILE" ] || return 0
+  [ -s "$UNVERIFIED_SECONDMATE_IDS_FILE" ] || return 0
 
   no_status=$(status_event_json "") || return 1
-  jq --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" --argjson no_status "$no_status" '
-    ($changed | split("\n")) as $ids
+  jq --rawfile unverified "$UNVERIFIED_SECONDMATE_IDS_FILE" --argjson no_status "$no_status" '
+    ($unverified | split("\n")) as $ids
     | map(if .kind == "secondmate" and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
@@ -2214,11 +2208,13 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
   no_activities=$(bounded_parent_activities_json "") || return 1
-  jq --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" --argjson no_activities "$no_activities" \
+  jq --rawfile unverified "$UNVERIFIED_SECONDMATE_IDS_FILE" --slurpfile tasks "$tasks_file" \
+    --argjson no_activities "$no_activities" \
     "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS"'
-    ($changed | split("\n")) as $ids
+    ($unverified | split("\n")) as $ids
+    | ($tasks[0] | map(select(.kind == null) | {key:.id,value:.current_state.detail}) | from_entries) as $refusals
     | .records |= map(if .remote == false and (.id as $id | $ids | index($id) != null) then
-        .current = {state:"unknown",reason:"task generation changed during snapshot"}
+        .current = {state:"unknown",reason:($refusals[.id] // "task generation changed during snapshot")}
         | if .provenance.summary_source == "local-ledger" and (durable_inventory_valid | not) then
             .provenance = {selected:"unknown",structured_home:.home,parent_event_role:"fallback-only-not-current"}
             | .freshness += {status:"unknown",age_seconds:null}
@@ -2295,7 +2291,7 @@ MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
 SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
 SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
 SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
-CHANGED_SECONDMATE_IDS_FILE="$JSON_TRANSPORT_DIR/changed-secondmate-ids"
+UNVERIFIED_SECONDMATE_IDS_FILE="$JSON_TRANSPORT_DIR/unverified-secondmate-ids"
 printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
   || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
 printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
@@ -2334,14 +2330,14 @@ jq -n \
   --slurpfile tasks "$TASKS_JSON_FILE" \
   --slurpfile main_inventory "$MAIN_INVENTORY_JSON_FILE" \
   --slurpfile scout_reports "$SCOUT_REPORTS_JSON_FILE" \
-  --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" \
+  --rawfile unverified "$UNVERIFIED_SECONDMATE_IDS_FILE" \
   --slurpfile secondmate_current "$SECONDMATE_CURRENT_JSON_FILE" \
   --slurpfile secondmate_landed "$SECONDMATE_LANDED_JSON_FILE" \
   '($backlog[0]) as $backlog
    | ($tasks[0]) as $tasks
    | ($main_inventory[0]) as $main_inventory
    | ($scout_reports[0]) as $scout_reports
-   | ($changed | split("\n")) as $changed_ids
+   | ($unverified | split("\n")) as $unverified_ids
    | ($secondmate_current[0]) as $secondmate_current
    | ($secondmate_landed[0]) as $secondmate_landed
    | def backlog_by_id($id): ($backlog.records[]? | select(.structured == true and .id == $id) | .) // null;
@@ -2355,7 +2351,7 @@ jq -n \
      backlog:$backlog,
      tasks:($tasks | map(. + {backlog:backlog_by_id(.id)})),
      main_inventory:$main_inventory,
-     scout_reports:($scout_reports | map(select(.id as $id | $changed_ids | index($id) == null)
+     scout_reports:($scout_reports | map(select(.id as $id | $unverified_ids | index($id) == null)
        | . + {kind:report_kind(.id)})),
      secondmate_current:$secondmate_current,
      secondmate_landed:$secondmate_landed,

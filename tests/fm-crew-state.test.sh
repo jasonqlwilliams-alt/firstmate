@@ -1774,7 +1774,15 @@ test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle() {
   out=$(run_crew_state "$d" feat-herdr-stopped)
   assert_contains "$out" "state: parked · source: status-log · which database?" \
     "verified idle still permits the keyed decision fallback"
-  pass "a Herdr replacement stays idle with a retained working event and still reports a keyed decision"
+  printf 'resolved [key=q1]: selected the database\n' >> "$d/state/feat-herdr-stopped.status"
+  out=$(run_crew_state "$d" feat-herdr-stopped)
+  [ "$out" = 'state: idle · source: pane · harness idle (claude-hook)' ] \
+    || fail "a decision resolution masked the replacement's verified idle state"
+  unlink "$d/state/feat-herdr-stopped.status"
+  out=$(run_crew_state "$d" feat-herdr-stopped)
+  [ "$out" = 'state: idle · source: pane · harness idle (claude-hook)' ] \
+    || fail "a worker without a status log lost its verified idle state"
+  pass "verified Herdr idle survives stale work, a resolved decision, and an absent status log"
 }
 
 # (g) no run + idle pane -> the status-log verb, as-is
