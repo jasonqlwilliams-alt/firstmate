@@ -1246,7 +1246,7 @@ fm_backend_codex_agent_pid() {  # <backend> <target>
   [ "$(fm_backend_agent_state "$backend" "$target")" = alive ] || return 1
   case "$backend" in
     tmux)
-      pids=$(fm_backend_tmux_foreground_pids "$target") || return 1
+      pids=$(fm_backend_tmux_foreground_pids_checked "$target") || return 1
       ;;
     herdr)
       session=${target%%:*}; pane=${target#*:}

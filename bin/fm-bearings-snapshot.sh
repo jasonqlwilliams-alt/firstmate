@@ -677,7 +677,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (if $all_in_flight == 0 and ($in_flight_all | length) > $in_flight_n then {surface:("in_flight showing \($in_flight_n) of \($in_flight_all | length)"), reveal:"--all-in-flight"} else empty end),
         (($snap.secondmate_current.records // [])[] as $m
          | $m.omitted[]? as $gap
-         | if ($gap.surface == "active_children" or $gap.surface == "endpoints") and $gap.count == null then
+         | if $gap.count == null and ($gap.surface == "active_children" or $gap.surface == "endpoints"
+                or ($m.remote == false and ($gap.surface == "decisions_open" or $gap.surface == "holds"
+                    or $gap.surface == "queued" or $gap.surface == "landed"))) then
              {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory unavailable"),
               reveal:"inspect the secondmate launch and home ledger"}
            elif $gap.surface == "active_children" and $gap.count > 0 then
@@ -688,7 +690,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | select($m.provenance.summary_source == "local-ledger"
                   and $m.provenance.parent_event_role == "fallback-only-not-current")
          | $m.omitted[]? as $gap
-         | select($gap.surface == "decisions_open" or $gap.surface == "holds" or $gap.surface == "queued")
+         | select($gap.count != null and ($gap.surface == "decisions_open" or $gap.surface == "holds" or $gap.surface == "queued"))
          | {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory incomplete"),
             reveal:(if $gap.surface == "decisions_open" then "raise FM_SNAPSHOT_SECONDMATE_DECISIONS at the publishing home"
                     else "inspect the publishing home backlog and ledger bounds" end)}),

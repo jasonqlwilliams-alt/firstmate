@@ -1895,21 +1895,25 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
      (.omitted[] | select(.surface == $surface) | .count)] | max;
   def inventory_count($gap; $rows):
     if $gap > 0 then null else ($rows | length) end;
-  def withhold_current_inventory:
-    .active_children = [] | .endpoints = []
-    | .counts += {active_children:null,endpoints:null}
-    | .omitted |= (map(select(.surface != "active_children" and .surface != "endpoints"))
-        + [{surface:"active_children",count:null},{surface:"endpoints",count:null}]);
-  def retain_durable_inventory($backlog_readable):
+  def withhold_inventory($surfaces):
+    .omitted |= map(select(.surface as $surface | $surfaces | index($surface) == null))
+    | reduce $surfaces[] as $surface
+        (.; .[$surface] = [] | .counts[$surface] = null | .omitted += [{surface:$surface,count:null}]);
+  def withhold_all_inventory:
+    withhold_inventory(["active_children","endpoints","decisions_open","holds","queued","landed"]);
+  def discard_current_evidence:
     .current.reason as $reason
-    | (inventory_gap("decisions_open")
+    | .current.state = "unknown" | .reconcile_inventory = null | .contradiction = false
+    | del(.parent_event.reconciliation)
+    | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
+                             lines:0,bytes:0,event_note_seen:false,contradiction:false};
+  def retain_durable_inventory($backlog_readable):
+    (inventory_gap("decisions_open")
        + ([.decisions_open[] | select(.source == "backlog" and .verb == "captain-hold")] | length)) as $decisions_total
     | (inventory_gap("holds") + ([.holds[] | select(.source == "backlog")] | length)) as $holds_total
     | (inventory_gap("queued") + (.queued | length)) as $queued_total
-    | .current.state = "unknown"
     | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
                           or .kind == "orphan_in_flight" then . else null end)
-    | .reconcile_inventory = null | .contradiction = false
     | .decisions_open |= map(select($backlog_readable and .source == "backlog" and .verb == "captain-hold"))
     | .queued |= map(select($backlog_readable and (.hold_bucket != null
         or (has("hold_kind") and .hold_kind == null)
@@ -1928,10 +1932,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | .omitted |= (map(select(.surface == "landed"))
         + [({surface:"queued",count:$queued_gap}, {surface:"holds",count:$holds_gap},
             {surface:"decisions_open",count:$decisions_gap}) | select(.count > 0)])
-    | withhold_current_inventory
-    | del(.parent_event.reconciliation)
-    | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
-                             lines:0,bytes:0,event_note_seen:false,contradiction:false}
+    | withhold_inventory(["active_children","endpoints"])
+    | discard_current_evidence
     | if .provenance.summary_source == "local-ledger" then
         .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
         | .freshness.status = "stale"
@@ -2169,7 +2171,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
          terminal_evidence:$terminal,contradiction:false}
-        | if $remote then . else withhold_current_inventory end' >> "$records_file" || return 1
+        | if $remote then . else withhold_all_inventory end' >> "$records_file" || return 1
     fi
   done <<EOF
 $rows
@@ -2224,9 +2226,10 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
         | if .provenance.summary_source == "local-ledger" and (durable_inventory_valid | not) then
             .provenance = {selected:"unknown",structured_home:.home,parent_event_role:"fallback-only-not-current"}
             | .freshness += {status:"unknown",age_seconds:null}
-            | . + {invalidity:null,decisions_open:[],holds:[],queued:[],landed:[],counts:{},omitted:[]}
+            | . + {invalidity:null,omitted:[]}
           else . end
-        | retain_durable_inventory(true)
+        | if .provenance.summary_source == "local-ledger" then retain_durable_inventory(true)
+          else withhold_all_inventory | discard_current_evidence end
         | .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
                            open_decisions:[],activity_scan:$no_activities}
         | if .provenance.selected == "parent-event-fallback" then

@@ -117,7 +117,12 @@ if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell
   if [ -n "${FM_TEST_MATE_HANDOFF_MARK:-}" ]; then
     mark="$FM_TEST_MATE_HANDOFF_MARK${FM_CREW_STATE_META_OVERRIDE:+.crew}"
     if [ -e "$mark" ]; then
-      pid=$FM_TEST_MATE_HANDOFF_PID
+      if [ -n "${FM_TEST_MATE_HANDOFF_EXEC:-}" ]; then
+        printf '%s\n' "$FM_TEST_MATE_HANDOFF_EXEC" > "$FM_PROC_ROOT_OVERRIDE/$pid/comm"
+        printf '%s\0' "$FM_TEST_MATE_HANDOFF_EXEC" > "$FM_PROC_ROOT_OVERRIDE/$pid/cmdline"
+      else
+        pid=$FM_TEST_MATE_HANDOFF_PID
+      fi
     else
       : > "$mark"
     fi
@@ -308,6 +313,14 @@ for partial_pid in 1000 1001; do
     || fail "the writer lost confirmed pane presence or trusted a partial process inventory"
 done
 
+PATH="$FAKEBIN:$PATH" FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_PARTIAL_PS=1 \
+  FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+  bash -c '
+    . "$1/bin/fm-backend.sh"
+    [ "$(FM_TEST_MATE_PID=1000 fm_backend_agent_state tmux fmtest:fm-local-mate)" = alive ] || exit 1
+    if FM_TEST_MATE_PID=1001 fm_backend_codex_agent_pid tmux fmtest:fm-local-mate; then exit 1; fi
+  ' bash "$ROOT" || fail "ordinary recovery lost its fallback or Codex sign-in accepted a partial inventory"
+
 for foreground_pid in 1000 1001; do
   next_foreground_pid=$((2001 - foreground_pid))
   handoff_mark="$TMP_ROOT/direct-handoff-$foreground_pid"
@@ -326,6 +339,20 @@ for foreground_pid in 1000 1001; do
       and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
     "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
     || fail "the writer published liveness from before the foreground handoff"
+done
+
+for foreground_pid in 1000 1001; do
+  case "$foreground_pid" in
+    1000) original=bash; replacement=codex-rs ;;
+    1001) original=codex-rs; replacement=bash ;;
+  esac
+  mate_state=$(FM_TEST_MATE_PID="$foreground_pid" FM_TEST_MATE_HANDOFF_EXEC="$replacement" \
+    FM_TEST_MATE_HANDOFF_MARK="$TMP_ROOT/direct-exec-$foreground_pid" read_local_mate)
+  [ "$(cat "$LOCAL_PROC/$foreground_pid/comm")" = "$replacement" ] \
+    || fail "the same-PID fixture did not change executable during the foreground recheck"
+  assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' \
+    "a same-PID exec must invalidate either definitive liveness verdict"
+  fm_test_record_proc "$LOCAL_PROC" "$foreground_pid" "$original" "$LOCAL_MATE"
 done
 
 printf 'resolved [key=fixture]: decision closed\n' > "$LOCAL_PARENT/state/local-mate.status"
@@ -424,10 +451,17 @@ for refusal in missing oversized malformed; do
     any(.tasks[]; .id == "local-mate" and .endpoint.exists == true)
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .current.reason == $expected and .provenance.selected == "parent-event-fallback"
-      and .counts.active_children == null and .counts.endpoints == null
+      and .counts == {active_children:null,endpoints:null,decisions_open:null,holds:null,queued:null,landed:null}
+      and ([.omitted[] | select(.count == null) | .surface] | sort)
+        == ["active_children","decisions_open","endpoints","holds","landed","queued"]
       and .terminal_evidence.captured == false and .terminal_evidence.reason == $expected)
   ' >/dev/null || fail "a $refusal local ledger did not preserve its refusal"
 done
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_MATE_COMMAND=codex \
+  FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_TEST_MATE_HOME="$LOCAL_MATE" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+  ([.omitted[].surface | select(startswith("secondmate local-mate ") and endswith(" inventory unavailable"))] | length) == 6
+' >/dev/null || fail "Bearings did not disclose all six unavailable inventory surfaces for a refused ledger"
 for damage in '.counts.holds = "2"' '.omitted += [{surface:"queued",count:"2"}]' \
   '.queued[0] = "invalid row"' '.landed[0].completion = "merged"' \
   'del(.decisions_open[0].id)' '.holds[0].id = ""' '.landed[0].id = false' \
@@ -657,6 +691,7 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
     any(.secondmate_current.records[]; .id == "local-mate"
       and .current == {state:"unknown",reason:"task generation changed during snapshot"}
       and .provenance.selected == "unknown" and .reconcile_inventory == null
+      and .counts == {active_children:null,endpoints:null,decisions_open:null,holds:null,queued:null,landed:null}
       and .holds == [] and .queued == [] and .landed == [])
     and any(.secondmate_current.records[]; .id == "zz-later-mate" and .current.state == "captain_decision")
   ' >/dev/null || fail "late generation downgrade projected unusable inventory from a baseline ledger"
@@ -677,6 +712,7 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
   FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
     any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .current.reason == "task generation changed during snapshot"
+      and .counts == {active_children:null,endpoints:null,decisions_open:null,holds:null,queued:null,landed:null}
       and .parent_event.raw == "" and .provenance.selected == "unknown"
       and .freshness.status == "unknown" and .freshness.age_seconds == null)
   ' >/dev/null || fail "the fleet retained provenance or age from a superseded parent event"
@@ -1081,7 +1117,8 @@ case "$1 $2" in
     fi
     jq -cn --arg pane "$3" --arg cwd "${FM_TEST_MATE_PANE_CWD:-$FM_TEST_MATE_HOME}" \
       --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
-      '{result:{pane:{pane_id:$pane,cwd:$cwd,foreground_cwd:$current}}}' ;;
+      '{result:{pane:{pane_id:$pane,terminal_id:"fixture-terminal",cwd:$cwd,foreground_cwd:$current}}}' ;;
+  'pane read') printf 'fixture pane\n%s\n' "${FM_TEST_WORKER_FOOTER:-}" ;;
   'status --json')
     [ "$*" = 'status --json --session fmtest' ] || exit 1
     case "$FM_TEST_MATE_HERDR_SERVER" in
@@ -1106,6 +1143,34 @@ case "$1 $2" in
 esac
 SH
 chmod +x "$LOCAL_HERDR_BIN/herdr"
+
+rendered_home="$TMP_ROOT/rendered-worker-home"
+mkdir -p "$rendered_home"/{data,state,config,projects}
+printf '# Seeded Firstmate home\n' > "$rendered_home/AGENTS.md"
+cp "$HOME_DIR/data/backlog.md" "$rendered_home/data/backlog.md"
+printf 'working: prior process was working\n' > "$rendered_home/state/ledger-task.status"
+for harness in grok rovo; do
+  fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
+    "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=$harness" "kind=ship" \
+    "project=firstmate" "worktree=$HOME_DIR/projects/task"
+  case "$harness" in
+    grok) busy_footer='Ctrl+c:cancel' ;;
+    rovo) busy_footer='Rovo is thinking...' ;;
+  esac
+  for footer in '' "$busy_footer"; do
+    PATH="$LOCAL_HERDR_BIN:$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$rendered_home" \
+      FM_TEST_MATE_HOME="$HOME_DIR/projects/task" FM_TEST_MATE_HERDR_SERVER=running \
+      FM_TEST_WORKER_FOOTER="$footer" FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$WRITER" \
+      || fail "the writer could not publish for a reachable Herdr $harness worker"
+    jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+      and any(.endpoints[]; .id == "ledger-task" and .state == "unknown"
+        and .source == "pane" and .endpoint.exists == true)
+      and all(.active_children[]; .id != "ledger-task" or .state != "working")' \
+      "$rendered_home/state/home-summary.json" >/dev/null \
+      || fail "the writer treated retained rendered or historical $harness work as current"
+  done
+done
+
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
   "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$TMP_ROOT/missing-mate-home"
 mate_state=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HERDR_MISSING=1 read_local_mate)

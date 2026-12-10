@@ -157,7 +157,7 @@ case "${1:-}" in
       read)
         [ "${FM_FAKE_HERDR_MISSING:-0}" = 1 ] && exit 1
         [ "${FM_FAKE_HERDR_READ_FAIL:-0}" = 1 ] && exit 1
-        if [ "${FM_FAKE_HERDR_BUSY:-0}" = 1 ]; then printf 'work in progress\nesc to interrupt\n'
+        if [ "${FM_FAKE_HERDR_BUSY:-0}" = 1 ]; then printf 'work in progress\n%s\n' "${FM_FAKE_BUSY_TEXT:-esc to interrupt}"
         else printf 'all quiet\n> \n'; fi
         exit 0 ;;
       get)
@@ -1486,6 +1486,33 @@ test_no_run_herdr_claude_replacement_requires_worker_evidence() {
   pass "same-harness replacement requires independent evidence of current work"
 }
 
+test_no_run_herdr_rendered_work_stays_unknown() {
+  local d harness marker out
+  d=$(new_case herdr-rendered)
+  make_repo_on_branch "$d/wt" fm/feat-rendered
+  make_fakebin "$d" >/dev/null
+  reset_fakes
+  local FM_FAKE_HERDR_PROCESS_NAME=codex
+  export FM_FAKE_HERDR_PROCESS_NAME
+  printf 'working: prior process was working\n' > "$d/state/feat-rendered.status"
+  for harness in grok rovo; do
+    fm_write_meta "$d/state/feat-rendered.meta" "window=default:w1:p2" "worktree=$d/wt" \
+      "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=$harness"
+    case "$harness" in
+      grok) marker='Ctrl+c:cancel' ;;
+      rovo) marker='Rovo is thinking...' ;;
+    esac
+    FM_FAKE_BUSY_TEXT=$marker
+    for FM_FAKE_HERDR_BUSY in 0 1; do
+      out=$(run_crew_state "$d" feat-rendered)
+      assert_contains "$out" "state: unknown" "Herdr scrollback cannot establish current $harness work"
+      assert_contains "$out" "harness state unavailable (unknown herdr-rendered-unbound)" \
+        "a reachable pane with an older working event must retain the unknown verdict"
+    done
+  done
+  pass "Herdr rendered work and retained working events stay unknown"
+}
+
 test_no_run_codex_rejects_unattributed_herdr_registration() {
   reset_fakes
   local d out status harness registration
@@ -2624,6 +2651,7 @@ test_no_run_busy_pane
 test_no_run_footer_text_alone_is_not_working
 test_no_run_grok_uses_isolated_fallback
 test_no_run_herdr_claude_replacement_requires_worker_evidence
+test_no_run_herdr_rendered_work_stays_unknown
 test_no_run_codex_rejects_unattributed_herdr_registration
 test_no_run_herdr_cli_failure_reads_unreachable_not_gone
 test_no_run_herdr_alive_with_failed_read_stays_live

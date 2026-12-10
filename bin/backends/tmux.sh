@@ -287,7 +287,7 @@ fm_backend_tmux_current_command() {  # <target>
 
 # fm_backend_tmux_foreground_comms: the kernel-side names of every process in
 # <target>'s pane tty foreground process group, one full value per line.
-# A failed process scan returns nonzero with no rows.
+# Empty on any failure.
 #
 # This is the foreground-process-group half of the liveness probe, and it exists
 # because `#{pane_current_command}` and `ps -o comm=` expose different name
@@ -311,37 +311,49 @@ fm_backend_tmux_current_command() {  # <target>
 # absent name from a prefix-named neighbour or the client's active window and
 # describe some other pane entirely.
 fm_backend_tmux_foreground_comms() {  # <target>
-  local target tty rows pid pgid tpgid comm
+  local target tty pid pgid tpgid comm
   target=$(fm_tmux_exact_target "$1") || return 0
   tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
   [ -n "$tty" ] || return 0
-  rows=$(LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null) || return 1
-  while read -r pid pgid tpgid comm; do
-    [ -n "$comm" ] || continue
-    [ "$pgid" = "$tpgid" ] || continue
-    printf '%s\n' "$comm"
-  done <<< "$rows"
+  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
+    | while read -r pid pgid tpgid comm; do
+        [ -n "$comm" ] || continue
+        [ "$pgid" = "$tpgid" ] || continue
+        printf '%s\n' "$comm"
+      done
 }
 
 # The foreground group's full command lines. Needed because a node-bundle
 # harness carries its identity in argv[1] rather than in its command name or
 # argv[0]; bin/fm-gemini-lib.sh owns what counts as evidence inside one.
 fm_backend_tmux_foreground_args() {  # <target>
-  local target tty rows pid pgid tpgid comm args
+  local target tty pid pgid tpgid comm args
   target=$(fm_tmux_exact_target "$1") || return 0
   tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
   [ -n "$tty" ] || return 0
-  rows=$(LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null) || return 1
-  while read -r pid pgid tpgid comm; do
-    [ -n "$comm" ] || continue
-    [ "$pgid" = "$tpgid" ] || continue
-    args=$(LC_ALL=C ps -p "$pid" -o args= 2>/dev/null) || continue
-    [ -n "$args" ] || continue
-    printf '%s\n' "$args"
-  done <<< "$rows"
+  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
+    | while read -r pid pgid tpgid comm; do
+        [ -n "$comm" ] || continue
+        [ "$pgid" = "$tpgid" ] || continue
+        args=$(LC_ALL=C ps -p "$pid" -o args= 2>/dev/null) || continue
+        [ -n "$args" ] && printf '%s\n' "$args"
+      done
 }
 
 fm_backend_tmux_foreground_pids() {  # <target>
+  local target tty pid pgid tpgid comm
+  target=$(fm_tmux_exact_target "$1") || return 0
+  tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
+  [ -n "$tty" ] || return 0
+  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
+    | while read -r pid pgid tpgid comm; do
+        [ -n "$comm" ] || continue
+        [ "$pgid" = "$tpgid" ] || continue
+        printf '%s\n' "$pid"
+      done
+}
+
+fm_backend_tmux_foreground_pids_checked() {  # <target>
   local target tty processes
   target=$(fm_tmux_exact_target "$1") || return 0
   tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
@@ -382,20 +394,19 @@ EOF
 }
 
 fm_backend_tmux_foreground_argv0s() {  # <target>
-  local target tty rows pid pgid tpgid comm args argv0
+  local target tty pid pgid tpgid comm args argv0
   target=$(fm_tmux_exact_target "$1") || return 0
   tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
   [ -n "$tty" ] || return 0
-  rows=$(LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null) || return 1
-  while read -r pid pgid tpgid comm; do
-    [ -n "$comm" ] || continue
-    [ "$pgid" = "$tpgid" ] || continue
-    args=$(LC_ALL=C ps -p "$pid" -o args= 2>/dev/null) || continue
-    args=${args#"${args%%[![:space:]]*}"}
-    argv0=${args%%[[:space:]]*}
-    [ -n "$argv0" ] || continue
-    printf '%s\n' "$argv0"
-  done <<< "$rows"
+  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid=,comm= 2>/dev/null \
+    | while read -r pid pgid tpgid comm; do
+        [ -n "$comm" ] || continue
+        [ "$pgid" = "$tpgid" ] || continue
+        args=$(LC_ALL=C ps -p "$pid" -o args= 2>/dev/null) || continue
+        args=${args#"${args%%[![:space:]]*}"}
+        argv0=${args%%[[:space:]]*}
+        [ -n "$argv0" ] && printf '%s\n' "$argv0"
+      done
 }
 
 # See docs/tmux-backend.md "Agent liveness probe" for the empirical basis.
@@ -446,7 +457,7 @@ fm_backend_tmux_agent_state() {  # <target>
     *) printf 'unreadable'; return 0 ;;
   esac
 
-  foreground=$(fm_backend_tmux_foreground_comms "$target") || { printf 'unreadable'; return 0; }
+  foreground=$(fm_backend_tmux_foreground_comms "$target")
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     fg_seen=1
@@ -459,7 +470,7 @@ fm_backend_tmux_agent_state() {  # <target>
 $foreground
 EOF
 
-  argv0s=$(fm_backend_tmux_foreground_argv0s "$target") || argv0s=
+  argv0s=$(fm_backend_tmux_foreground_argv0s "$target")
   while IFS= read -r name; do
     [ -n "$name" ] || continue
     if [ "$(fm_agent_process_classify_name '' "$name")" = agent ]; then
@@ -534,8 +545,26 @@ fm_backend_tmux_window_panes() {
   fi
 }
 
+fm_backend_tmux_classify_observed_processes() {  # <foreground-rows> <expected-harness> <canonical-home>
+  local processes=$1 harness=$2 home=$3 pid shell_seen=0
+  local other_seen=0
+  while read -r pid _; do
+    [ -n "$pid" ] || continue
+    case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
+      agent) printf 'alive'; return 0 ;;
+      shell) shell_seen=1 ;;
+      *) other_seen=1 ;;
+    esac
+  done <<< "$processes"
+  if [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
+    printf 'dead'
+  else
+    printf 'present'
+  fi
+}
+
 fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canonical-home>]
-  local target=$1 harness=${2:-} home=${3:-} pane tty pid lookup_rc=0 shell_seen=0 other_seen=0
+  local target=$1 harness=${2:-} home=${3:-} pane tty lookup_rc=0
   local verdict=present current_panes processes current_processes
   [[ "$target" = *:* ]] || { printf 'unverified'; return 0; }
   pane=$(fm_backend_tmux_window_panes "$target") || lookup_rc=$?
@@ -558,20 +587,11 @@ fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canoni
     return 0
   fi
   processes=$(fm_backend_tmux_foreground_processes_on_tty "$tty") || processes=
-  while read -r pid _; do
-    [ -n "$pid" ] || continue
-    case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
-      agent) verdict=alive; break ;;
-      shell) shell_seen=1 ;;
-      *) other_seen=1 ;;
-    esac
-  done <<< "$processes"
-  if [ "$verdict" != alive ] && [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
-    verdict=dead
-  fi
+  verdict=$(fm_backend_tmux_classify_observed_processes "$processes" "$harness" "$home")
   if [ "$verdict" != present ]; then
     if ! current_processes=$(fm_backend_tmux_foreground_processes_on_tty "$tty") \
-      || [ "$current_processes" != "$processes" ]; then
+      || [ "$current_processes" != "$processes" ] \
+      || [ "$(fm_backend_tmux_classify_observed_processes "$current_processes" "$harness" "$home")" != "$verdict" ]; then
       verdict=present
     fi
   fi

@@ -49,14 +49,14 @@
 # Classifier-only sources (never written into a record):
 #   endpoint-gone, grok-regex, rovo-regex, muse-session-log,
 #   cursor-transcript, missing, malformed, gen-mismatch, source-mismatch,
-#   kimi-unverified, codex-unverified, capture-failed, no-target
+#   kimi-unverified, codex-unverified, herdr-rendered-unbound, capture-failed, no-target
 #
 # Classification (fm_busy_classify): busy | idle | unknown | dead, always
 # with the producing source as the second token. Precedence:
 #   1. dead endpoint (fm_busy_classify_live only) -> dead endpoint-gone
 #   2. standalone Kimi before verification       -> unknown kimi-unverified
 #   3. a valid, gen-matching, source-trusted record -> its state and source
-#   4. no record at all: Muse's session log or a Grok/Rovo tail verdict
+#   4. no record at all: Muse's session log or a non-Herdr Grok/Rovo tail verdict
 #      for the corresponding adapter, otherwise unknown missing
 #   5. malformed, stale, or untrusted records -> unknown, never a fallback
 # Grok and Rovo are the ONLY rendered-text classifications that survive the
@@ -912,6 +912,9 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
       printf 'unknown %s' "$out"
       return 0
       ;;
+  esac
+  case "$backend:$harness" in
+    herdr:grok*|herdr:rovo*) printf 'unknown herdr-rendered-unbound'; return 0 ;;
   esac
   case "$harness" in
     muse*)
