@@ -1148,7 +1148,14 @@ rendered_home="$TMP_ROOT/rendered-worker-home"
 mkdir -p "$rendered_home"/{data,state,config,projects}
 printf '# Seeded Firstmate home\n' > "$rendered_home/AGENTS.md"
 cp "$HOME_DIR/data/backlog.md" "$rendered_home/data/backlog.md"
-printf 'working: prior process was working\n' > "$rendered_home/state/ledger-task.status"
+printf '%s\n' 'needs-decision [key=api]: choose an API shape' \
+  'blocked [key=access]: waiting on access' 'working: prior process was working' \
+  > "$rendered_home/state/ledger-task.status"
+run_rendered_fixture() {
+  PATH="$LOCAL_HERDR_BIN:$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$rendered_home" \
+    FM_TEST_MATE_HOME="$HOME_DIR/projects/task" FM_TEST_MATE_HERDR_SERVER=running \
+    FM_TEST_WORKER_FOOTER="$footer" FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$@"
+}
 for harness in grok rovo; do
   fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
     "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=$harness" "kind=ship" \
@@ -1158,18 +1165,30 @@ for harness in grok rovo; do
     rovo) busy_footer='Rovo is thinking...' ;;
   esac
   for footer in '' "$busy_footer"; do
-    PATH="$LOCAL_HERDR_BIN:$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$rendered_home" \
-      FM_TEST_MATE_HOME="$HOME_DIR/projects/task" FM_TEST_MATE_HERDR_SERVER=running \
-      FM_TEST_WORKER_FOOTER="$footer" FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$WRITER" \
+    run_rendered_fixture "$WRITER" \
       || fail "the writer could not publish for a reachable Herdr $harness worker"
     jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
       and any(.endpoints[]; .id == "ledger-task" and .state == "unknown"
         and .source == "pane" and .endpoint.exists == true)
-      and all(.active_children[]; .id != "ledger-task" or .state != "working")' \
+      and all(.active_children[]; .id != "ledger-task" or .state != "working")
+      and any(.decisions_open[]; .id == "ledger-task" and .key == "api" and .verb == "needs-decision")
+      and any(.decisions_open[]; .id == "ledger-task" and .key == "access" and .verb == "blocked")' \
       "$rendered_home/state/home-summary.json" >/dev/null \
-      || fail "the writer treated retained rendered or historical $harness work as current"
+      || fail "the writer reported stale $harness work or hid an open decision or blocker"
   done
 done
+footer=''
+run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "unknown"
+    and .hints.pending_decision == true and .hints.blocked_event == true
+    and (.hints.open_decisions | length) == 2)
+' >/dev/null || fail "the fleet snapshot hid pending status from a worker with unknown turn state"
+printf 'resolved [key=api]: chose the API shape\n' >> "$rendered_home/state/ledger-task.status"
+run_rendered_fixture "$WRITER" || fail "the writer could not publish after a keyed resolution"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "a keyed resolution did not clear only the resolved decision"
 
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
   "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$TMP_ROOT/missing-mate-home"
