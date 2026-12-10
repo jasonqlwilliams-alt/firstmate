@@ -182,7 +182,8 @@ case "${1:-}" in
           exit 0
         fi
         [ -n "${FM_FAKE_HERDR_AGENT_STATUS:-}" ] || exit 1
-        printf '{"result":{"agent":{"agent_status":"%s"}}}\n' "$FM_FAKE_HERDR_AGENT_STATUS"
+        printf '{"result":{"agent":{"agent":"%s","agent_status":"%s"}}}\n' \
+          "${FM_FAKE_HERDR_AGENT_NAME:-claude}" "$FM_FAKE_HERDR_AGENT_STATUS"
         exit 0 ;;
     esac ;;
 esac
@@ -1468,6 +1469,52 @@ test_no_run_herdr_unknown_uses_backend_capture() {
   pass "herdr's native busy verdict reads working with no record present"
 }
 
+test_no_run_codex_uses_only_bound_herdr_working() {
+  reset_fakes
+  local d out status
+  d=$(new_case herdr-codex)
+  make_repo_on_branch "$d/wt" fm/feat-codex
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-codex.meta" "window=default:w1:p2" "worktree=$d/wt" \
+    "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=codex"
+  printf 'paused: previous wait ended\n' > "$d/state/feat-codex.status"
+
+  local FM_FAKE_HERDR_AGENT_NAME=codex
+  export FM_FAKE_HERDR_AGENT_NAME
+  FM_FAKE_HERDR_AGENT_STATUS=working
+  out=$(run_crew_state "$d" feat-codex)
+  assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
+    "exact native working plus a bound live agent proves current work"
+
+  # Keep the pane/footer readable and the old status event present while varying
+  # the independent native and process evidence.
+  FM_FAKE_HERDR_BUSY=1
+  for status in idle blocked unknown; do
+    FM_FAKE_HERDR_AGENT_STATUS=$status
+    out=$(run_crew_state "$d" feat-codex)
+    assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+      "native $status must not imply a Codex busy or idle turn"
+  done
+  FM_FAKE_HERDR_AGENT_STATUS=working
+  FM_FAKE_HERDR_AGENT_NAME=claude
+  out=$(run_crew_state "$d" feat-codex)
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "another agent's working registration is not Codex evidence"
+
+  FM_FAKE_HERDR_AGENT_NAME=codex
+  FM_FAKE_HERDR_PROCESS=unreadable
+  out=$(run_crew_state "$d" feat-codex)
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "native working without confirmed agent process remains unverified"
+
+  FM_FAKE_HERDR_PROCESS=agent
+  printf 'stale data\n' > "$d/state/feat-codex.busy-state"
+  out=$(run_crew_state "$d" feat-codex)
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "an unexpected Codex busy record still fails closed"
+  pass "Codex borrows only positive native Herdr working evidence for its recorded endpoint"
+}
+
 # Regression (2026-09 G7 stale-claim incident): a herdr CLI that errors or
 # stalls under load made pane_readable's capture fail, and the fallback read
 # that single failure as "backend target gone" - text the stale sweep matches
@@ -2537,6 +2584,7 @@ test_no_run_busy_pane
 test_no_run_footer_text_alone_is_not_working
 test_no_run_grok_uses_isolated_fallback
 test_no_run_herdr_unknown_uses_backend_capture
+test_no_run_codex_uses_only_bound_herdr_working
 test_no_run_herdr_cli_failure_reads_unreachable_not_gone
 test_no_run_herdr_alive_with_failed_read_stays_live
 test_no_run_herdr_husk_dead_still_reads_gone

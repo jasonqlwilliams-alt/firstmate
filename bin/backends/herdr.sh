@@ -3797,8 +3797,23 @@ fm_backend_herdr_agent_status_raw() {  # <session> <pane_id>
 # mid-turn, issue #4115) reads `unknown`, never busy, so the recovery classifier
 # cannot report a shell-only pane as working. Only the busy case pays the extra
 # process read; idle and unknown are never trusted as busy by any consumer.
-fm_backend_herdr_busy_state() {  # <target>
-  local verdict
+# With an expected agent, require a bound endpoint and positive process
+# evidence alongside the exact native agent name and working status.
+fm_backend_herdr_busy_state() {  # <target> [expected-agent]
+  local target=$1 expected_agent=${2:-} verdict binding identity
+  if [ -n "$expected_agent" ]; then
+    if fm_backend_herdr_target_ready "$target" binding \
+      && [ "${binding%%:*}" = match ] \
+      && identity=$(fm_backend_herdr_agent_identity_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
+      && [ "$identity" = "$expected_agent"$'\t'working ] \
+      && [ "$(fm_backend_herdr_pane_process_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = agent ] \
+      && fm_backend_herdr_recheck_read_binding "$target" "$binding"; then
+      printf 'busy'
+    else
+      printf 'unknown'
+    fi
+    return 0
+  fi
   fm_backend_herdr_target_ready "$1" || { printf 'unknown'; return 0; }
   verdict=$(fm_backend_herdr_classify_agent_status \
     "$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")")

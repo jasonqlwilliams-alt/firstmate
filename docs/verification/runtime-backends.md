@@ -658,6 +658,22 @@ The CLI matrix was checked directly:
 All destructive verification used `bin/fm-herdr-lab.sh` with a non-default `fm-lab-` name and a byte-identical default-session tripwire.
 No ambient `herdr server stop` command is a supported test operation.
 
+### Codex native working observation
+
+Verified on 2026-12-10 UTC with Codex CLI 0.175.0 and Herdr 0.9.5 on Linux, using the real TUI against a loopback Responses fixture.
+The native working observation became available after the turn started, and its absence before then left current state unverified.
+
+```sh
+FM_CODEX_HERDR_BUSY_LIVE=1 bin/fm-test-run.sh tests/fm-codex-herdr-busy-live-e2e.test.sh
+```
+
+```text
+ok - codex-cli 0.175.0 on Herdr 0.9.5: proven working makes the home summary valid
+ok - codex-cli 0.175.0 on Herdr 0.9.5: native idle stays unverified, and recovery still distinguishes dead and missing
+```
+
+This guard uses a named lab session and never needs a provider credential.
+
 ### Worker terminal identity
 
 Measured 2026-11-20 with Herdr 0.9.5 (protocol 22).

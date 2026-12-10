@@ -90,8 +90,9 @@
 # fm_busy_codex_hooks_verified): the approved contract prefers Codex's
 # app-server turn lifecycle with capability negotiation, and sanctions its
 # stable lifecycle hooks as the intermediate. Neither is usable on the
-# installed binary, so Codex classifies unknown codex-unverified rather than
-# falling back to idle, and fm-spawn installs no Codex busy wiring.
+# installed binary, so fm-spawn installs no Codex busy wiring. A bound Herdr
+# endpoint can still prove a Codex turn is working. Without that positive
+# observation Codex reports unknown codex-unverified.
 # docs/verification/supervision.md owns the evidence for both probes.
 #
 # Sourcing: set -u and set -e safe; no subshell-unfriendly globals.
@@ -151,7 +152,7 @@ fm_busy_codex_hooks_verified() {
 
 # fm_busy_codex_semantic_source: 0 when ANY verified Codex semantic source
 # exists. fm-spawn arms and wires Codex only behind this gate, and the
-# classifier reports unknown codex-unverified until it opens.
+# classifier can read Codex-owned records only after it opens.
 fm_busy_codex_semantic_source() {
   fm_busy_codex_appserver_observable || fm_busy_codex_hooks_verified
 }
@@ -875,7 +876,18 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
       ;;
     codex*)
       if ! fm_busy_codex_semantic_source; then
-        printf 'unknown codex-unverified'
+        # A native "blocked" can be a launch dialog, and a native idle says
+        # nothing about tools in flight. Require a working observation from
+        # the same recorded Codex endpoint and leave unexpected records alone.
+        local meta=${FM_BACKEND_HERDR_ENDPOINT_META:-"$state/$id.meta"}
+        if [ "$backend" = herdr ] && [ -f "$meta" ] \
+          && [ ! -e "$(fm_busy_record_path "$state" "$id")" ] \
+          && command -v fm_backend_busy_state >/dev/null 2>&1 \
+          && [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_busy_state herdr "$target" codex 2>/dev/null)" = busy ]; then
+          printf 'busy herdr-native'
+        else
+          printf 'unknown codex-unverified'
+        fi
         return 0
       fi
       ;;
