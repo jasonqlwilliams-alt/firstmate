@@ -80,9 +80,9 @@ fm_backend_agent_state tmux museliv:zsh
 alive
 ```
 
-`#{pane_current_command}` and foreground `ps -o comm=` read different name fields, but which one preserves executable identity is platform-dependent.
-On macOS the pane command reflected the rewritable title while the full install path could survive in `ps -o comm=`; in the Linux portable regression those roles reversed for the version-named native executable, with the identifying path retained in argv[0].
-The classifier therefore accepts a harness basename first, then an exact harness path component in the full executable path, then the same component in argv[0], without depending on which field carries it on a given platform.
+On macOS the pane command reflected the rewritable title while the full install path could survive in `ps -o comm=`.
+In the Linux portable regression the version-named native executable retained the identifying path in argv[0].
+The [tmux liveness probe](../tmux-backend.md#agent-liveness-probe) owns how those sources contribute to the verdict.
 
 The portable regression is CI-enforced.
 The real-harness drift guard spends no model tokens, so under the policy in `.agents/skills/firstmate-coding-guidelines/SKILL.md` it runs by default wherever tmux is installed and reports a capability skip elsewhere; `FM_HARNESS_LIVENESS_DRIFT=1` additionally turns an absent tool into a failure.
@@ -1229,6 +1229,7 @@ ok - real herdr: an agent that does not stop fails closed instead of being repor
 ```
 
 The current smoke test prints a fixture frame representing an empty Claude composer before launching a compiled `claude` stand-in so the interrupt exercises the composer guard.
+It verifies the stand-in by reading the foreground PID from Herdr and checking the arguments of that PID with `ps`.
 The stand-in runs within a nested foreground shell so Herdr's top-level prompt cleanup cannot race the fixture.
 The test stops the stand-in, reports an idle registration over the shell-only pane, and checks the stale verdict. [Herdr liveness contract](../herdr-backend.md#restart-and-liveness-behavior)
 The named lab starts panes with the Codex stand-in first on `PATH` and uses a Bash wrapper that bypasses user startup files, clears inherited prompt hooks, and disables history-file access.
