@@ -475,28 +475,38 @@ nm_reclassify_failed_run_as_held_green() {
 # refused socket, timeout, non-zero answer - means the daemon is not provably
 # up, which is the only fact the coarse fallback needs.
 nm_daemon_probe_down() {
-  local diagnostic probe_budget=$NM_TIMEOUT remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
-  if [ "${1:-}" = confirmed ]; then
-    if [ -n "$deadline" ]; then
-      remaining=$((deadline - $(date +%s) - 2))
-      [ "$remaining" -gt 0 ] || return 1
-      [ "$remaining" -ge "$probe_budget" ] || probe_budget=$remaining
-    fi
-    [ "$probe_budget" -gt 0 ] || return 1
-    # shellcheck source=bin/fm-timeout-lib.sh
-    . "$SCRIPT_DIR/fm-timeout-lib.sh"
-    diagnostic=$(cd "$WT" && fm_run_timed "$probe_budget" no-mistakes daemon status 2>&1)
-    case "$?" in
-      0|124) return 1 ;;
-    esac
-    case "$diagnostic" in
-      [Dd]aemon\ not\ running|[Dd]aemon\ is\ not\ running) return 0 ;;
-    esac
-    status_reports_daemon_socket_down "$diagnostic"
-    return
-  fi
   fm_nm_run_checked "$WT" "$NM_TIMEOUT" daemon status >/dev/null || return 0
   return 1
+}
+
+nm_confirmed_socket_blocker() {
+  local probe_budget=$NM_TIMEOUT remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
+  if [ -n "$deadline" ]; then
+    remaining=$((deadline - $(date +%s) - 2))
+    [ "$remaining" -gt 0 ] || return 1
+    [ "$remaining" -ge "$probe_budget" ] || probe_budget=$remaining
+  fi
+  [ "$probe_budget" -gt 0 ] || return 1
+  fm_run_timed "$probe_budget" bash -c '
+    . "$1/fm-classify-lib.sh"
+    decisions=$(status_open_decisions "$2") || exit 1
+    blocker=
+    while IFS= read -r decision; do
+      if note=$(status_no_mistakes_socket_blocker_note "$decision"); then
+        blocker=$note
+      fi
+    done <<< "$decisions"
+    [ -n "$blocker" ] || exit 1
+    diagnostic=$(cd "$3" && no-mistakes daemon status 2>&1)
+    case "$?" in
+      0|124) exit 1 ;;
+    esac
+    case "$diagnostic" in
+      [Dd]aemon\ not\ running|[Dd]aemon\ is\ not\ running) ;;
+      *) status_reports_daemon_socket_down "$diagnostic" || exit 1 ;;
+    esac
+    printf "%s" "$blocker"
+  ' fm-socket-blocker "$SCRIPT_DIR" "$LOG" "$WT"
 }
 
 nm_ci_step_status() {
@@ -780,13 +790,13 @@ if [ "$HAVE_RUN" = 1 ]; then
   # call are contradicted only when the run reports recent
   # activity; the answer is then to steer the crew to reattach without touching
   # the shared daemon.
+  if [ "$REPORT_HERDR" = true ] && SOCKET_BLOCKER=$(nm_confirmed_socket_blocker); then
+    emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
+  fi
   case "$LOG_VERB" in
     needs-decision|blocked)
-      if [ "$LOG_VERB" = blocked ] \
-        && { { [ "$REPORT_HERDR" = true ] \
-          && status_reports_no_mistakes_socket_down "$(status_line_note "$LOG_LINE")" \
-          && nm_daemon_probe_down confirmed; } \
-          || { [ "$REPORT_HERDR" = false ] && status_reports_daemon_socket_down "$LOG_LINE"; }; }; then
+      if [ "$REPORT_HERDR" = false ] && [ "$LOG_VERB" = blocked ] \
+        && status_reports_daemon_socket_down "$LOG_LINE"; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
       if [ "$RUN_STATE" != parked ]; then
@@ -827,6 +837,7 @@ fi
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
+  [ "$STATE_PURPOSE" != action ] || emit unknown none "no current-state source available"
   MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
   if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
     MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null) || true

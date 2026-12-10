@@ -822,7 +822,7 @@ task_json_one() {  # <captured-meta>
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source current_detail pending_decision blocked_event report_present=0 pr_from_status
   local cancelled_pr_awaiting_merge=false
-  local open_decisions_tsv open_decisions_json retained_decisions_tsv decision decision_fields
+  local open_decisions_tsv open_decisions_json decision
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -902,27 +902,17 @@ task_json_one() {  # <captured-meta>
   # open decision surfacing.
   open_decisions_tsv=$(status_open_decisions "$status_log")
   if [ "$kind" != secondmate ]; then
-    retained_decisions_tsv=$open_decisions_tsv
-    if [ "$backend:$current_source" = herdr:run-step ]; then
-      retained_decisions_tsv=$(
-        while IFS= read -r decision; do
-          decision_fields=${decision#*$'\t'}
-          if [ "${decision_fields%%$'\t'*}" = blocked ] \
-            && status_reports_no_mistakes_socket_down "${decision_fields#*$'\t'}"; then
-            continue
-          fi
-          printf '%s\n' "$decision"
-        done <<< "$open_decisions_tsv"
-      )
-    fi
-    if [ "$retained_decisions_tsv" != "$open_decisions_tsv" ]; then
-      open_decisions_tsv=$retained_decisions_tsv
-    else
-      case "$backend:$current_source:$current_state" in
-        herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
-        *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
-      esac
-    fi
+    case "$backend:$current_source:$current_state" in
+      herdr:run-step:*)
+        open_decisions_tsv=$(
+          while IFS= read -r decision; do
+            status_no_mistakes_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
+          done <<< "$open_decisions_tsv"
+        )
+        ;;
+      herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
+      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
+    esac
   fi
   open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
     [ splits("\n") | select(length > 0)

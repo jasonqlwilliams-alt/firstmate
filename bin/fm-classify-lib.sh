@@ -167,17 +167,19 @@ status_reports_daemon_socket_down() {  # <line>
   return 1
 }
 
-status_reports_no_mistakes_socket_down() {  # <note>
-  local note
-  note=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-  case "$note" in
-    'no-mistakes daemon '*) note=${note#'no-mistakes daemon '} ;;
+status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
+  local fields=${1#*$'\t'} note lowered
+  [ "${fields%%$'\t'*}" = blocked ] || return 1
+  note=${fields#*$'\t'}
+  lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
+  case "$lowered" in
+    'no-mistakes daemon '*) lowered=${lowered#'no-mistakes daemon '} ;;
     *) return 1 ;;
   esac
-  case "$note" in
+  case "$lowered" in
     'connection refused'*|'connections refused'*|'socket connection refused'*|\
     'socket refused connection'*|'socket refuses connection'*|'socket refusing connection'*|\
-    'socket missing'*|'socket is missing'*|'missing socket'*) return 0 ;;
+    'socket missing'*|'socket is missing'*|'missing socket'*) printf '%s' "$note" ;;
     *) return 1 ;;
   esac
 }

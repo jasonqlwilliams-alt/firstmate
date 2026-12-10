@@ -675,8 +675,16 @@ test_herdr_socket_event_requires_current_daemon_evidence() {
   assert_contains "$out" "state: blocked · source: status-log" "confirmed current daemon failure preserves the blocker"
   [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-socket)" = none ] \
     || fail "reporting policy changed watcher absorption for an established socket blocker"
-  printf 'blocked [key=container]: Docker daemon connection refused while running no-mistakes\n' \
-    > "$d/state/feat-herdr-socket.status"
+  printf '%s\n' 'blocked [key=container]: Docker daemon connection refused while running no-mistakes' \
+    'note: documented the release steps' >> "$d/state/feat-herdr-socket.status"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon socket refused connections" \
+    "a later note cannot hide a confirmed outage for an open blocker"
+  printf '%s\n' 'resolved [key=pipeline]: daemon recovered' >> "$d/state/feat-herdr-socket.status"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "a resolved pipeline blocker cannot override an attributed run"
+  printf '%s\n' 'blocked [key=container]: Docker daemon connection refused while running no-mistakes' \
+    >> "$d/state/feat-herdr-socket.status"
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "an unrelated daemon blocker cannot override an attributed run"
   pass "Herdr reports current daemon failure and keeps historical socket events subordinate to an attributed run"

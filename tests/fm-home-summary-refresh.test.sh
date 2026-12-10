@@ -153,6 +153,10 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
     'axi status')
       printf 'run:\n  id: fixture-run\n  branch: fm/ledger-task\n  status: running\n  head: "%s"\n' "$FM_TEST_ACTIVE_RUN_HEAD" ;;
     'daemon status')
+      if [ "${FM_TEST_DAEMON_DOWN:-0}" = 1 ]; then
+        printf 'daemon is not running\n' >&2
+        exit 1
+      fi
       if [ -n "${FM_TEST_DAEMON_PROBE_MARK:-}" ]; then
         : > "$FM_TEST_DAEMON_PROBE_MARK"
         sleep 20
@@ -296,9 +300,14 @@ jq -e --arg alias "$LOCAL_MATE/." '.home == $alias' "$LOCAL_MATE/state/home-summ
   || fail "the writer did not publish the alias spelling under test"
 read_local_mate() {
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
-    FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" "$ROOT/bin/fm-crew-state.sh" local-mate
+    FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
+    "$ROOT/bin/fm-crew-state.sh" local-mate "$@"
 }
-mate_state=$(read_local_mate)
+mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/mate-action-process" read_local_mate action)
+assert_contains "$mate_state" 'state: unknown · source: none' "the local mate action verdict remains unknown"
+[ ! -e "$TMP_ROOT/mate-action-process" ] || fail "the local mate action read inspected foreground processes"
+mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/mate-report-process" read_local_mate)
+[ -e "$TMP_ROOT/mate-report-process" ] || fail "the local mate report omitted its foreground process read"
 assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available' \
   "direct read keeps an unbound receipt and a historical working event out of current state"
 local_parent_snapshot() {
@@ -972,6 +981,10 @@ fi
 exec "$FM_TEST_REAL_HEAD" "$@"
 SH
 chmod +x "$partial_registry_bin/head"
+PATH="$partial_registry_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" \
+  FM_TEST_REGISTRY_FILE="$local_registry" FM_TEST_REGISTRY_FAILED="$TMP_ROOT/action-registry-read" \
+  read_local_mate action >/dev/null
+[ ! -e "$TMP_ROOT/action-registry-read" ] || fail "the local mate action read validated the reporting registry"
 mate_state=$(PATH="$partial_registry_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" \
   FM_TEST_REGISTRY_FILE="$local_registry" FM_TEST_REGISTRY_FAILED="$TMP_ROOT/registry-read-failed" \
   FM_TEST_MATE_PS_MARK="$TMP_ROOT/partial-registry-process" \
@@ -1363,14 +1376,25 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --js
        ["container","blocked","Docker daemon connection refused"]]
     and .paths.status_log.last_event.raw == "note: documented the release steps")
 ' >/dev/null || fail "a later note masked unrelated decisions or a Docker error was treated as a pipeline blocker"
+
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish during a confirmed outage"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .active_children == []
+  and any(.holds[]; .id == "ledger-task" and (.reason | contains("no-mistakes daemon socket refused connections")))
+  and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")
+  and [.decisions_open[] | select(.id == "ledger-task") | .key] == ["release","package","pipeline","container"]' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "a later note hid the confirmed outage or removed an unresolved decision"
+
+printf '%s\n' 'resolved [key=pipeline]: daemon recovered' >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$WRITER" \
-  || fail "the writer did not publish after an ordinary note"
+  || fail "the writer did not publish after the pipeline key was resolved"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
   and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] ==
     [["release","needs-decision"],["package","blocked"],["container","blocked"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "the published summary lost the attributed run or unrelated keys after an ordinary note"
+  || fail "resolving the pipeline key lost the attributed run or unrelated open decisions"
 
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
   "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"
