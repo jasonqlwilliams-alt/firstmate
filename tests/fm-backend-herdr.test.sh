@@ -10,8 +10,8 @@
 # gated on the herdr binary actually being installed.
 set -u
 
-# shellcheck source=tests/lib.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
 # shellcheck source=tests/sleeping-process-helpers.sh
 . "$ROOT/tests/sleeping-process-helpers.sh"
 # shellcheck source=tests/herdr-test-safety.sh
@@ -1783,6 +1783,55 @@ test_presentation_default_falls_back_below_the_floor() {
   assert_contains "$(cat "$stderr")" "0.8.0" \
     "the below-floor warning must name the upgrade that fixes it"
   pass "herdr presentation: an unconfigured home below the floor falls back flat with one naming warning"
+}
+
+test_spawn_reuses_flat_workspace_below_the_floor() {
+  local dir home proj wt fb id=below-floor out
+  dir="$TMP_ROOT/spawn-below-floor"
+  home="$dir/home"; proj="$dir/project"; wt="$dir/worktree"
+  fm_test_spawn_home "$home" claude
+  fm_test_spawn_brief "$home" "$id"
+  fm_git_worktree "$proj" "$wt" "fm/$id" || fail "could not prepare below-floor spawn worktree"
+  fb=$(fm_test_make_spawn_fakebin "$dir" claude)
+  cat > "$fb/herdr" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "$1 $2" in
+  'status --json')
+    printf '{"client":{"version":"%s","protocol":%s},"server":{"running":true,"version":"%s","protocol":%s}}\n' \
+      "$FM_TEST_HERDR_VERSION" "$FM_TEST_HERDR_PROTOCOL" "$FM_TEST_HERDR_VERSION" "$FM_TEST_HERDR_PROTOCOL" ;;
+  'session list')
+    jq -n --arg session "$HERDR_SESSION" --arg socket "$FM_TEST_HERDR_DIR/herdr.sock" \
+      '{sessions:[{name:$session,running:true,socket_path:$socket}]}' ;;
+  'workspace list')
+    printf '%s\n' '{"result":{"workspaces":[{"workspace_id":"w7","label":"firstmate","focused":true,"active_tab_id":"w7:t1"}]}}' ;;
+  'tab list') printf '%s\n' '{"result":{"tabs":[{"tab_id":"w7:t1","label":"helm"}]}}' ;;
+  'workspace create'|'tab create')
+    printf '%s\n' "$1 $2 $3 $4" >> "$FM_TEST_HERDR_DIR/creates"
+    [ "$1 $3 $4" = 'tab --workspace w7' ] || exit 1
+    printf '%s\n' '{"result":{"tab":{"tab_id":"w7:t2"},"root_pane":{"pane_id":"w7:p2","terminal_id":"term-worker"}}}' ;;
+  'pane get')
+    [ "$3" = w7:p2 ] || exit 1
+    jq -n --arg cwd "$FM_FAKE_PANE_PATH" \
+      '{result:{pane:{pane_id:"w7:p2",terminal_id:"term-worker",foreground_cwd:$cwd}}}' ;;
+  'pane run'|'pane send-text'|'pane send-keys') [ "$3" = w7:p2 ] ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fb/herdr"
+
+  out=$(HERDR_SESSION=fmtest-below-floor FM_BACKEND_HERDR_CLIENT_SESSION='' FM_TRACE_CONTEXT=off \
+    FM_TEST_HERDR_DIR="$dir" FM_TEST_HERDR_VERSION="$BELOW_FLOOR_VERSION" FM_TEST_HERDR_PROTOCOL="$BELOW_FLOOR_PROTOCOL" \
+    fm_test_run_spawn "$home" "$wt" "$fb" "$id" "$proj" --backend herdr --mode local-only --yolo off) \
+    || fail "below-floor Herdr spawn failed: $out"
+  [ "$(cat "$dir/creates")" = 'tab create --workspace w7' ] \
+    || fail "below-floor spawn must create only a task tab in the existing firstmate workspace"
+  grep -Fxq 'herdr_workspace_id=w7' "$home/state/$id.meta" \
+    || fail "below-floor spawn did not record the existing workspace"
+  assert_absent "$home/state/$id.herdr-presentation" "below-floor spawn published a presentation journal"
+  assert_contains "$(grep '^warning:' <<< "$out")" "$BELOW_FLOOR_VERSION" \
+    "below-floor spawn did not warn about Herdr $BELOW_FLOOR_VERSION: $out"
+  pass "fm-spawn: an unconfigured home reuses its flat workspace below the Herdr presentation floor"
 }
 
 test_presentation_unreadable_release_falls_back() {
@@ -5665,6 +5714,7 @@ test_create_task_creates_and_parses_ids
 test_create_task_creates_with_no_focus_flag
 test_presentation_defaults_on_at_or_above_the_floor
 test_presentation_default_falls_back_below_the_floor
+test_spawn_reuses_flat_workspace_below_the_floor
 test_presentation_unreadable_release_falls_back
 test_presentation_explicit_opt_in_survives_the_floor
 test_presentation_explicit_off_opts_out
