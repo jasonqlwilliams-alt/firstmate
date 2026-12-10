@@ -201,7 +201,7 @@ Every classification returns a verdict of busy, idle, unknown, or dead together 
 Each converted adapter reports its own turn lifecycle through a machine-readable contract the vendor already exposes, rather than through rendered footer text: Pi and pi-signed through the Firstmate-owned extension's `agent_start` and `agent_settled` confirmed by `ctx.isIdle()`, omp through its extension's `agent_start` and `agent_end` without `willContinue`, OpenCode through its plugin's semantic `session.status`, Claude through owned `UserPromptSubmit`, `Stop`, `StopFailure`, and `SessionEnd` hooks, Muse through its session log, and Cursor through its conversation transcript.
 Kimi behind Pi inherits Pi's lifecycle.
 Codex and standalone Kimi require verified turn-lifecycle sources, and Grok keeps a rendered-tail fallback scoped to Grok.
-Herdr's native Codex status can outlive the process that reported it, so it cannot establish current Codex work.
+Herdr's native status can outlive the process that reported it, so worker state remains unknown when that observation is the only evidence of current work.
 
 Missing, malformed, stale, untrusted, or unverified semantic state is unknown, never idle, and unknown is never promoted to busy either.
 Ordinary task-state consumers act only on an exact busy verdict, so an unreadable worker surfaces for a closer look instead of being absorbed as still-working or written off as finished.

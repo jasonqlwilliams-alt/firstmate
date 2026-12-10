@@ -114,6 +114,14 @@ if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell
     mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
   fi
   pid=${FM_TEST_MATE_PID:-1001}
+  if [ -n "${FM_TEST_MATE_HANDOFF_MARK:-}" ]; then
+    mark="$FM_TEST_MATE_HANDOFF_MARK${FM_CREW_STATE_META_OVERRIDE:+.crew}"
+    if [ -e "$mark" ]; then
+      pid=$FM_TEST_MATE_HANDOFF_PID
+    else
+      : > "$mark"
+    fi
+  fi
   if [ "${2:-}" = fm-local-shell ]; then pid=1000; fi
   if { [ "${FM_TEST_MATE_ENDPOINT_DEAD:-0}" = 1 ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; }; then
     pid=1000
@@ -298,6 +306,26 @@ for partial_pid in 1000 1001; do
       and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
     "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
     || fail "the writer lost confirmed pane presence or trusted a partial process inventory"
+done
+
+for foreground_pid in 1000 1001; do
+  next_foreground_pid=$((2001 - foreground_pid))
+  handoff_mark="$TMP_ROOT/direct-handoff-$foreground_pid"
+  mate_state=$(FM_TEST_MATE_PID="$foreground_pid" FM_TEST_MATE_HANDOFF_PID="$next_foreground_pid" \
+    FM_TEST_MATE_HANDOFF_MARK="$handoff_mark" read_local_mate)
+  [ -e "$handoff_mark" ] || fail "the direct fixture did not sample the original foreground"
+  assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' \
+    "a same-pane foreground handoff invalidates the direct liveness sample"
+  handoff_mark="$TMP_ROOT/parent-handoff-$foreground_pid"
+  FM_TEST_MATE_PID="$foreground_pid" FM_TEST_MATE_HANDOFF_PID="$next_foreground_pid" \
+    FM_TEST_MATE_HANDOFF_MARK="$handoff_mark" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "a foreground handoff blocked publication"
+  [ -e "$handoff_mark" ] || fail "the fleet did not sample the original foreground"
+  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+    and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+      and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+    || fail "the writer published liveness from before the foreground handoff"
 done
 
 printf 'resolved [key=fixture]: decision closed\n' > "$LOCAL_PARENT/state/local-mate.status"

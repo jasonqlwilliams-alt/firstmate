@@ -121,7 +121,7 @@ secondmate_registry_path_key() {
 
 secondmate_registry_validate_bindings() {
   local reg=$1 resolver=$2 expected_id=${3:-} expected_home=${4:-}
-  local max_bytes=${5:-} snapshot bytes
+  local max_bytes=${5:-} snapshot bytes tmp rc=0
   SECONDMATE_REGISTRY_MATCH_HOST=
   SECONDMATE_REGISTRY_MATCH_ROOT=
   SECONDMATE_REGISTRY_MATCH_HOME=
@@ -134,46 +134,46 @@ secondmate_registry_validate_bindings() {
     SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
     return 1
   fi
-  if [ -n "$max_bytes" ]; then
-    case "$max_bytes" in *[!0-9]*) return 1 ;; esac
-    [ "$max_bytes" -gt 0 ] && [ "$max_bytes" -lt 9223372036854775807 ] || return 1
-    if ! snapshot=$(
-      set -o pipefail
-      LC_ALL=C head -c "$((10#$max_bytes + 1))" "$reg" | (
-        if IFS= read -r -d '' content; then exit 1; fi
-        printf '%s\036' "$content"
-      )
-    ); then
+  if [ -z "$max_bytes" ]; then
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-secondmate-registry.XXXXXX") || {
+      SECONDMATE_REGISTRY_ERROR="could not create secondmate registry validation state"
+      return 1
+    }
+    if cat "$reg" > "$tmp/registry" 2>/dev/null; then
+      secondmate_registry_validate_binding_snapshot "$resolver" "$expected_id" "$expected_home" \
+        < "$tmp/registry" || rc=$?
+    else
       SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
-      return 1
+      rc=1
     fi
-    snapshot=${snapshot%$'\036'}
-    bytes=$(printf '%s' "$snapshot" | LC_ALL=C wc -c) || return 1
-    if [ "$bytes" -gt "$max_bytes" ]; then
-      SECONDMATE_REGISTRY_ERROR="secondmate registry exceeded byte limit: $reg"
-      return 1
-    fi
+    rm -rf -- "$tmp"
+    return "$rc"
   fi
-  secondmate_registry_validate_binding_stream "$resolver" "$expected_id" "$expected_home" < <(
+  case "$max_bytes" in *[!0-9]*) return 1 ;; esac
+  [ "$max_bytes" -gt 0 ] && [ "$max_bytes" -lt 9223372036854775807 ] || return 1
+  if ! snapshot=$(
     set -o pipefail
-    if [ -n "$max_bytes" ]; then printf '%s' "$snapshot"; else cat -- "$reg"; fi |
-      LC_ALL=C sed 's/^/ /' && printf '\nregistry-complete\n'
-  ) || {
-    SECONDMATE_REGISTRY_ERROR=${SECONDMATE_REGISTRY_ERROR:-"secondmate registry is unavailable or unsafe: $reg"}
+    LC_ALL=C head -c "$((10#$max_bytes + 1))" "$reg" | (
+      if IFS= read -r -d '' content; then exit 1; fi
+      printf '%s\036' "$content"
+    )
+  ); then
+    SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
     return 1
-  }
+  fi
+  snapshot=${snapshot%$'\036'}
+  bytes=$(printf '%s' "$snapshot" | LC_ALL=C wc -c) || return 1
+  if [ "$bytes" -gt "$max_bytes" ]; then
+    SECONDMATE_REGISTRY_ERROR="secondmate registry exceeded byte limit: $reg"
+    return 1
+  fi
+  secondmate_registry_validate_binding_snapshot "$resolver" "$expected_id" "$expected_home" <<< "$snapshot"
 }
 
-secondmate_registry_validate_binding_stream() {
+secondmate_registry_validate_binding_snapshot() {
   local resolver=$1 expected_id=$2 expected_home=$3
   local bindings='' binding line id host root home home_key duplicate_homes duplicate_ids overlaps expected_home_key
   while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      registry-complete) break ;;
-      " "*) line=${line# } ;;
-      '') continue ;;
-      *) return 1 ;;
-    esac
     case "$line" in
       "- "*)
         if ! secondmate_registry_parse_line "$line"; then
@@ -259,7 +259,6 @@ secondmate_registry_validate_binding_stream() {
         ;;
     esac
   done
-  [ "$line" = registry-complete ] || return 1
   duplicate_homes=$(printf '%s' "$bindings" | awk -F '\t' '
     {
       if ($1 in owner) {

@@ -1456,10 +1456,11 @@ test_no_run_grok_uses_isolated_fallback() {
   pass "grok still reads working through its isolated rendered-tail fallback"
 }
 
-test_no_run_herdr_unknown_uses_backend_capture() {
-  command -v jq >/dev/null 2>&1 || { pass "herdr pane fallback skipped without jq"; return; }
+test_no_run_herdr_claude_replacement_requires_worker_evidence() {
+  command -v jq >/dev/null 2>&1 || { pass "herdr Claude replacement skipped without jq"; return; }
   reset_fakes
-  local d; d=$(new_case herdr-busy)
+  local d out gen
+  d=$(new_case herdr-busy)
   make_repo_on_branch "$d/wt" fm/feat-herdr
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
@@ -1469,11 +1470,20 @@ test_no_run_herdr_unknown_uses_backend_capture() {
   FM_FAKE_TMUX_MISSING=1
   FM_FAKE_HERDR_BUSY=1
   FM_FAKE_HERDR_AGENT_STATUS=working
-  local out; out=$(run_crew_state "$d" feat-herdr)
-  assert_contains "$out" "state: working" "herdr native busy -> working"
-  assert_contains "$out" "source: pane" "herdr native busy -> pane source"
-  assert_contains "$out" "herdr-native" "the herdr verdict names its native source"
-  pass "herdr's native busy verdict reads working with no record present"
+  local FM_FAKE_HERDR_AGENT_NAME=claude FM_FAKE_HERDR_PROCESS_NAME=claude FM_FAKE_HERDR_PROCESS_PID
+  export FM_FAKE_HERDR_AGENT_NAME FM_FAKE_HERDR_PROCESS_NAME FM_FAKE_HERDR_PROCESS_PID
+  for FM_FAKE_HERDR_PROCESS_PID in 424242 424243; do
+    out=$(run_crew_state "$d" feat-herdr)
+    assert_contains "$out" "harness state unavailable (unknown missing)" \
+      "a Claude registration cannot prove a turn for the same-terminal Claude process"
+  done
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr)
+  "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr busy --gen "$gen" \
+    --source claude-hook --event user-prompt-submit
+  out=$(run_crew_state "$d" feat-herdr)
+  assert_contains "$out" "state: working" "a trusted hook proves current work for the replacement"
+  assert_contains "$out" "harness busy (claude-hook)" "current work is attributed to the worker evidence"
+  pass "same-harness replacement requires independent evidence of current work"
 }
 
 test_no_run_codex_rejects_unattributed_herdr_registration() {
@@ -1514,7 +1524,7 @@ test_no_run_codex_rejects_unattributed_herdr_registration() {
     if [ "$harness" = exec ]; then FM_FAKE_HERDR_PROCESS_NAME=codex; fi
     fm_write_meta "$d/state/feat-codex.meta" "window=default:w1:p2" "worktree=$d/wt" \
       "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=$harness"
-    for registration in codex '' helper; do
+    for registration in codex claude '' helper; do
       FM_FAKE_HERDR_AGENT_NAME=$registration
       out=$(run_crew_state "$d" feat-codex)
       assert_contains "$out" "state: unknown" \
@@ -1579,7 +1589,8 @@ SH
 test_no_run_herdr_alive_with_failed_read_stays_live() {
   command -v jq >/dev/null 2>&1 || { pass "herdr alive/read-fail test skipped without jq"; return; }
   reset_fakes
-  local d; d=$(new_case herdr-alive-readfail)
+  local d out gen
+  d=$(new_case herdr-alive-readfail)
   make_repo_on_branch "$d/wt" fm/feat-herdr-alive
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr-alive.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
@@ -1588,14 +1599,21 @@ test_no_run_herdr_alive_with_failed_read_stays_live() {
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_MISSING=1
   # The 200-line scrollback read fails while the cheap pane get / agent get
-  # pair answers: the pane is present and its agent is working.
+  # pair answers: the pane is present and its agent is alive.
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_AGENT_STATUS=working
-  local out; out=$(run_crew_state "$d" feat-herdr-alive)
-  assert_contains "$out" "state: working" "an alive endpoint with a failed scrollback read stays live"
+  out=$(run_crew_state "$d" feat-herdr-alive)
+  assert_contains "$out" "harness state unavailable (unknown missing)" \
+    "an alive agent without worker evidence has unknown turn state"
   assert_not_contains "$out" "backend unreachable" "an authoritative alive answer is never unreachable"
   assert_not_contains "$out" "backend target gone" "an authoritative alive answer is never death"
-  pass "an alive endpoint whose scrollback read failed stays working"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-alive)
+  "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-alive busy --gen "$gen" \
+    --source claude-hook --event user-prompt-submit
+  out=$(run_crew_state "$d" feat-herdr-alive)
+  assert_contains "$out" "state: working" "authoritative worker evidence remains usable after a failed scrollback read"
+  assert_contains "$out" "harness busy (claude-hook)" "a working turn is attributed to the trusted record"
+  pass "failed scrollback preserves reachability and the worker's independent turn evidence"
 }
 
 # Issue #4115: a registration Herdr kept after its Pi exited to a plain shell is
@@ -1637,11 +1655,9 @@ test_no_run_herdr_stale_working_record_is_never_busy() {
   FM_FAKE_HERDR_PROCESS=shell
   local out; out=$(run_crew_state "$d" feat-herdr-stale-working)
   assert_not_contains "$out" "state: working" "a stale working record over a shell-only pane must never read busy"
-  assert_not_contains "$out" "herdr-native" "the native busy verdict must not be trusted for a shell-only pane"
-  # The control: the same record with a live harness in the foreground is busy.
-  FM_FAKE_HERDR_PROCESS=agent
-  out=$(run_crew_state "$d" feat-herdr-stale-working)
-  assert_contains "$out" "state: working" "the same working record with a live harness process must still read working"
+  out=$(PATH="$d/fakebin:$PATH" FM_BACKEND_HERDR_ENDPOINT_META="$d/state/feat-herdr-stale-working.meta" \
+    bash -c '. "$1/bin/fm-backend.sh"; fm_backend_busy_state herdr default:w1:p2' bash "$ROOT")
+  [ "$out" = unknown ] || fail "the backend busy reader must reject a registration over a shell-only pane"
   pass "herdr stale working record never reports a shell-only pane busy"
 }
 
@@ -2607,7 +2623,7 @@ test_other_branch_run_ignored
 test_no_run_busy_pane
 test_no_run_footer_text_alone_is_not_working
 test_no_run_grok_uses_isolated_fallback
-test_no_run_herdr_unknown_uses_backend_capture
+test_no_run_herdr_claude_replacement_requires_worker_evidence
 test_no_run_codex_rejects_unattributed_herdr_registration
 test_no_run_herdr_cli_failure_reads_unreachable_not_gone
 test_no_run_herdr_alive_with_failed_read_stays_live

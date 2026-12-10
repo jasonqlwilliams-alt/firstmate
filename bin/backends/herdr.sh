@@ -3800,22 +3800,11 @@ fm_backend_herdr_agent_status_raw() {  # <session> <pane_id>
 # mid-turn, issue #4115) reads `unknown`, never busy, so the recovery classifier
 # cannot report a shell-only pane as working. Only the busy case pays the extra
 # process read; idle and unknown are never trusted as busy by any consumer.
-fm_backend_herdr_busy_state() {  # <target> [worker]
-  local verdict observation agent status
+fm_backend_herdr_busy_state() {  # <target>
+  local verdict
   fm_backend_herdr_target_ready "$1" || { printf 'unknown'; return 0; }
-  if [ "${2:-}" = worker ]; then
-    observation=$(fm_backend_herdr_agent_identity_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
-      || { printf 'unknown'; return 0; }
-    agent=${observation%%$'\t'*}
-    status=${observation#*$'\t'}
-    case "$agent" in
-      agy|claude|copilot|cursor|gemini|grok|kimi|muse|omp|opencode|pi|rovo) ;;
-      *) printf 'unknown'; return 0 ;;
-    esac
-  else
-    status=$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")
-  fi
-  verdict=$(fm_backend_herdr_classify_agent_status "$status")
+  verdict=$(fm_backend_herdr_classify_agent_status \
+    "$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")")
   if [ "$verdict" = busy ] \
     && [ "$(fm_backend_herdr_pane_process_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" = shell ]; then
     verdict=unknown
