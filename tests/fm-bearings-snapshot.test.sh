@@ -366,11 +366,11 @@ test_domain_alpha_stale_parent_event_does_not_become_current_work() {
           and .provenance == "structured-home"
           and .freshness == "stale"
           and .contradiction == false))
-      and (.gates | all(.owner != "domain-alpha"))
+      and (.gates | any(.[]; .id == "legal-release" and .owner == "domain-alpha"))
       and (.landed | any(.[]; .id == "phase7" and .owner == "domain-alpha"))
   ' >/dev/null || fail "stale parent Phase 7 event overrode authoritative Domain Alpha state: $json"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
-    FM_SNAPSHOT_NOW_EPOCH=1783792800 FM_SNAPSHOT_TERMINAL_LINES=2 FM_SNAPSHOT_TERMINAL_BYTES=64 \
+    FM_SNAPSHOT_NOW_EPOCH=1783792800 \
     NET_LOG="$home/net.log" FAKE_GH_FAIL=1 "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
     .secondmate_current.records[] | select(.id == "domain-alpha")
@@ -378,17 +378,15 @@ test_domain_alpha_stale_parent_event_does_not_become_current_work() {
       and .freshness.status == "stale"
       and .terminal_evidence.provenance == "parent-direct-report-terminal"
       and .terminal_evidence.trust == "untrusted-supplement"
-      and .terminal_evidence.captured == true
-      and .terminal_evidence.lines == 2
-      and .terminal_evidence.bytes <= 64
+      and .terminal_evidence.captured == false
       and (.terminal_evidence | has("content") | not)
-      and .terminal_evidence.event_note_seen == true
+      and .terminal_evidence.event_note_seen == false
       and .reconcile_inventory == null
       and .terminal_evidence.contradiction == false
       and .contradiction == false
-  ' >/dev/null || fail "bounded terminal contradiction evidence was not labeled and subordinate: $canonical"
+  ' >/dev/null || fail "the launch-unbound read retained terminal or reconciliation evidence: $canonical"
   [ ! -s "$home/net.log" ] || fail "Domain Alpha structured-home read made a network call: $(cat "$home/net.log")"
-  pass "Domain Alpha preserves landed history and withholds launch-unbound state"
+  pass "Domain Alpha preserves its gate and landed history with current state unknown"
 }
 
 test_gnu_stat_uses_file_formats_without_bsd_fallback_pollution() {
@@ -508,11 +506,10 @@ EOF
 }
 
 test_structured_child_decision_reaches_captains_call() {
-  local home mate fakebin json
+  local home mate fakebin json canonical
   home=$(make_home child-decision-parent)
   mate="$TMP_ROOT/child-decision-home"
   write_domain_alpha_fixture "$home" "$mate"
-  rm "$home/state/domain-alpha.meta"
   mkdir -p "$mate/projects/phase8"
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight
@@ -532,11 +529,17 @@ EOF
   fakebin=$(make_fakebin "$home")
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
-    (.secondmates | any(.[]; .id == "domain-alpha" and .state == "captain_decision"))
+    (.secondmates | any(.[]; .id == "domain-alpha" and .state == "unknown"))
       and (.decisions_open | any(.[]; .id == "domain-alpha/phase8-decision-release"
         and .key == "phase8-decision-release" and .verb == "captain-hold"))
       and (.in_flight | any(.[]; .id == "domain-alpha") | not)
   ' >/dev/null || fail "structured child captain hold did not reach Captain Call: $json"
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "domain-alpha"
+      and [.decisions_open[] | {id, source}] == [{id:"phase8-decision-release",source:"backlog"}]
+      and .endpoints == [] and .reconcile_inventory == null)
+  ' >/dev/null || fail "fleet inventory did not distinguish the durable hold from endpoint-dependent claims"
   pass "a structured child captain hold reaches Captain's Call"
 }
 
@@ -578,7 +581,7 @@ write_parent_secondmate_event() {  # <parent> <id> <home> <note>
 }
 
 test_bad_secondmate_homes_never_revive_parent_work() {
-  local home fakebin missing invalid unreadable malformed unknown_child wt json
+  local home fakebin missing invalid unreadable malformed unknown_child wt json canonical
   home=$(make_home bad-homes)
   : > "$home/data/secondmates.md"
   missing="$TMP_ROOT/missing-home"
@@ -617,6 +620,11 @@ test_bad_secondmate_homes_never_revive_parent_work() {
 
   fakebin=$(make_fakebin "$home")
   json=$(run "$home" "$fakebin" --json)
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "malformed"
+      and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null)
+  ' >/dev/null || fail "the backlog diagnostic was lost or turned into a reconciliation request"
   chmod 700 "$unreadable/data"
   printf '%s' "$json" | jq -e '
     (.secondmates | length) == 5

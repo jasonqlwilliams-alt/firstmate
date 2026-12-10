@@ -818,8 +818,10 @@ fi
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
   [ ! -L "$LIVE_META" ] || emit unknown none "no current-state source available"
-  case "$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" \
-    "${FM_CREW_STATE_REGISTRY_MAX_BYTES:-}" 2>/dev/null)" in
+  MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" \
+    "${FM_CREW_STATE_REGISTRY_MAX_BYTES:-}" 2>/dev/null)
+  require_current_endpoint
+  case "$MATE_AGENT" in
     alive|present) ;;
     missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;
     dead) emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)" ;;

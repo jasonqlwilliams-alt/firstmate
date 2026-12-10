@@ -72,7 +72,8 @@ cat > "$FAKEBIN/ps" <<'SH'
 #!/usr/bin/env bash
 if [ "$1 ${2:-}" = '-t fm-local-fixture' ]; then
   if [ -n "${FM_TEST_MATE_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_PS_MARK"; fi
-  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
+  if { [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] || [ "${FM_TEST_MATE_RELAUNCH_DIRECT:-0}" = 1 ]; } \
+    && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
     mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
   fi
   pid=${FM_TEST_MATE_PID:-1001}
@@ -252,8 +253,17 @@ for path_fields in home both; do
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "local parent $path_fields ledger did not publish"
   assert_local_parent_alive
 done
-printf -- '- [x] landed-before-launch - Prior work (repo: firstmate) (kind: ship) (merged 2026-08-28)\n' \
-  >> "$LOCAL_MATE/data/backlog.md"
+cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/idle-home-ledger.json"
+cat > "$LOCAL_MATE/data/backlog.md" <<'MD'
+## In flight
+
+## Queued
+- [ ] mate-hold - Choose deployment order (repo: firstmate) (kind: captain) (hold: captain choice pending) (hold-kind: captain)
+- [ ] mate-queued - Prepare deployment (repo: firstmate) (kind: ship)
+
+## Done
+- [x] landed-before-launch - Prior work (repo: firstmate) (kind: ship) (merged 2026-08-28)
+MD
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
   || fail "child refresh could not publish with the exact registered home"
@@ -261,7 +271,10 @@ local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
       and .current_state.source == "none" and .endpoint.agent_alive == "alive")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-      and .provenance.summary_source == "local-ledger" and .reconcile_inventory == null)
+      and .provenance.summary_source == "local-ledger" and .reconcile_inventory == null
+      and any(.decisions_open[]; .id == "mate-hold" and .source == "backlog")
+      and any(.holds[]; .id == "mate-hold" and .source == "backlog")
+      and any(.queued[]; .id == "mate-queued") and .counts.queued == 2)
   ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
 
 for launch_epoch in "$EPOCH_TWO" "$EPOCH_ONE" "$((EPOCH_ONE - 1))"; do
@@ -282,6 +295,15 @@ done
 old_generation="s$((EPOCH_ONE - 1)).1001.1"
 new_generation="s$EPOCH_TWO.1001.1"
 resampled_meta="$TMP_ROOT/relaunched-mate.meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+mate_state=$(FM_TEST_MATE_PID=1000 FM_TEST_MATE_RELAUNCH_DIRECT=1 \
+  FM_TEST_MATE_RELAUNCH_META="$resampled_meta" read_local_mate)
+[ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the direct endpoint probe"
+assert_contains "$mate_state" 'state: unknown · source: none · task generation changed during state read' \
+  "direct read must discard the old shell-only endpoint observation after relaunch"
+
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
@@ -319,7 +341,10 @@ for prior_generation in absent "$old_generation"; do
         any($tasks[]; .spawn_gen == $prior and .current_state.state == "unknown"
           and .current_state.source == "none" and .endpoint.exists == null) end)
       and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-        and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
+        and .reconcile_inventory == null and .active_children == [] and .endpoints == []
+        and any(.decisions_open[]; .id == "mate-hold" and .source == "backlog")
+        and any(.holds[]; .id == "mate-hold" and .source == "backlog")
+        and any(.queued[]; .id == "mate-queued") and .counts.queued == 2)
       and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
     ' >/dev/null || fail "fleet did not withhold superseded evidence for $prior_generation"
   [ ! -e "$resampled_meta" ] || fail "the mate did not launch during fleet ledger acquisition"
@@ -339,7 +364,7 @@ mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
 PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
   FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
-    any(.secondmate_current.records[]; .id == "zz-later-mate" and .current.state == "no_active_work")
+    any(.secondmate_current.records[]; .id == "zz-later-mate" and .current.state == "captain_decision")
     and any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown" and .endpoint.exists == null)
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .reconcile_inventory == null and .endpoints == [] and .terminal_evidence.captured == false)
@@ -433,11 +458,14 @@ FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes))" local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .endpoint.agent_alive == "alive")
   ' >/dev/null || fail "fleet rejected a registry exactly at the byte limit"
 printf '# prose beyond the first complete route\n' >> "$local_registry"
-FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" local_parent_snapshot | jq -e '
-    any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown" and .current_state.source == "none")
+FM_TEST_MATE_PS_MARK="$TMP_ROOT/oversized-registry-process" \
+  FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
+      and .current_state.source == "none" and .endpoint.agent_alive == "unknown")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown")
     and (.secondmate_current.registry.reasons | index("byte_limit") != null)
   ' >/dev/null || fail "the fleet trusted a prefix of an oversized registry"
+[ ! -e "$TMP_ROOT/oversized-registry-process" ] || fail "an oversized registry authorized a process inspection"
 mate_state=$(read_local_mate)
 assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available' \
   "the direct read keeps an unbound receipt unknown"
@@ -458,8 +486,10 @@ chmod +x "$partial_registry_bin/cat"
 real_cat=$(command -v cat)
 mate_state=$(PATH="$partial_registry_bin:$PATH" FM_TEST_REAL_CAT="$real_cat" \
   FM_TEST_REGISTRY_FILE="$local_registry" FM_TEST_REGISTRY_FAILED="$TMP_ROOT/registry-read-failed" \
+  FM_TEST_MATE_PS_MARK="$TMP_ROOT/partial-registry-process" \
   read_local_mate)
 [ -f "$TMP_ROOT/registry-read-failed" ] || fail "the direct reader did not encounter the registry read failure"
+[ ! -e "$TMP_ROOT/partial-registry-process" ] || fail "a partial registry read authorized a process inspection"
 assert_contains "$mate_state" 'state: unknown · source: none' \
   "a complete route in the prefix cannot survive a registry producer failure"
 
@@ -1304,7 +1334,7 @@ remote_registry_bytes=$(LC_ALL=C wc -c < "$remote_registry")
 printf '# prose beyond the complete remote route\n' >> "$remote_registry"
 remote_summary="$TMP_ROOT/remote-ledger.json"
 jq -e 'select(.valid) | .home = "/remote/home"' \
-  "$LOCAL_MATE/state/home-summary.json" > "$remote_summary" || fail "could not prepare a remote ledger fixture"
+  "$TMP_ROOT/idle-home-ledger.json" > "$remote_summary" || fail "could not prepare a remote ledger fixture"
 cat > "$TMP_ROOT/sshbin/ledger-ssh" <<'SH'
 #!/usr/bin/env bash
 exec cat "$FM_TEST_REMOTE_SUMMARY"

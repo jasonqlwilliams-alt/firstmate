@@ -663,6 +663,8 @@ No ambient `herdr server stop` command is a supported test operation.
 Observed on 2026-12-10 UTC with Codex CLI 0.175.0 and Herdr 0.9.5 on Linux, using the TUI in explicit `--no-daemon` mode against a loopback Responses fixture.
 Herdr reported `working` while the fixture response was open.
 The guard expects FirstMate to leave current state unverified when it has only native Herdr status, and to publish an invalid home summary for that in-flight child.
+This verifies that the refresh withholds validity when the worker state is unverified.
+The portable refresh tests cover valid publication with trusted worker evidence and the [launch-proof limit for tracked secondmates](../architecture.md).
 
 ```sh
 FM_CODEX_HERDR_BUSY_LIVE=1 bin/fm-test-run.sh tests/fm-codex-herdr-busy-live-e2e.test.sh

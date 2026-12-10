@@ -1853,10 +1853,35 @@ parent_evidence_reconciliation_json() {  # <summary-json-file> <activities-json>
        inconclusive:any(($activity_results + $decision_results)[]; .verdict == "inconclusive")}'
 }
 
+FM_SECONDMATE_DURABLE_JQ_DEFS='
+  def retain_durable_inventory:
+    .current.reason as $reason
+    | .current.state = "unknown"
+    | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
+                          or .kind == "orphan_in_flight" then . else null end)
+    | .reconcile_inventory = null | .contradiction = false
+    | .active_children = [] | .endpoints = []
+    | .decisions_open |= map(select(.source == "backlog" and .verb == "captain-hold"))
+    | .holds |= map(select(.source == "backlog"))
+    | . as $inventory
+    | .counts += {active_children:0,decisions_open:($inventory.decisions_open | length),
+                  holds:($inventory.holds | length),endpoints:0,
+                  queued:($inventory.counts.queued // ($inventory.queued | length)),
+                  landed:($inventory.counts.landed // ($inventory.landed | length))}
+    | .omitted |= map(select(.surface == "queued" or .surface == "landed"))
+    | del(.parent_event.reconciliation)
+    | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
+                             lines:0,bytes:0,event_note_seen:false,contradiction:false}
+    | if .provenance.summary_source == "local-ledger" then
+        .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
+        | .freshness.status = "stale"
+      else . end;
+'
+
 secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   local tasks_file=$1 output_file=$2 registry_file union_file records_file rows total_registered total shown truncated
   local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file event_raw event_note event_epoch event_age
-  local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity state terminal terminal_contradiction contradiction
+  local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity terminal terminal_contradiction contradiction
   local summary_source summary_age summary_observed summary_freshness cache_path collection_status collection_slot summary_index=0
   local summary_historical
   local seen_homes=''
@@ -1992,24 +2017,34 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
       fi
       summary_historical=true
     fi
-    if [ -z "$reason" ]; then
+    if [ -z "$reason" ] || [ "$summary_historical" = true ]; then
       summary_sampled=true
       summary_valid=$(jq -r '.valid' "$summary_file")
-      if [ "$summary_valid" != true ]; then
+      if [ -z "$reason" ] && [ "$summary_valid" != true ]; then
         summary_invalidity=$(jq -r '.invalidity.kind // "unknown"' "$summary_file")
         case "$summary_invalidity" in
           child_current_unavailable|orphan_in_flight|unowned_current|terminal_in_flight) : ;;
-          *) reason="structured home state invalid" ;;
+          *)
+            reason="structured home state invalid"
+            if [ "$remote" = false ]; then
+              reason="$reason: $(jq -r '.reason // "unknown reason"' "$summary_file")"
+              summary_historical=true
+            fi
+            ;;
         esac
       fi
     fi
 
-    if [ -z "$reason" ]; then
-      state=$(jq -r '.state' "$summary_file")
-      reconciliation=$(parent_evidence_reconciliation_json "$summary_file" "$activities" "$decisions")
-      contradiction=$(printf '%s' "$reconciliation" | jq -r '.contradiction')
-      terminal_contradiction=$(printf '%s' "$reconciliation" | jq -r --arg note "$event_note" '
-        any(.activities[]; .verdict == "contradicts" and .summary == $note)')
+    if [ -z "$reason" ] || [ "$summary_historical" = true ]; then
+      reconciliation=null
+      contradiction=false
+      terminal_contradiction=false
+      if [ "$summary_historical" = false ]; then
+        reconciliation=$(parent_evidence_reconciliation_json "$summary_file" "$activities" "$decisions")
+        contradiction=$(printf '%s' "$reconciliation" | jq -r '.contradiction')
+        terminal_contradiction=$(printf '%s' "$reconciliation" | jq -r --arg note "$event_note" '
+          any(.activities[]; .verdict == "contradicts" and .summary == $note)')
+      fi
       if [ "$terminal_contradiction" = true ]; then
         terminal=$(terminal_evidence_json "$task" "$event_note" true)
       else
@@ -2018,18 +2053,19 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
       fi
       if printf '%s' "$terminal" | jq -e '.contradiction == true' >/dev/null; then contradiction=true; fi
       jq -n \
-        --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg state "$state" --arg observed "$summary_observed" \
+        --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg observed "$summary_observed" \
+        --arg reason "$reason" --argjson summary_historical "$summary_historical" \
         --arg summary_source "$summary_source" --arg summary_freshness "$summary_freshness" --argjson summary_age "$summary_age" \
         --arg spawn_gen "$sampled_spawn_gen" \
         --argjson registered "$registered" --slurpfile summary "$summary_file" --argjson summary_valid "$summary_valid" --argjson decisions "$decisions" \
         --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson reconciliation "$reconciliation" --argjson terminal "$terminal" --argjson contradiction "$contradiction" \
-        --arg event_raw "$event_raw" --arg event_note "$event_note" --argjson event_age "$event_age" '
+        --arg event_raw "$event_raw" --arg event_note "$event_note" --argjson event_age "$event_age" "$FM_SECONDMATE_DURABLE_JQ_DEFS"'
         ($summary[0]) as $summary
         |
         {id:$id,home:$home,host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
          spawn_gen:($spawn_gen | if . == "" then null else . end),
-         current:{state:$state,reason:(if $summary_valid then null else "structured home state invalid: " + ($summary.reason // "unknown reason") end)},invalidity:$summary.invalidity,
+         current:{state:$summary.state,reason:(if $summary_historical then $reason elif $summary_valid then null else "structured home state invalid: " + ($summary.reason // "unknown reason") end)},invalidity:$summary.invalidity,
          reconcile_inventory:$summary.invalidity,
          provenance:{selected:"structured-home",structured_home:$home,summary_source:$summary_source,summary_valid:$summary_valid,
            trust:(if $summary_valid then "complete" else "partial-structured" end),parent_event_role:"historical-only"},
@@ -2038,12 +2074,10 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          decisions_open:$summary.decisions_open,holds:$summary.holds,queued:$summary.queued,
          landed:$summary.landed,endpoints:$summary.endpoints,counts:$summary.counts,omitted:$summary.omitted,
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan,reconciliation:$reconciliation},
-         terminal_evidence:$terminal,contradiction:$contradiction}' >> "$records_file" || return 1
+         terminal_evidence:$terminal,contradiction:$contradiction}
+        | if $summary_historical then retain_durable_inventory else . end' >> "$records_file" || return 1
     else
-      if [ "$summary_historical" = true ]; then
-        provenance=structured-home
-        freshness=stale
-      elif [ -n "$event_raw" ]; then
+      if [ -n "$event_raw" ]; then
         provenance='parent-event-fallback'
         freshness=historical-event
       else
@@ -2062,8 +2096,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         --arg provenance "$provenance" --arg freshness "$freshness" --arg event_raw "$event_raw" --arg event_note "$event_note" \
         --argjson registered "$registered" --argjson event_age "$event_age" --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" \
-        --argjson summary_sampled "$summary_sampled" --argjson summary_historical "$summary_historical" \
-        --argjson summary_age "$summary_age" '
+        --argjson summary_sampled "$summary_sampled" '
         ($summary[0]) as $summary
         |
         {id:$id,home:($home | if . == "" then null else . end),host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
@@ -2074,13 +2107,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          freshness:{status:$freshness,observed_at:$observed,age_seconds:$event_age},
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
-         terminal_evidence:$terminal,contradiction:false}
-        | if $summary_historical then
-            .provenance += {summary_source:"local-ledger",summary_valid:false,trust:"partial-structured"}
-            | .freshness += {observed_at:$summary.generated,age_seconds:$summary_age}
-            | .landed = $summary.landed
-            | .counts.landed = ($summary.counts.landed // ($summary.landed | length))
-          else . end' >> "$records_file" || return 1
+         terminal_evidence:$terminal,contradiction:false}' >> "$records_file" || return 1
     fi
   done <<EOF
 $rows
@@ -2120,22 +2147,13 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
       else . end)
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
-  jq --rawfile changed "$changed_file" '
+  jq --rawfile changed "$changed_file" "$FM_SECONDMATE_DURABLE_JQ_DEFS"'
     ($changed | split("\n")) as $ids
     | .records |= map(if .remote == false and (.id as $id | $ids | index($id) != null) then
         .current = {state:"unknown",reason:"task generation changed during snapshot"}
-        | .invalidity = null | .reconcile_inventory = null | .contradiction = false
-        | .active_children = [] | .decisions_open = [] | .holds = [] | .queued = [] | .endpoints = []
-        | .counts += {active_children:0,decisions_open:0,holds:0,queued:0,endpoints:0}
-        | .omitted |= map(select(.surface == "landed"))
-        | .parent_event |= (del(.reconciliation) + {open_activities:[],open_decisions:[]})
+        | retain_durable_inventory
+        | .parent_event += {open_activities:[],open_decisions:[]}
         | .parent_event.activity_scan.records = []
-        | .terminal_evidence += {captured:false,freshness:"unknown",reason:"task generation changed during snapshot",
-                                 lines:0,bytes:0,event_note_seen:false,contradiction:false}
-        | if .provenance.summary_source == "local-ledger" then
-            .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
-            | .freshness.status = "stale"
-          else . end
       else . end)
   ' "$current_file" > "$current_file.checked" && mv -- "$current_file.checked" "$current_file"
 }
