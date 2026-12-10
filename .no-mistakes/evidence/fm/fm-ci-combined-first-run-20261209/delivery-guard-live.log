@@ -1,0 +1,32 @@
+armed: project=widgets repository={run-worktree}/.t/delivery/client push=github.com/captain/widgets upstream=github.com/upstream/widgets
+
+Bare login from isolated gh-axi boundary, Git push to disposable fork:
+DELIVERY TARGET: project=widgets action=branch-push repository=github.com/captain/widgets account=captain
+To github.com:captain/widgets.git
+ * [new branch]      HEAD -> bare
+3f606394390d63a2691153f64869021a398e314f refs/heads/bare
+
+Same bare login through the pull-request target guard:
+DELIVERY TARGET: project=widgets action=pull-request repository=github.com/captain/widgets account=captain
+
+Legacy wrapped login with the same policy:
+DELIVERY TARGET: project=widgets action=branch-push repository=github.com/captain/widgets account=captain
+To github.com:captain/widgets.git
+ * [new branch]      HEAD -> legacy
+3f606394390d63a2691153f64869021a398e314f refs/heads/legacy
+
+Attempt multiline login against the same fork:
+REFUSED: gh-axi returned no authenticated GitHub account for github.com.
+error: failed to push some refs to 'github.com:captain/widgets.git'
+Git exit=1
+Destination has no refs/heads/multiline.
+
+Attempt unapproved login against the same fork:
+REFUSED: authenticated GitHub account other-user is not captain-approved in {run-worktree}/.t/delivery/home/config/repository-policy.json; branch-push would target github.com/captain/widgets.
+error: failed to push some refs to 'github.com:captain/widgets.git'
+Git exit=1
+Destination has no refs/heads/unapproved.
+
+Baseline guard against the same Git checkout and bare login:
+REFUSED: gh-axi returned no authenticated GitHub account for github.com.
+Baseline exit=1

@@ -1,0 +1,148 @@
+
+=== src child reparenting fixture ===
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+fatal: Unable to create '{run-worktree}/.t/diag/fm-teardown-tests.YFCCXB/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock': File exists.
+teardown: child worktree return failed with transient git lock ({run-worktree}/.t/diag/fm-teardown-tests.YFCCXB/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock); waiting 0s and retrying (1/1)
+REFUSED: teardown caller or ancestor (PID 556860) is in Treehouse copy {run-worktree}/.t/diag/fm-teardown-tests.YFCCXB/reparented-teardown-child-none/child-a-wt. Retry from a separate terminal outside the task copy.
+.
+..
+caller
+caller-moved
+child-a-wt
+child-b-wt
+config
+data
+fakebin
+finished
+home
+move-caller
+origin.git
+project
+ready
+release
+reparented
+result
+secondmate-home
+state
+stderr
+stdout
+treehouse.log
+wt
+ok - cleanup protects its original caller after reparenting (child, prior close: none)
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+treehouse: simulated child return error
+REFUSED: teardown caller or ancestor (PID 564130) is in Treehouse copy {run-worktree}/.t/diag/fm-teardown-tests.YFCCXB/reparented-teardown-child-error-none/child-a-wt. Retry from a separate terminal outside the task copy.
+.
+..
+caller
+caller-moved
+child-a-wt
+child-b-wt
+config
+data
+fakebin
+finished
+home
+move-caller
+origin.git
+project
+ready
+release
+reparented
+result
+secondmate-home
+state
+stderr
+stdout
+treehouse.log
+wt
+ok - cleanup protects its original caller after reparenting (child-error, prior close: none)
+exit=0
+
+=== base child reparenting fixture ===
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+fatal: Unable to create '{run-worktree}/.t/diag/fm-teardown-tests.BHdQUZ/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock': File exists.
+teardown: child worktree return failed with transient git lock ({run-worktree}/.t/diag/fm-teardown-tests.BHdQUZ/reparented-teardown-child-none/project/.git/worktrees/child-a-wt/index.lock); waiting 0s and retrying (1/1)
+REFUSED: teardown caller or ancestor (PID 571959) is in Treehouse copy {run-worktree}/.t/diag/fm-teardown-tests.BHdQUZ/reparented-teardown-child-none/child-a-wt. Retry from a separate terminal outside the task copy.
+.
+..
+caller
+caller-moved
+child-a-wt
+child-b-wt
+config
+data
+fakebin
+finished
+home
+move-caller
+origin.git
+project
+ready
+release
+reparented
+result
+secondmate-home
+state
+stderr
+stdout
+treehouse.log
+wt
+ok - cleanup protects its original caller after reparenting (child, prior close: none)
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+warning: leaving tmux window firstmate:fm-child-a open: cannot verify the exact window and its pane inventory
+treehouse: simulated child return error
+REFUSED: teardown caller or ancestor (PID 583930) is in Treehouse copy {run-worktree}/.t/diag/fm-teardown-tests.BHdQUZ/reparented-teardown-child-error-none/child-a-wt. Retry from a separate terminal outside the task copy.
+.
+..
+caller
+caller-moved
+child-a-wt
+child-b-wt
+config
+data
+fakebin
+finished
+home
+move-caller
+origin.git
+project
+ready
+release
+reparented
+result
+secondmate-home
+state
+stderr
+stdout
+treehouse.log
+wt
+ok - cleanup protects its original caller after reparenting (child-error, prior close: none)
+exit=0

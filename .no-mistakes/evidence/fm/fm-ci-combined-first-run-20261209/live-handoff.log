@@ -1,0 +1,34 @@
+$ bin/fm-backlog-handoff.sh design ret-race
+Real tmux composer with Enter paused: › : Firstmate instruction waiting: list '{run-worktree}/.t/handoff/home/state/design.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.t/handoff/h
+Receiver backlog row: - [ ] ret-race - routed while teardown starts (repo: alpha)
+Persisted inbox body: [fm-from-firstmate]⁣corr=690d3f2a657eb9c3 New routed work is in your backlog. Run bin/fm-session-start.sh now, then act on the routed task.
+$ bin/fm-teardown.sh design --force
+Teardown reached the held handoff lock. Receiver home and backlog row still present.
+handed off 1 item(s) to design: ret-race
+  into {run-worktree}/.t/handoff/receiver/data/backlog.md
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+exit=0
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+warning: leaving tmux window firstmate:fm-design open: cannot verify teardown caller ancestry
+teardown design complete (window firstmate:fm-design, worktree {run-worktree}/.t/handoff/receiver)
+exit=0
+Submitted notices: [": Firstmate instruction waiting: list '{run-worktree}/.t/handoff/home/state/design.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.t/handoff/home/state/design.inbox'/handled/."]
+Receiver home, route metadata and pending-wake marker were removed after the submit.
+handed off 1 item(s) to design: ret-race
+  into {run-worktree}/.t/handoff/receiver/data/backlog.md
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+warning: leaving tmux window firstmate:fm-design open: cannot verify teardown caller ancestry
+teardown design complete (window firstmate:fm-design, worktree {run-worktree}/.t/handoff/receiver)

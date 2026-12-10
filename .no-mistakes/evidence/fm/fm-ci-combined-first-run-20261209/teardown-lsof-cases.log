@@ -1,0 +1,6 @@
+The teardown cases requiring lsof, using the workspace-local binary and isolated fixtures.
+ok - a leaked descendant process rooted under the task's per-task tasktmp is reaped by teardown too
+ok - an exec change preserves birth identity and the process is reaped
+ok - a process spawned during grace is reaped on a later pass
+ok - the run abort and the leaked-process reap both complete before the destructive worktree return
+exit=0

@@ -1,0 +1,40 @@
+Target ebf2aec2 archived into a disposable code root so sibling synthetic homes satisfy Firstmate home-boundary checks.
+FM_TEST_BEGIN 2026-12-10T01:20:03Z tests/fm-backlog-handoff.test.sh family=secondmate expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-10T01:20:03Z tests/fm-secondmate-lifecycle-e2e.test.sh family=secondmate expected_gate_skip=none
+fatal: repository '{run-worktree}/.t/src' does not exist
+error: {run-worktree}/.t/tmp/fm-test-run.ehkOuG/w2/tmp/fm-secondmate-lifecycle.UbrDkC/design-home is not a firstmate home (missing AGENTS.md)
+not ok - seed failed
+FM_TEST_END 2026-12-10T01:20:04Z tests/fm-secondmate-lifecycle-e2e.test.sh exit=1 duration_ms=633 gate_skip=false
+ok - a routed handoff wakes once and a successful rerun stays idempotent
+ok - a failed receiver wake is loud and retries from an already-present handoff
+ok - a failed advisory doorbell leaves the inbox delivery successful and idempotent
+ok - concurrent reconciliation treats enqueue as delivery despite a failed advisory ring
+tests/fm-backlog-handoff.test.sh: line 260: 236511 Killed                     FM_REAL_TASKS_AXI="$real_tasks" PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-backlog-handoff.sh" design crash-item > "$TMP_ROOT/move-crash.out" 2>&1
+ok - a post-move crash preserves wake intent for an idempotent retry
+tests/fm-backlog-handoff.test.sh: line 336: 243717 Killed                     FM_REAL_TASKS_AXI="$real_tasks" PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-backlog-handoff.sh" design pre-move-crash > "$TMP_ROOT/pre-move-crash.out" 2>&1
+ok - a pre-move crash wakes only after retry makes the item durable
+tests/fm-backlog-handoff.test.sh: line 411: 248955 Killed                     PATH="$fakebin:$PATH" FM_REAL_RM="$real_rm" FM_CONFIRM_CRASH_ONCE="$TMP_ROOT/confirm-crash.once" FM_CONFIRM_WAKE_MARKER="$home/state/.backlog-handoff-design.wake-pending" FM_HOME="$home" "$ROOT/bin/fm-backlog-handoff.sh" design confirm-crash > "$TMP_ROOT/confirm-crash.out" 2>&1
+ok - a post-confirmation crash reconciles once without suppressing a later handoff wake
+ok - an unresolved delivery attempt refuses an immediate duplicate wake
+ok - concurrent local handoffs serialize each durable move with its wake
+ok - local teardown waits for the routed move and receiver wake
+ok - failed local home removal preserves its wake and a retry retires both
+ok - body followed by another item moves intact with no source orphans
+ok - body followed by section heading moves intact; section stays
+ok - multi-paragraph body with internal blank lines moves whole and is idempotent
+ok - body as last lines of the file moves intact
+ok - EOF body before a seeded destination section keeps its boundary
+ok - untouched EOF line preserves its original terminator
+ok - body-carrying handoff is idempotent: re-run changes nothing
+ok - noncanonical one-space and tab continuations refuse without changes
+ok - indented ## Intent / ## Acceptance are body, not section boundaries
+ok - registry home parses when summary has parentheses before (home: ...)
+ok - registry entry without (home: ...) fails cleanly with has no home
+ok - handoff reports a moved item whose public commitment still binds this home
+ok - handoff says nothing about public commitments in a relay-free home
+ALL TESTS PASSED
+FM_TEST_END 2026-12-10T01:21:18Z tests/fm-backlog-handoff.test.sh exit=0 duration_ms=75154 gate_skip=false
+FM_TEST_SUMMARY total=2 failed=1 skipped_gate=0 duration_ms=75336
+FM_TEST_SUMMARY_FAMILY family=secondmate count=2 duration_ms=75787 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-backlog-handoff.test.sh duration_ms=75154
+FM_TEST_SLOWEST rank=2 script=tests/fm-secondmate-lifecycle-e2e.test.sh duration_ms=633

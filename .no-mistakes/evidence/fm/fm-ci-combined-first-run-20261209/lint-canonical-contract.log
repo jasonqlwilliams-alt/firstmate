@@ -1,0 +1,3 @@
+Only the two analyzer-fixture cases ran. No ShellCheck or actionlint binary was executed.
+ok - fm-lint.sh CI keeps full source analysis in separate root processes
+ok - fm-lint.sh CI checks each canonical root in a separate source-following process

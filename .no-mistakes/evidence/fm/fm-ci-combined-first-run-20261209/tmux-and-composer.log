@@ -1,0 +1,63 @@
+Target ebf2aec2, private tmux sockets and synthetic harness processes/composers.
+FM_TEST_BEGIN 2026-12-10T01:18:47Z tests/fm-backlog-handoff.test.sh family=secondmate expected_gate_skip=none
+FM_TEST_BEGIN 2026-12-10T01:18:47Z tests/fm-send-secondmate-marker.test.sh family=secondmate expected_gate_skip=none
+not ok - handoff to a live receiver failed: error: secondmate home cannot be inside the firstmate repo: {run-worktree}/.t/tmp/fm-test-run.Z5pgJv/w1/tmp/fm-backlog-handoff.cLcNA2/live-wake-sub
+FM_TEST_END 2026-12-10T01:18:48Z tests/fm-backlog-handoff.test.sh exit=1 duration_ms=574 gate_skip=false
+ok - fm-send: a kind=secondmate target gets the from-firstmate marker and corr prepended
+ok - fm-send: an exact kind=secondmate task id is marked with corr exactly once
+ok - fm-send: exact-id and stable-label kind=ship selectors are sent unmarked
+ok - fm-send: explicit endpoints stay unmarked with or without local metadata
+ok - fm-send: the --key path carries no marker (no literal text is typed)
+ok - fm-send: the marker is '[fm-from-firstmate]' + terminal-safe U+2063, while direct captain text stays unmarked
+ok - fm-marker: from-firstmate transformation is idempotent
+ok - fm-send: marked secondmate payload preserves trailing newline bytes in its record
+FM_TEST_END 2026-12-10T01:18:59Z tests/fm-send-secondmate-marker.test.sh exit=0 duration_ms=11372 gate_skip=false
+FM_TEST_BEGIN 2026-12-10T01:18:59Z tests/fm-tmux-exact-target.test.sh family=backend-dispatch expected_gate_skip=none
+ok - explicit tmux pane syntax works for capture and presence
+ok - open worker window reads its own screen
+ok - precondition: raw tmux resolves the closed name to the surviving neighbour
+ok - capture: closed worker window reads as missing, not the neighbour's screen
+ok - liveness: closed worker window reads as missing
+ok - agent state: closed worker window is missing
+ok - composer, busy, and process reads: closed worker window reads nothing
+ok - fm-peek: closed recorded worker reads as missing
+skip: tmux rejects multiline window names
+ok - surviving neighbour still reads its own screen
+ok - repeated links to one window resolve to that window
+ok - duplicate worker names leave the endpoint unresolved
+ok - a qualified percent-prefixed name reads exactly
+ok - inventory preserves non-ASCII names from a C locale
+ok - inventory matches format punctuation in window names literally
+ok - inventory reads a session with a terminal semicolon
+ok - closed recorded session reads as missing despite a prefix-named session
+ok - dotted window name reads exactly beside a live decoy
+ok - detached spawn creates and reuses the literal firstmate session
+ok - guarded close closes the window the task created
+ok - guarded close leaves a window whose name no longer matches
+ok - guarded close leaves another home's window that reused the id after a restart
+FM_TEST_END 2026-12-10T01:19:02Z tests/fm-tmux-exact-target.test.sh exit=0 duration_ms=3185 gate_skip=false
+FM_TEST_BEGIN 2026-12-10T01:19:02Z tests/fm-tmux-agent-liveness.test.sh family=backend-dispatch expected_gate_skip=none
+ok - tmux liveness: a harness-named foreground process classifies alive
+ok - tmux liveness: muse's version-suffixed muse-bin-<version> classifies alive
+ok - tmux liveness: unrelated muse-containing command names stay ambiguous
+ok - tmux liveness: omp's bare binary name classifies alive
+ok - tmux liveness: unrelated omp-containing command names stay ambiguous
+ok - tmux liveness: a version-named executable under a harness install path classifies alive
+ok - tmux liveness: a version-named executable under a decoy path stays ambiguous
+ok - tmux liveness: a process neither name source attributes stays ambiguous rather than inventing an agent
+ok - tmux liveness: a launcher whose own identity reads as a bare shell classifies alive from its harness child
+ok - tmux liveness: an idle shell pane classifies dead
+ok - tmux liveness: a harness-named background process in an idle pane still classifies dead
+ok - tmux liveness: an absent window classifies missing rather than inheriting tmux's active-window fallback
+ok - cursor composer: an idle Cursor pane reads empty even though the cursor row is blind
+ok - cursor composer: real typed text still reads pending, so the injection guard holds
+ok - cursor composer: an identical screen stays unknown when the pane is not Cursor
+ok - cursor composer: a stale Cursor screen over a dead shell never reads empty
+FM_TEST_END 2026-12-10T01:19:08Z tests/fm-tmux-agent-liveness.test.sh exit=0 duration_ms=5840 gate_skip=false
+FM_TEST_SUMMARY total=4 failed=1 skipped_gate=0 duration_ms=20815
+FM_TEST_SUMMARY_FAMILY family=backend-dispatch count=2 duration_ms=9025 failed=0
+FM_TEST_SUMMARY_FAMILY family=secondmate count=2 duration_ms=11946 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-send-secondmate-marker.test.sh duration_ms=11372
+FM_TEST_SLOWEST rank=2 script=tests/fm-tmux-agent-liveness.test.sh duration_ms=5840
+FM_TEST_SLOWEST rank=3 script=tests/fm-tmux-exact-target.test.sh duration_ms=3185
+FM_TEST_SLOWEST rank=4 script=tests/fm-backlog-handoff.test.sh duration_ms=574

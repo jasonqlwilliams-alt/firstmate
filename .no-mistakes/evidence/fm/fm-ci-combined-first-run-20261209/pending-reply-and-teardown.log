@@ -1,0 +1,110 @@
+Target ebf2aec2, disposable state, repositories and terminal transport.
+FM_TEST_BEGIN 2026-12-10T01:18:47Z tests/fm-delivery-guard.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - delivery guard: git refuses absolute, relative, symlink and hardlink self-reference before recursion
+ok - delivery guard: gh refuses absolute, relative, symlink and hardlink self-reference before recursion
+ok - delivery guard: gh-axi refuses absolute, relative, symlink and hardlink self-reference before recursion
+ok - delivery guard: third-party origin is refused and configured fork push succeeds
+ok - delivery guard: authenticated-account mismatch fails closed before transmission
+ok - delivery guard: authenticated account resolves bare and legacy gh-axi output and refuses anything else
+ok - delivery guard: Git URL rewriting cannot hide an unsafe effective push target
+ok - delivery guard: no-mistakes must use the captain fork for both push and PR
+ok - delivery guard: gh-axi PR writes are refused or allowed by the same durable target
+ok - delivery guard: exported GH_REPO does not interfere with checking the effective push URL
+ok - delivery guard: check-pr-body refuses routing markers, corr tokens, and local paths independently and combined
+ok - delivery guard: gh and gh-axi shims block PR body leaks before forge transmission and preserve clean stdin
+ok - delivery guard: pipeline run intent leak is refused with all three patterns and clean narrative publishes
+ok - delivery guard: an unarmed repository keeps its pre-guard push behavior
+ok - delivery guard: an explicit arm request without a policy file refuses
+ok - delivery guard: the ship contract only names the guard in a home that configures a policy
+ok - delivery guard: worker Git cannot bypass target checks with --no-verify or send-pack
+ok - delivery guard: the worker shim strips --no-verify only for a single local no-mistakes gate and runs the managed hook
+ok - delivery guard: worker Git refuses a core.hooksPath override in any letter case through every config form
+ok - delivery guard: worker Git refuses included, rewritten, and racing hooks-path bypasses in an armed repository
+ok - delivery guard: a quoted non-push alias reaches real Git unchanged
+ok - delivery guard: a leftover hooks directory alone does not arm a repository
+ok - delivery guard: git push help outside a repository reaches real Git
+FM_TEST_END 2026-12-10T01:19:01Z tests/fm-delivery-guard.test.sh exit=0 duration_ms=13598 gate_skip=false
+FM_TEST_BEGIN 2026-12-10T01:19:01Z tests/fm-teardown.test.sh family=pr-forge expected_gate_skip=none
+ok - non-Linux cleanup skips reaping the caller group (worktree)
+ok - non-Linux cleanup skips reaping the caller group (tasktmp)
+ok - non-Linux cleanup skips reaping the headless group (worktree)
+ok - non-Linux cleanup skips reaping the leak group (worktree)
+ok - non-Linux cleanup skips reaping the leak group (tasktmp)
+ok - a leaked descendant process rooted under the task's worktree is reaped by teardown, not left surviving
+ok - Linux teardown without lsof scopes reaping to its owned worktree (visible ancestry)
+ok - Linux teardown refuses to return a copy when caller ancestry is incomplete even without a cwd match
+ok - a failed cwd read for a live directory refuses teardown
+ok - cleanup with proc refuses an ambiguous ancestor without signalling either cwd match
+ok - cleanup with lsof refuses an ambiguous ancestor without signalling either cwd match
+ok - non-Treehouse cleanup reaps leaks without requiring a verified Linux session (orca)
+ok - non-Treehouse cleanup reaps leaks without requiring a verified Linux session (tasktmp)
+ok - cleanup protects its original caller after reparenting (inside, prior close: none)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: none)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: matching)
+ok - cleanup protects its original caller after reparenting (inside-backlog, prior close: relocated)
+ok - cleanup protects its original caller after reparenting (outside, prior close: none)
+ok - cleanup protects its original caller after reparenting (retry, prior close: none)
+ok - cleanup protects its original caller after reparenting (stale, prior close: none)
+ok - cleanup protects its original caller after reparenting (stale, prior close: matching)
+ok - cleanup protects its original caller after reparenting (stale, prior close: relocated)
+ok - cleanup protects its original caller after reparenting (stale, prior close: unrelated)
+ok - cleanup protects its original caller after reparenting (stale-edit, prior close: none)
+ok - cleanup refuses cwd matches with unknown startup ancestry (hidden)
+ok - cleanup refuses cwd matches with unknown startup ancestry (before-start)
+not ok - reparented teardown: parent did not change
+FM_TEST_END 2026-12-10T01:20:57Z tests/fm-teardown.test.sh exit=1 duration_ms=115450 gate_skip=false
+FM_TEST_BEGIN 2026-12-10T01:20:57Z tests/fm-pending-reply.test.sh family=standalone expected_gate_skip=none
+ok - late legacy records reconcile and escalate after workset readiness
+ok - an unavailable pending index preserves resolution through the legacy scan
+tick cost (three polls): 50 resolved=0.335s; 3000 resolved=0.433s
+ok - 3000 settled records add no tick helper processes, locks, or status work
+ok - resolved records with an unfinished escalation close remain retryable
+ok - normal correlated reply resolves once (idempotent)
+ok - completed turn with no report triggers exactly one recovery
+ok - recovery attempts reconcile without reinjection
+ok - recovery reply resolves the original expectation
+ok - second missed turn escalates once and remains durable
+ok - escalations and replies wake; the home's own escalation close stays quiet
+ok - failed escalation publication remains retryable and publishes once
+ok - legacy escalation closes under the shared default key
+ok - legacy escalation cannot close an unrelated default-key decision
+ok - foreign correlated blocker cannot impersonate a pending-reply escalation
+ok - concurrent resolution closes one keyed escalation exactly once
+ok - concurrent escalation yields to a late correlated reply
+ok - transport success cannot masquerade as reply success
+ok - undelivered records remain immutable across scan paths
+ok - delivery confirmation fallback reconciles durably
+ok - delivery confirmation serializes with reconciliation
+ok - unrelated events and stale correlation ids cannot resolve
+ok - restart preserves expectation and exact parent destination
+ok - wrong-home reports are detected but do not silently acknowledge
+ok - direct unmarked captain input creates no expectation
+ok - fm-send marked secondmate path creates pending and embeds corr
+ok - status-pointed document resolves the expectation
+ok - optional helper report resolves without being required for correctness
+ok - backend busy/idle observation covers Pi/Claude paths without conversation scrape
+ok - tmux and zellij unknown states use bounded capture fallback
+ok - pending replies scope Kimi capture fallback by recorded harness
+ok - tick skips terminal records and reuses target observations
+ok - correlations are reused only for matching open task records
+ok - tick end-to-end: miss -> one recovery -> escalate -> durable
+ok - failed transport discards undelivered expectation only
+ok - a remote repost waits for the reply channel and still fires on a real miss
+ok - a mirrored correlated remote reply resolves without any repost
+ok - same-basename self-home corr= is restated onto the parent channel and resolves
+ok - same-basename reply resolves at the recovery failure boundary
+ok - a child-file mate-home sighting is not copied and still escalates
+ok - mechanical helper writes the parent channel from verb, corr, and note
+ok - remote parent-replies.status is not classified as wrong-home
+ok - local parent-replies.status remains wrong-home evidence
+ok - an escalated correlation stays retryable only while undelivered
+ok - an operator --resolve-key close retires its escalated record on the next scan
+ok - all pending-reply tests passed
+FM_TEST_END 2026-12-10T01:21:53Z tests/fm-pending-reply.test.sh exit=0 duration_ms=55918 gate_skip=false
+FM_TEST_SUMMARY total=3 failed=1 skipped_gate=0 duration_ms=185426
+FM_TEST_SUMMARY_FAMILY family=pr-forge count=1 duration_ms=115450 failed=1
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=13598 failed=0
+FM_TEST_SUMMARY_FAMILY family=standalone count=1 duration_ms=55918 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-teardown.test.sh duration_ms=115450
+FM_TEST_SLOWEST rank=2 script=tests/fm-pending-reply.test.sh duration_ms=55918
+FM_TEST_SLOWEST rank=3 script=tests/fm-delivery-guard.test.sh duration_ms=13598

@@ -1,0 +1,4 @@
+Base commit 3c343b6 tmux liveness scenario with BusyBox sleep on PATH.
+last verdict for liveness:agent was missing (expected alive); title= comms=[]
+not ok - a running harness-named foreground process must classify alive
+Baseline exit=1

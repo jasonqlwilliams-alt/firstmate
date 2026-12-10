@@ -1,0 +1,154 @@
+{"client":{"version":"0.7.4","channel":"stable","protocol":16,"binary":"{run-worktree}/.t/pin/herdr","session":null},"server":{"status":"running","running":true,"version":"0.7.4","protocol":16,"capabilities":{"live_handoff":true,"detached_server_daemon":false},"compatible":true,"socket":"/proc/115477/fd/10/xdg/herdr/herdr.sock","session":null,"restart_needed":false},"update":{"restart_needed":false}}
+FM_TEST_BEGIN 2026-12-10T01:19:23Z tests/fm-control-herdr-smoke.test.sh family=real-herdr-gated expected_gate_skip=herdr
+ok - real herdr: exit on a pane with no registered agent is idempotent success
+ok - real herdr 0.7.4: a gone session reads recoverable while a live pane and a malformed target do not
+warning: {run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+# evidence begin: real Herdr exited-shell recovery
+$ bin/fm-spawn.sh hsmoke --relaunch --harness codex
+spawned hsmoke harness=codex kind=ship mode=no-mistakes yolo=off window=fm-lab-control-smoke-116808-31755:w1:p2 worktree={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+pane cwd={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+saved task metadata:
+window=fm-lab-control-smoke-116808-31755:w1:p2
+endpoint_task_id=hsmoke
+worktree={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+project={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/proj
+harness=codex
+kind=ship
+mode=no-mistakes
+yolo=off
+tasktmp=/tmp/fm-hsmoke+HNe7Zt
+model=default
+effort=default
+spawn_gen=s1796865573.121233.21886
+backend=herdr
+herdr_session=fm-lab-control-smoke-116808-31755
+herdr_workspace_id=w1
+herdr_tab_id=w1:t2
+herdr_pane_id=w1:p2
+herdr_terminal_id=term_6623d5da95f0a2
+actual pane output:
+bash-5.3$ cd -- '{worktrees}
+5238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.t/herdr/tmp/fm-
+control-herdr.prjg1H/wt'
+bash-5.3$ printf '%s\n%s\n' "$PATH" "$HOME" > '~
+ason/.no-mistakes/worktrees/e95238b70e4e/01M9ER0MJ6P33
+MKCQ7SD21XY0X/.t/herdr/tmp/fm-control-herdr.prjg1H/hom
+e/state/.hsmoke.relaunch-path.eD0Uc0kb'
+bash-5.3$ export GOTMPDIR=/tmp/fm-hsmoke+HNe7Zt/gotmp
+bash-5.3$ export FM_TASK_ID=hsmoke
+bash-5.3$ unset TRACEPARENT; unset FM_SESSION_OWNER_ID
+ FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID FM_SESSION
+_OWNER_START FM_SESSION_OWNER_KIND FM_BOOTSTRAP_NETWOR
+K_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN FM_BOOTSTRAP_
+NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START F
+M_TIMEOUT_STARTUP_SCOPE; export FM_CLASSIFY_RESERVED_K
+EY_PREFIXES='pending-reply-'; env -u CURSOR_AGENT -u C
+URSOR_INVOKED_AS -u GEMINI_CLI '~/.no-mistak
+es/worktrees/e95238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.
+t/herdr/tmp/fm-control-herdr.prjg1H/pane-bin/codex' --
+dangerously-bypass-approvals-and-sandbox -c "notify=[\
+"bash\",\"-c\",\"touch '~/.no-mistakes/workt
+rees/e95238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.t/herdr/
+tmp/fm-control-herdr.prjg1H/home/state/hsmoke.turn-end
+ed'\"]" "$('{worktrees}
+70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/bin/fm-operational-in
+put.sh' encode launch-brief < '~/.no-mistake
+s/worktrees/e95238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.t
+/herdr/tmp/fm-control-herdr.prjg1H/home/data/hsmoke/la
+unch-brief.md')"
+bash-5.3$
+# evidence end
+ok - real herdr: a drifted agent-free shell returns to its worktree and reuses the same endpoint
+ok - real herdr: interrupt refuses when herdr's own agent registry reports no agent
+ok - real herdr: pane process-info identifies the live stand-in by PID and arguments
+ok - real herdr: interrupt delivers the harness's key and proves the agent survived it
+ok - real herdr: no control verb removed the endpoint or the task's local copy
+ok - real herdr 0.7.4: a registration over a shell-only pane reads stale-agent and recovers as dead
+ok - real herdr: exit on a pane with a stale registration is idempotent success
+warning: {run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+# evidence begin: real Herdr stale-registration recovery
+$ bin/fm-spawn.sh hsmoke --relaunch --harness codex
+spawned hsmoke harness=codex kind=ship mode=no-mistakes yolo=off window=fm-lab-control-smoke-116808-31755:w1:p2 worktree={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+pane cwd={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+saved task metadata:
+window=fm-lab-control-smoke-116808-31755:w1:p2
+endpoint_task_id=hsmoke
+worktree={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+project={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/proj
+harness=codex
+kind=ship
+mode=no-mistakes
+yolo=off
+tasktmp=/tmp/fm-hsmoke+HNe7Zt
+model=default
+effort=default
+spawn_gen=s1796865581.158768.2645
+backend=herdr
+herdr_session=fm-lab-control-smoke-116808-31755
+herdr_workspace_id=w1
+herdr_tab_id=w1:t2
+herdr_pane_id=w1:p2
+herdr_terminal_id=term_6623d5da95f0a2
+actual pane output:
+worktrees/e95238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.t/h
+erdr/tmp/fm-control-herdr.prjg1H/agentbin/claude 900
+bash-5.3$ ^C
+bash-5.3$ printf '%s\n%s\n' "$PATH" "$HOME" > '~
+ason/.no-mistakes/worktrees/e95238b70e4e/01M9ER0MJ6P33
+MKCQ7SD21XY0X/.t/herdr/tmp/fm-control-herdr.prjg1H/hom
+e/state/.hsmoke.relaunch-path.OQAcgM5v'
+bash-5.3$ export GOTMPDIR=/tmp/fm-hsmoke+HNe7Zt/gotmp
+bash-5.3$ export FM_TASK_ID=hsmoke
+bash-5.3$ unset TRACEPARENT; unset FM_SESSION_OWNER_ID
+ FM_SESSION_OWNER_HOME FM_SESSION_OWNER_PID FM_SESSION
+_OWNER_START FM_SESSION_OWNER_KIND FM_BOOTSTRAP_NETWOR
+K_LOCK_PID FM_BOOTSTRAP_NETWORK_LOCK_GEN FM_BOOTSTRAP_
+NETWORK_WORKER_PID FM_BOOTSTRAP_NETWORK_WORKER_START F
+M_TIMEOUT_STARTUP_SCOPE; export FM_CLASSIFY_RESERVED_K
+EY_PREFIXES='pending-reply-'; env -u CURSOR_AGENT -u C
+URSOR_INVOKED_AS -u GEMINI_CLI '~/.no-mistak
+es/worktrees/e95238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.
+t/herdr/tmp/fm-control-herdr.prjg1H/pane-bin/codex' --
+dangerously-bypass-approvals-and-sandbox -c "notify=[\
+"bash\",\"-c\",\"touch '~/.no-mistakes/workt
+rees/e95238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.t/herdr/
+tmp/fm-control-herdr.prjg1H/home/state/hsmoke.turn-end
+ed'\"]" "$('{worktrees}
+70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/bin/fm-operational-in
+put.sh' encode launch-brief < '~/.no-mistake
+s/worktrees/e95238b70e4e/01M9ER0MJ6P33MKCQ7SD21XY0X/.t
+/herdr/tmp/fm-control-herdr.prjg1H/home/data/hsmoke/la
+unch-brief.md')"
+bash-5.3$
+# evidence end
+ok - real herdr: a stale registration no longer blocks relaunch, and the endpoint and local copy survive
+ok - real herdr: an agent that does not stop fails closed instead of being reported as stopped
+# evidence: stale launcher refused: warning: {run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+error: herdr launcher pane 'w999:p999' could not be read in session 'fm-lab-control-smoke-116808-31755'; refusing to place a worker without its exact parent workspace
+error: replacement preparation for hsmoke failed; the previous agent was not stopped. Inspect with bin/fm-crew-state.sh hsmoke
+error: relaunch of hsmoke was refused before its agent was touched; its record and instructions were preserved
+# evidence: foreign socket refused: warning: {run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+error: herdr launcher pane 'w2:p1' belongs to the server at '{run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/foreign.sock', not session 'fm-lab-control-smoke-116808-31755' at '{run-worktree}/.t/herdr/xdg/herdr/sessions/fm-lab-control-smoke-116808-31755/herdr.sock'; refusing to place a worker from a cross-session parent identity
+error: replacement preparation for hsmoke failed; the previous agent was not stopped. Inspect with bin/fm-crew-state.sh hsmoke
+error: relaunch of hsmoke was refused before its agent was touched; its record and instructions were preserved
+# evidence begin: recreated Herdr worker endpoint
+control result: warning: {run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/home/data/hsmoke/launch-brief.md records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode no-mistakes - confirm its definition of done matches
+relaunched hsmoke harness=codex from=claude model=default effort=default backend=herdr endpoint=fm-lab-control-smoke-116808-31755:w2:p2 worktree={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+old pane: w1:p2; new pane: w2:p2; launcher workspace: w2
+saved task endpoint and copy:
+window=fm-lab-control-smoke-116808-31755:w2:p2
+worktree={run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt
+herdr_workspace_id=w2
+herdr_tab_id=w2:t2
+herdr_pane_id=w2:p2
+Herdr pane record:
+{"id":"cli:pane:get","result":{"pane":{"agent":"codex","agent_status":"idle","cwd":"{run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt","focused":false,"foreground_cwd":"{run-worktree}/.t/herdr/tmp/fm-control-herdr.prjg1H/wt","pane_id":"w2:p2","revision":0,"scroll":{"max_offset_from_bottom":4,"offset_from_bottom":0,"viewport_rows":23},"tab_id":"w2:t2","terminal_id":"term_6623d5f6c30884","workspace_id":"w2"},"type":"pane_info"}}
+# evidence end
+ok - real herdr: missing-endpoint control relaunch recreates the pane in the launcher workspace while refusing stale or foreign launchers
+ok - real herdr: missing-endpoint spawn relaunch without a launcher pane recreates cleanly
+FM_TEST_END 2026-12-10T01:20:03Z tests/fm-control-herdr-smoke.test.sh exit=0 duration_ms=40777 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=40871
+FM_TEST_SUMMARY_FAMILY family=real-herdr-gated count=1 duration_ms=40777 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-control-herdr-smoke.test.sh duration_ms=40777
+Herdr sessions after the test (the isolated default will now be stopped):
+{"sessions":[{"default":true,"name":"default","running":true,"session_dir":"/proc/115477/fd/10/xdg/herdr","socket_path":"/proc/115477/fd/10/xdg/herdr/herdr.sock"}]}

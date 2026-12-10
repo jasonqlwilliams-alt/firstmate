@@ -1,0 +1,45 @@
+$ bin/fm-lint.sh --jobs 1 .t/lint-probe/root-a.sh .t/lint-probe/root-b.sh .t/lint-probe/root-c.sh .t/lint-probe/root-d.sh .t/lint-probe/root-e.sh .t/lint-probe/root-f.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+synthetic diagnostic from root-a.sh
+synthetic diagnostic from root-c.sh
+synthetic diagnostic from root-e.sh
+synthetic diagnostic from root-b.sh
+synthetic diagnostic from root-d.sh
+synthetic diagnostic from root-f.sh
+  start pid=256018 roots=root-a.sh active=1
+  end   pid=256018 roots=root-a.sh active=0
+  start pid=256209 roots=root-c.sh active=1
+  end   pid=256209 roots=root-c.sh active=0
+  start pid=256456 roots=root-e.sh active=1
+  end   pid=256456 roots=root-e.sh active=0
+  start pid=256675 roots=root-b.sh active=1
+  end   pid=256675 roots=root-b.sh active=0
+  start pid=256977 roots=root-d.sh active=1
+  end   pid=256977 roots=root-d.sh active=0
+  start pid=257455 roots=root-f.sh active=1
+  end   pid=257455 roots=root-f.sh active=0
+peak concurrent analyzer processes=1 lint exit=2
+$ bin/fm-lint.sh --jobs 2 .t/lint-probe/root-a.sh .t/lint-probe/root-b.sh .t/lint-probe/root-c.sh .t/lint-probe/root-d.sh .t/lint-probe/root-e.sh .t/lint-probe/root-f.sh
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+synthetic diagnostic from root-a.sh
+synthetic diagnostic from root-c.sh
+synthetic diagnostic from root-e.sh
+synthetic diagnostic from root-b.sh
+synthetic diagnostic from root-d.sh
+synthetic diagnostic from root-f.sh
+  start pid=258383 roots=root-b.sh active=1
+  start pid=258384 roots=root-a.sh active=2
+  end   pid=258383 roots=root-b.sh active=1
+  end   pid=258384 roots=root-a.sh active=0
+  start pid=258837 roots=root-d.sh active=1
+  start pid=258841 roots=root-c.sh active=2
+  end   pid=258837 roots=root-d.sh active=1
+  end   pid=258841 roots=root-c.sh active=0
+  start pid=259274 roots=root-e.sh active=1
+  start pid=259285 roots=root-f.sh active=2
+  end   pid=259274 roots=root-e.sh active=1
+  end   pid=259285 roots=root-f.sh active=0
+peak concurrent analyzer processes=2 lint exit=2
+Serial and parallel execution replay identical diagnostics after all six roots.

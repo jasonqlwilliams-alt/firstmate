@@ -1,0 +1,28 @@
+tmux 3.7c
+firstmate:sleep 320x22 sleep
+firstmate:fm-mate 320x22 python3
+firstmate:fm-draft 320x22 python3
+foreign:sleep 320x22 sleep
+foreign:fm-mate 320x22 python3
+$ bin/fm-send.sh fm-mate SYNTHETIC-REQUEST-MATE
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  2 task(s) in flight, but no watcher has a fresh beacon (last beat: never, grace 300s).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  use the foreground fallback bin/fm-watch-checkpoint.sh --seconds 180; drain, handle, acknowledge, and repeat after each return. This harness has no verified exit callback; the owning model must continue the loop.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-send exit=0
+Persisted inbox body: [fm-from-firstmate]⁣corr=9b54a4b1db494fcc SYNTHETIC-REQUEST-MATE
+Pending reply: delivered_epoch=1796865734
+Received literal text in firstmate:fm-mate: : Firstmate instruction waiting: list '{run-worktree}/.t/doorbell/home/state/mate.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.t/doorbell/home/state/mate.inbox'/handled/.
+Entered submits in firstmate:fm-mate: [": Firstmate instruction waiting: list '{run-worktree}/.t/doorbell/home/state/mate.inbox'/*.msg and, in numeric order, read and act on each, then mv each handled file to '{run-worktree}/.t/doorbell/home/state/mate.inbox'/handled/."]
+Received events in foreign:fm-mate: [['ready', 'draft held in the other session']]
+$ bin/fm-send.sh fm-draft SYNTHETIC-REQUEST-DRAFT
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+fm-send: doorbell not typed because the screen or lifecycle lock for firstmate:fm-draft blocked the doorbell; the steer is durably recorded at {run-worktree}/.t/doorbell/home/state/draft.inbox/001.msg and the watcher will retry, then escalate it as a stuck steer
+fm-send exit=0
+Persisted inbox body: [fm-from-firstmate]⁣corr=3439763aa9cc9508 SYNTHETIC-REQUEST-DRAFT
+Pending reply: delivered_epoch=1796865736
+Received events in firstmate:fm-draft: [['ready', 'unfinished operator draft']]
+Rendered composer after send: › unfinished operator draft

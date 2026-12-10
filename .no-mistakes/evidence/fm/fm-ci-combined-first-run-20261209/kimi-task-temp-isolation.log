@@ -1,0 +1,4 @@
+Focused two-home Kimi case with workspace-local lsof and real processes in both disposable task temp roots.
+skip: two-home task temp process isolation requires lsof
+ok - fm-spawn: the same task id in two homes gets unshared task temp roots that cleanup keeps apart
+exit=0
