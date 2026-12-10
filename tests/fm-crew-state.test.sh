@@ -1476,7 +1476,7 @@ test_no_run_herdr_unknown_uses_backend_capture() {
 
 test_no_run_codex_uses_only_bound_herdr_working() {
   reset_fakes
-  local d out status
+  local d out status process
   d=$(new_case herdr-codex)
   make_repo_on_branch "$d/wt" fm/feat-codex
   make_fakebin "$d" >/dev/null
@@ -1492,15 +1492,21 @@ test_no_run_codex_uses_only_bound_herdr_working() {
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
     "a stale Codex registration cannot borrow a live Claude process"
 
-  FM_FAKE_HERDR_PROCESS_NAME=codex
+  FM_FAKE_HERDR_PROCESS_NAME=codex-helper
   out=$(run_crew_state "$d" feat-codex)
-  assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
-    "exact native working plus a bound Codex process proves current work"
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "a helper with Codex in its name cannot prove a Codex turn"
+  for process in codex codex-rs codex-cli; do
+    FM_FAKE_HERDR_PROCESS_NAME=$process
+    out=$(run_crew_state "$d" feat-codex)
+    assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
+      "bound foreground executable $process proves current work"
+  done
 
   # Keep the pane/footer readable and the old status event present while varying
   # the independent native and process evidence.
   FM_FAKE_HERDR_BUSY=1
-  for status in idle blocked unknown; do
+  for status in idle done blocked unknown; do
     FM_FAKE_HERDR_AGENT_STATUS=$status
     out=$(run_crew_state "$d" feat-codex)
     assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
@@ -1526,10 +1532,12 @@ SH
   out=$(FM_HERDR_PS_BIN="$d/pane-ps" run_crew_state "$d" feat-codex)
   assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
     "a stale Codex registration cannot borrow a live Claude descendant"
-  FM_FAKE_HERDR_PROCESS_NAME=codex
-  out=$(FM_HERDR_PS_BIN="$d/pane-ps" run_crew_state "$d" feat-codex)
-  assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
-    "a live Codex descendant qualifies when the pane shell is foreground"
+  for process in codex codex-rs codex-cli; do
+    FM_FAKE_HERDR_PROCESS_NAME=$process
+    out=$(FM_HERDR_PS_BIN="$d/pane-ps" run_crew_state "$d" feat-codex)
+    assert_contains "$out" "state: working · source: pane · harness busy (herdr-native)" \
+      "bound descendant executable $process proves current work with the shell in foreground"
+  done
 
   FM_FAKE_HERDR_PROCESS=unreadable
   out=$(run_crew_state "$d" feat-codex)

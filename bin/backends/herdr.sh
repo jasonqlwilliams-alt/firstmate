@@ -2306,15 +2306,15 @@ fm_backend_herdr_pane_process_state() {  # <session> <pane_id>
   printf '%s' "$verdict"
 }
 
-fm_backend_herdr_process_matches() {  # <expected-agent> <name> <argv0>
-  [ -z "$1" ] || [ "${2##*/}" = "$1" ] || [ "${3##*/}" = "$1" ]
+fm_backend_herdr_process_matches() {  # <scope> <name> <argv0>
+  [ "$1" = all ] || fm_agent_process_is_native_codex "$2" || fm_agent_process_is_native_codex "$3"
 }
 
 # fm_backend_herdr_pane_process_state_sample: one instantaneous observation
 # for fm_backend_herdr_pane_process_state, which owns the verdict contract and
 # the settle retry.
-fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-agent]
-  local session=$1 pane_id=$2 expected_agent=${3:-} info shell_pid count i pid name argv0 args verdict
+fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [all|codex]
+  local session=$1 pane_id=$2 scope=${3:-all} info shell_pid count i pid name argv0 args verdict
   local others=0 ps_bin rows
   info=$(fm_backend_herdr_cli "$session" pane process-info --pane "$pane_id" 2>/dev/null) \
     || { printf 'unreadable'; return 0; }
@@ -2343,7 +2343,7 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-
     verdict=$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")
     case "$verdict" in
       agent)
-        if fm_backend_herdr_process_matches "$expected_agent" "$name" "$argv0"; then
+        if fm_backend_herdr_process_matches "$scope" "$name" "$argv0"; then
           printf 'agent'
           return 0
         fi
@@ -2371,7 +2371,7 @@ fm_backend_herdr_pane_process_state_sample() {  # <session> <pane_id> [expected-
     args=$(LC_ALL=C "$ps_bin" -p "$pid" -o args= 2>/dev/null) || continue
     args=${args#"${args%%[![:space:]]*}"}
     argv0=${args%%[[:space:]]*}
-    if fm_backend_herdr_process_matches "$expected_agent" "$name" "$argv0" \
+    if fm_backend_herdr_process_matches "$scope" "$name" "$argv0" \
       && [ "$(fm_agent_process_classify "$name" "$argv0" "$args" "$pid")" = agent ]; then
       printf 'agent'
       return 0
@@ -2402,7 +2402,8 @@ EOF
 }
 
 # fm_backend_herdr_pane_agent_state: classify <pane_id> in <session> as one of
-# dead|no-agent|stale-agent|live|unknown, from the JSON body of two read-only
+# dead|no-agent|stale-agent|live|unknown, or unconfirmed in observation mode,
+# from the JSON body of two read-only
 # calls plus, for a registered agent, the pane's process-level view - never
 # from process exit status, since a business-logic "not found" response is a
 # normal, expected outcome here, not a call failure (real herdr 0.7.1 exits 1
@@ -2449,7 +2450,7 @@ EOF
 #                 not claimed either. The caller must fail safe toward refusal
 #                 here, never toward closing - this is the conservative
 #                 backstop the husk check depends on.
-fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
+fm_backend_herdr_pane_agent_state() {  # <session> <pane_id> [recovery|observation]
   local session=$1 pane_id=$2 out code presence status
   presence=$(fm_backend_herdr_pane_presence_state "$session" "$pane_id")
   if [ "$presence" != present ]; then
@@ -2471,7 +2472,10 @@ fm_backend_herdr_pane_agent_state() {  # <session> <pane_id>
     *) printf 'unknown'; return 0 ;;
   esac
   case "$(fm_backend_herdr_pane_process_state "$session" "$pane_id")" in
-    agent|other) printf 'live' ;;
+    agent) printf 'live' ;;
+    other)
+      if [ "${3:-recovery}" = observation ]; then printf 'unconfirmed'; else printf 'live'; fi
+      ;;
     shell) printf 'stale-agent' ;;
     *) printf 'unknown' ;;
   esac
@@ -2575,12 +2579,17 @@ fm_backend_herdr_pane_home_state() {  # <session> <pane> <expected-home>
 # Keep that proof here so the husk and presence classifiers still require
 # their own positive evidence before allowing destructive cleanup.
 fm_backend_herdr_agent_state() {  # <target> [<expected-home>]
-  local target=$1 state identity
+  fm_backend_herdr_read_agent_state recovery "$@"
+}
+
+fm_backend_herdr_read_agent_state() {  # <recovery|observation> <target> [<expected-home>]
+  local purpose=$1 target=$2 state identity
   fm_backend_herdr_parse_target "$target" || { printf 'unreadable'; return 0; }
-  case "$(fm_backend_herdr_pane_agent_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")" in
+  case "$(fm_backend_herdr_pane_agent_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" "$purpose")" in
     dead) state=missing ;;
     no-agent|stale-agent) state=dead ;;
     live) state=alive ;;
+    unconfirmed) state=unreadable ;;
     *)
       case "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" in
         stopped) state=missing ;;
@@ -2591,14 +2600,14 @@ fm_backend_herdr_agent_state() {  # <target> [<expected-home>]
   # Check ownership before licensing a kill of a shell-only endpoint as well as
   # before accepting a live one. A foreign pane must survive recovery intact.
   if [ "$state" != missing ]; then
-    if [ "$#" -ge 2 ]; then
-      identity=$(fm_backend_herdr_pane_home_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" "$2")
+    if [ "$#" -ge 3 ]; then
+      identity=$(fm_backend_herdr_pane_home_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" "$3")
     else
       identity=$(fm_backend_herdr_task_identity_state "$target")
     fi
-    case "$identity" in
-      match|unbound) ;;
-      mismatch|missing) state=missing ;;
+    case "$identity:$purpose" in
+      match:*|unbound:recovery) ;;
+      mismatch:*|missing:*) state=missing ;;
       *) state=unreadable ;;
     esac
   fi
@@ -3808,23 +3817,8 @@ fm_backend_herdr_agent_status_raw() {  # <session> <pane_id>
 # mid-turn, issue #4115) reads `unknown`, never busy, so the recovery classifier
 # cannot report a shell-only pane as working. Only the busy case pays the extra
 # process read; idle and unknown are never trusted as busy by any consumer.
-# With an expected agent, require a bound endpoint and positive process
-# evidence alongside the exact native agent name and working status.
-fm_backend_herdr_busy_state() {  # <target> [expected-agent]
-  local target=$1 expected_agent=${2:-} verdict binding identity
-  if [ -n "$expected_agent" ]; then
-    if fm_backend_herdr_target_ready "$target" binding \
-      && [ "${binding%%:*}" = match ] \
-      && identity=$(fm_backend_herdr_agent_identity_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
-      && [ "$identity" = "$expected_agent"$'\t'working ] \
-      && [ "$(fm_backend_herdr_pane_process_state_sample "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" "$expected_agent")" = agent ] \
-      && fm_backend_herdr_recheck_read_binding "$target" "$binding"; then
-      printf 'busy'
-    else
-      printf 'unknown'
-    fi
-    return 0
-  fi
+fm_backend_herdr_busy_state() {  # <target>
+  local verdict
   fm_backend_herdr_target_ready "$1" || { printf 'unknown'; return 0; }
   verdict=$(fm_backend_herdr_classify_agent_status \
     "$(fm_backend_herdr_agent_status_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE")")
@@ -3833,6 +3827,16 @@ fm_backend_herdr_busy_state() {  # <target> [expected-agent]
     verdict=unknown
   fi
   printf '%s' "$verdict"
+}
+
+fm_backend_herdr_codex_working() {  # <target>
+  local target=$1 binding identity
+  fm_backend_herdr_target_ready "$target" binding \
+    && [ "${binding%%:*}" = match ] \
+    && identity=$(fm_backend_herdr_agent_identity_raw "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE") \
+    && [ "$identity" = $'codex\tworking' ] \
+    && [ "$(fm_backend_herdr_pane_process_state_sample "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" codex)" = agent ] \
+    && fm_backend_herdr_recheck_read_binding "$target" "$binding"
 }
 
 # fm_backend_herdr_wait_for_working: poll <session>:<pane_id>'s NATIVE

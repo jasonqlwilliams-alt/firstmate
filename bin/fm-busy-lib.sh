@@ -882,8 +882,8 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
         local meta=${FM_BACKEND_HERDR_ENDPOINT_META:-"$state/$id.meta"}
         if [ "$backend" = herdr ] && [ -f "$meta" ] \
           && [ ! -e "$(fm_busy_record_path "$state" "$id")" ] \
-          && command -v fm_backend_busy_state >/dev/null 2>&1 \
-          && [ "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_busy_state herdr "$target" codex 2>/dev/null)" = busy ]; then
+          && command -v fm_backend_codex_native_working >/dev/null 2>&1 \
+          && (FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_codex_native_working "$target") 2>/dev/null; then
           printf 'busy herdr-native'
         else
           printf 'unknown codex-unverified'
@@ -932,7 +932,7 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
   # for BUSY (streaming means a turn is running); native idle is narrower
   # than turn state (a long foreground tool call reads idle) and stays
   # unknown here.
-  if [ "$backend" = herdr ] && command -v fm_backend_busy_state >/dev/null 2>&1; then
+  if [[ "$backend" = herdr && "$harness" != codex* ]] && command -v fm_backend_busy_state >/dev/null 2>&1; then
     native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null || true)
     if [ "$native" = busy ]; then
       printf 'busy herdr-native'

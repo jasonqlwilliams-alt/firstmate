@@ -18,6 +18,13 @@
 # shellcheck source=bin/fm-gemini-lib.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/fm-gemini-lib.sh"
 
+fm_agent_process_is_native_codex() {  # <executable>
+  case "${1##*/}" in
+    codex|codex-rs|codex-cli) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # fm_agent_process_classify_name: the single owner of the process-name
 # vocabulary shared by every liveness signal - `agent` for a verified harness,
 # `shell` for an idle login/interactive shell, `other` for anything else.

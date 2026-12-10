@@ -679,7 +679,11 @@ prefetch_task_observations() {  # <meta> <id>
         endpoint_exists=false
       fi
       if [ "$kind" = secondmate ]; then
-        agent_alive=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_agent_alive "$backend" "$target" 2>/dev/null || printf unknown)
+        case "$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_observed_agent_state "$backend" "$target" 2>/dev/null)" in
+          alive) agent_alive=alive ;;
+          dead|missing) agent_alive=dead ;;
+          *) agent_alive=unknown ;;
+        esac
       fi
     fi
   else

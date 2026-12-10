@@ -1033,14 +1033,17 @@ fm_backend_worktree_path() {  # <backend> <worktree-id>
 # uses unknown as the cue for harness-scoped pane-tail detection, while
 # fm-crew-state.sh also corroborates native idle verdicts with the recorded
 # harness's signature before treating a no-run crew as not busy.
-fm_backend_busy_state() {  # <backend> <target> [expected-agent]
-  local backend=$1
-  shift
+fm_backend_busy_state() {  # <backend> <target>
+  local backend=$1 target=$2
   fm_backend_source "$backend" || { printf 'unknown'; return 0; }
   case "$backend" in
-    herdr) fm_backend_herdr_busy_state "$@" ;;
+    herdr) fm_backend_herdr_busy_state "$target" ;;
     *) printf 'unknown' ;;
   esac
+}
+
+fm_backend_codex_native_working() {  # <target>
+  fm_backend_source herdr && fm_backend_herdr_codex_working "$1"
 }
 
 # fm_backend_composer_state: classify the composer/input area of <target> as
@@ -1268,12 +1271,10 @@ fm_backend_codex_agent_pid() {  # <backend> <target>
     comm=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || return 1
     comm=${comm#"${comm%%[![:space:]]*}"}
     comm=${comm%"${comm##*[![:space:]]}"}
-    case "${comm##*/}" in
-      codex|codex-rs|codex-cli)
-        [ -z "$selected" ] || return 1
-        selected=$pid
-        ;;
-    esac
+    if fm_agent_process_is_native_codex "$comm"; then
+      [ -z "$selected" ] || return 1
+      selected=$pid
+    fi
   done
   [ -n "$selected" ] || return 1
   [ "$(fm_backend_agent_state "$backend" "$target")" = alive ] || return 1
@@ -1372,6 +1373,15 @@ fm_backend_agent_state() {  # <backend> <target> [<expected-home>]
       ;;
     *) printf 'unverified' ;;
   esac
+}
+
+fm_backend_observed_agent_state() {  # <backend> <target>
+  if [ "$1" = herdr ]; then
+    fm_backend_source herdr || { printf 'unverified'; return 0; }
+    fm_backend_herdr_read_agent_state observation "$2"
+  else
+    fm_backend_agent_state "$1" "$2"
+  fi
 }
 
 # Backward-compatible three-state view for existing callers. An

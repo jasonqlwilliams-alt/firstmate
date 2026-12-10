@@ -1419,6 +1419,9 @@ The two read files are parsed differently: `config/voice-read-scope` must hold t
 
 ## Environment variables
 
+Local secondmate current-state reads accept ledgers up to 600 seconds old.
+With `FM_HOME_SUMMARY_INTERVAL` above 600 seconds, a ledger can age past that cutoff between scheduled refreshes.
+
 Runtime tuning via environment variables (defaults shown):
 
 ```sh

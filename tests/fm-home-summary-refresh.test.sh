@@ -205,6 +205,43 @@ for path_fields in home both; do
 done
 
 printf 'working [key=fixture]: child work started\n' > "$LOCAL_PARENT/state/local-mate.status"
+LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"
+mkdir -p "$LOCAL_HERDR_BIN"
+cat > "$LOCAL_HERDR_BIN/herdr" <<'SH'
+#!/usr/bin/env bash
+case "$1 $2" in
+  'pane get')
+    jq -cn --arg pane "$3" --arg cwd "$FM_TEST_MATE_HOME" '{result:{pane:{pane_id:$pane,cwd:$cwd}}}' ;;
+  'agent get')
+    printf '{"result":{"agent":{"agent":"codex","agent_status":"idle"}}}\n' ;;
+  'pane process-info')
+    jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" '
+      {result:{type:"pane_process_info",process_info:{pane_id:$pane,shell_pid:1000,
+        foreground_processes:[{pid:1001,name:$name,argv0:$name}]}}}' ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$LOCAL_HERDR_BIN/herdr"
+fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:w1:p1" \
+  "backend=herdr" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HOME="$LOCAL_MATE" \
+  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "local parent refresh with a live Herdr mate did not publish"
+assert_local_parent_current
+recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=less FM_TEST_MATE_HOME="$LOCAL_MATE" \
+  FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_BACKEND_HERDR_ENDPOINT_META="$LOCAL_PARENT/state/local-mate.meta" \
+  bash -c '. "$1/bin/fm-backend.sh"; fm_backend_agent_state herdr fmtest:w1:p1' bash "$ROOT")
+[ "$recovery" = alive ] || fail "a pager with a lingering Herdr registration must remain unsafe to replace"
+PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_HOME="$LOCAL_MATE" FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 \
+  publish_local_parent less "$NOW_TWO" "$EPOCH_TWO" || fail "local parent refresh with an ambiguous Herdr mate did not publish"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and .invalidity.ids == ["local-mate"]
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+    and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "a pager with a lingering Herdr registration vouched for the child ledger"
+pass "Herdr ledger trust requires a live agent even when recovery preserves the pane"
+
 for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
   record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE"
   case "$scenario" in
