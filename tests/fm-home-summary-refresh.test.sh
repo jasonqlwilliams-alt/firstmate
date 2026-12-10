@@ -224,15 +224,15 @@ publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" "$EPOCH_ONE
 assert_local_parent_current
 jq -e --arg alias "$LOCAL_MATE/." '.home == $alias' "$LOCAL_MATE/state/home-summary.json" >/dev/null \
   || fail "the writer did not publish the alias spelling under test"
-mate_state=$(PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
-  FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
-  FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate)
+read_local_mate() {
+  PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
+    FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
+    FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-crew-state.sh" local-mate
+}
+mate_state=$(read_local_mate)
 assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
   "direct read uses the child ledger before the historical working event"
-mate_state=$(PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_PARENT" \
-  FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_HOME="$LOCAL_MATE" FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" \
-  FM_TEST_RECEIPT_EPOCH="$EPOCH_TWO" FM_TEST_MATE_EXIT_MARK="$TMP_ROOT/mate-exited" \
-  "$ROOT/bin/fm-crew-state.sh" local-mate)
+mate_state=$(FM_TEST_MATE_EXIT_MARK="$TMP_ROOT/mate-exited" read_local_mate)
 [ -f "$TMP_ROOT/mate-exited" ] || fail "mate exit was not triggered at ledger receipt"
 assert_contains "$mate_state" 'state: unknown · source: none' \
   "direct read rejects a ledger when the mate exits at receipt"
@@ -273,6 +273,35 @@ local_parent_snapshot | jq -e '
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "no_active_work"
       and .provenance.summary_source == "local-ledger")
   ' >/dev/null || fail "fleet collection did not accept the exact registered home"
+
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$EPOCH_TWO.1001.1"
+mate_state=$(read_local_mate)
+assert_contains "$mate_state" 'state: unknown · source: none' \
+  "direct read rejects a fresh ledger from before the selected launch"
+publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh after relaunch did not publish"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "alive")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the replacement mate vouched for a pre-launch ledger"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$EPOCH_ONE.1001.1"
+publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh for the same launch second did not publish"
+assert_local_parent_current
+
+local_registry="$LOCAL_PARENT/data/secondmates.md"
+registry_line=$(cat "$local_registry")
+registry_bytes=$(LC_ALL=C wc -c < "$local_registry")
+FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes))" local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .current_state.source == "local-ledger")
+  ' >/dev/null || fail "fleet rejected a registry exactly at the byte limit"
+printf '# prose beyond the first complete route\n' >> "$local_registry"
+FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" local_parent_snapshot | jq -e '
+    any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown" and .current_state.source == "none")
+    and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown")
+    and (.secondmate_current.registry.reasons | index("byte_limit") != null)
+  ' >/dev/null || fail "the fleet trusted a prefix of an oversized registry"
+mate_state=$(read_local_mate)
+assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
+  "the direct read still validates the full registry"
+printf '%s\n' "$registry_line" > "$local_registry"
 
 record_local_mate "worktree=$LOCAL_MATE"
 validator_tmp="$TMP_ROOT/validator-tmp"

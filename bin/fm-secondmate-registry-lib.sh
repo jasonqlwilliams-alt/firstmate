@@ -121,7 +121,7 @@ secondmate_registry_path_key() {
 
 secondmate_registry_validate_bindings() {
   local reg=$1 resolver=$2 expected_id=${3:-} expected_home=${4:-}
-  local snapshot bindings='' binding line id host root home home_key duplicate_homes duplicate_ids overlaps expected_home_key
+  local max_bytes=${5:-} snapshot bytes
   SECONDMATE_REGISTRY_MATCH_HOST=
   SECONDMATE_REGISTRY_MATCH_ROOT=
   SECONDMATE_REGISTRY_MATCH_HOME=
@@ -134,10 +134,37 @@ secondmate_registry_validate_bindings() {
     SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
     return 1
   fi
-  if ! snapshot=$(cat "$reg" 2>/dev/null); then
-    SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
-    return 1
+  if [ -n "$max_bytes" ]; then
+    case "$max_bytes" in *[!0-9]*) return 1 ;; esac
+    [ "$max_bytes" -gt 0 ] && [ "$max_bytes" -lt 9223372036854775807 ] || return 1
+    if ! snapshot=$(
+      set -o pipefail
+      LC_ALL=C head -c "$((10#$max_bytes + 1))" "$reg" | (
+        if IFS= read -r -d '' content; then exit 1; fi
+        printf '%s\036' "$content"
+      )
+    ); then
+      SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
+      return 1
+    fi
+    snapshot=${snapshot%$'\036'}
+    bytes=$(printf '%s' "$snapshot" | LC_ALL=C wc -c) || return 1
+    if [ "$bytes" -gt "$max_bytes" ]; then
+      SECONDMATE_REGISTRY_ERROR="secondmate registry exceeded byte limit: $reg"
+      return 1
+    fi
+    secondmate_registry_validate_binding_stream "$resolver" "$expected_id" "$expected_home" < <(printf '%s' "$snapshot")
+    return
   fi
+  secondmate_registry_validate_binding_stream "$resolver" "$expected_id" "$expected_home" < "$reg" || {
+    SECONDMATE_REGISTRY_ERROR=${SECONDMATE_REGISTRY_ERROR:-"secondmate registry is unavailable or unsafe: $reg"}
+    return 1
+  }
+}
+
+secondmate_registry_validate_binding_stream() {
+  local resolver=$1 expected_id=$2 expected_home=$3
+  local bindings='' binding line id host root home home_key duplicate_homes duplicate_ids overlaps expected_home_key
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       "- "*)
@@ -223,7 +250,7 @@ secondmate_registry_validate_bindings() {
         fi
         ;;
     esac
-  done < <(printf '%s' "$snapshot")
+  done
   duplicate_homes=$(printf '%s' "$bindings" | awk -F '\t' '
     {
       if ($1 in owner) {

@@ -351,6 +351,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
       FM_CREW_STATE_LEDGER_HOME_MODE="$ledger_home_mode" \
+      FM_CREW_STATE_REGISTRY_MAX_BYTES="$FM_SNAPSHOT_REGISTRY_BYTES" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
       FM_CONFIG_OVERRIDE="$CONFIG" \
@@ -1370,7 +1371,14 @@ registry_secondmates_json() {
     observed=$6
     parse_filter=$7
     output_filter=$8
-    content=$(LC_ALL=C head -c "$((max_bytes + 1))" "$f" || exit 3; printf "\036") || exit 3
+    [ "$max_bytes" -gt 0 ] && [ "$max_bytes" -lt 9223372036854775807 ] || exit 3
+    content=$(
+      set -o pipefail
+      LC_ALL=C head -c "$((10#$max_bytes + 1))" "$f" | (
+        if IFS= read -r -d "" prefix; then exit 3; fi
+        printf "%s\036" "$prefix"
+      )
+    ) || exit 3
     content=${content%$'\036'}
     bytes=$(printf "%s" "$content" | LC_ALL=C wc -c | tr -d " ")
     byte_truncated=false
@@ -1430,7 +1438,8 @@ JQ
   output_filter=$(cat <<'JQ'
       {present:true,available:true,reason:null,provenance:"registered-table",path:$path,
        freshness:{status:"fresh",observed_at:$observed},
-       records:(if length > $max_records then .[:$max_records] else . end),
+       records:(if length > $max_records then .[:$max_records] else . end
+         | if $byte_truncated then map(.registry_error = "registered secondmate table exceeded byte limit") else . end),
        input_truncated:($byte_truncated or $line_truncated),records_truncated:$records_truncated,
        complete:(($byte_truncated or $line_truncated or $records_truncated) | not),
        reasons:[
