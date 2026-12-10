@@ -342,7 +342,8 @@ last_nonempty_line() {  # <file>
 # snapshot without limit. Remote secondmate endpoint liveness is never read here.
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status>
-  local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep
+  local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
+  started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
       env FM_ROOT_OVERRIDE="$FM_ROOT" \
@@ -350,6 +351,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_STATE_OVERRIDE="$STATE" \
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
+      FM_CREW_STATE_DEADLINE_EPOCH="$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT))" \
       FM_SNAPSHOT_REGISTRY_BYTES="$FM_SNAPSHOT_REGISTRY_BYTES" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
@@ -820,7 +822,7 @@ task_json_one() {  # <captured-meta>
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source current_detail pending_decision blocked_event report_present=0 pr_from_status
   local cancelled_pr_awaiting_merge=false
-  local open_decisions_tsv open_decisions_json
+  local open_decisions_tsv open_decisions_json socket_key='' socket_note=''
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -900,15 +902,22 @@ task_json_one() {  # <captured-meta>
   # open decision surfacing.
   open_decisions_tsv=$(status_open_decisions "$status_log")
   if [ "$kind" != secondmate ]; then
-    case "$backend:$current_source:$current_state" in
-      herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
-      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
-    esac
+    if [ "$backend:$current_source" = herdr:run-step ] \
+      && [ "$(status_line_verb "$last_event_raw")" = blocked ] \
+      && status_reports_daemon_socket_down "$last_event_raw"; then
+      socket_key=$(_fm_decision_key "$last_event_raw") || socket_key=''
+      socket_note=$(status_line_note "$last_event_raw")
+    else
+      case "$backend:$current_source:$current_state" in
+        herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
+        *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
+      esac
+    fi
   fi
-  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
+  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s --arg key "$socket_key" --arg note "$socket_note" '
     [ splits("\n") | select(length > 0)
       | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
-      | select(. != null) ]')
+      | select(. != null and ([.key,.verb,.summary] != [$key,"blocked",$note])) ]')
   pending_decision=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "needs-decision") then 1 else 0 end')
   blocked_event=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "blocked") then 1 else 0 end')
 

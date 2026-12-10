@@ -132,6 +132,13 @@ if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell
     pid=1000
   fi
   printf '%s %s %s %s\n' "$pid" "$pid" "$pid" "$(cat "$FM_PROC_ROOT_OVERRIDE/$pid/comm")"
+  if [ -n "${FM_TEST_MATE_BACKGROUND_PID:-}" ]; then
+    if [ -z "${FM_TEST_MATE_BACKGROUND_MARK:-}" ] || [ -e "$FM_TEST_MATE_BACKGROUND_MARK" ]; then
+      printf '%s %s %s\n' "$FM_TEST_MATE_BACKGROUND_PID" "$FM_TEST_MATE_BACKGROUND_PID" "$pid"
+    else
+      : > "$FM_TEST_MATE_BACKGROUND_MARK"
+    fi
+  fi
   if [ "${FM_TEST_MATE_PARTIAL_PS:-0}" = 1 ]; then exit 1; fi
 elif [ "$1" = -p ] && [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/${2:-0}/cmdline" ]; then
   tr '\0' '\n' < "$FM_PROC_ROOT_OVERRIDE/$2/cmdline"
@@ -141,6 +148,19 @@ fi
 SH
 cat > "$FAKEBIN/no-mistakes" <<'SH'
 #!/usr/bin/env bash
+if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
+  case "$1 $2" in
+    'axi status')
+      printf 'run:\n  id: fixture-run\n  branch: fm/ledger-task\n  status: running\n  head: "%s"\n' "$FM_TEST_ACTIVE_RUN_HEAD" ;;
+    'daemon status')
+      if [ -n "${FM_TEST_DAEMON_PROBE_MARK:-}" ]; then
+        : > "$FM_TEST_DAEMON_PROBE_MARK"
+        sleep 20
+      fi
+      printf 'daemon running\n' ;;
+  esac
+  exit 0
+fi
 if [ -n "${FM_TEST_NM_MARKER:-}" ]; then
   printf '%s\n' "$$" > "$FM_TEST_NM_MARKER"
   sleep "${FM_TEST_NM_SLEEP:-30}"
@@ -312,6 +332,20 @@ for partial_pid in 1000 1001; do
     "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
     || fail "the writer lost confirmed pane presence or trusted a partial process inventory"
 done
+
+for background_mark in '' "$TMP_ROOT/background-at-recheck"; do
+  mate_state=$(FM_TEST_MATE_PID=1000 FM_TEST_MATE_BACKGROUND_PID=1001 \
+    FM_TEST_MATE_BACKGROUND_MARK="$background_mark" read_local_mate)
+  assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' \
+    "a separate TTY process group prevents a shell-only death verdict"
+done
+[ -e "$TMP_ROOT/background-at-recheck" ] || fail "the background fixture did not exercise the second sample"
+FM_TEST_MATE_PID=1000 FM_TEST_MATE_BACKGROUND_PID=1001 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "the parent summary did not publish with a shell and a separate process group"
+jq -e 'any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+  and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "the writer reported a shell with a separate TTY process group as dead"
 
 PATH="$FAKEBIN:$PATH" FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_PARTIAL_PS=1 \
   FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
@@ -1296,6 +1330,28 @@ jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:[
   and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "pane" and .endpoint.exists)' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "a readable shell and a retained idle receipt without a status log validated the summary"
+
+active_run_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
+printf '%s\n' 'needs-decision [key=release]: choose a release date' \
+  'blocked [key=package]: waiting for the package' \
+  'blocked [key=pipeline]: no-mistakes daemon socket refused connections' > "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and .hints.pending_decision and .hints.blocked_event
+    and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
+      [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"]]
+    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon socket refused connections")
+' >/dev/null || fail "reconciling a historical socket event lost unrelated keys or the source event"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
+  FM_TEST_DAEMON_PROBE_MARK="$TMP_ROOT/daemon-confirmation-started" run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish while daemon confirmation stalled"
+[ -e "$TMP_ROOT/daemon-confirmation-started" ] || fail "the fixture did not start supplementary daemon confirmation"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
+  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] ==
+    [["release","needs-decision"],["package","blocked"]]' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "a stalled daemon probe lost the attributed run or the unrelated decisions"
 
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
   "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"

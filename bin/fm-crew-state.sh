@@ -361,21 +361,6 @@ log_reports_ci_ready() {
   esac
 }
 
-# 0 when a status-log line reports positive daemon socket failure rather than a
-# client-side timeout or generic unreachability.
-log_reports_daemon_socket_down() {  # <line>
-  local line
-  line=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-  case "$line" in
-    *daemon*|*no-mistakes*) ;;
-    *) return 1 ;;
-  esac
-  case "$line" in
-    *"connection refused"*|*"connections refused"*|*"socket refused connection"*|*"socket refuses connection"*|*"socket refusing connection"*|*"socket missing"*|*"socket is missing"*|*"missing socket"*) return 0 ;;
-  esac
-  return 1
-}
-
 # 0 when a status-log line blames the pipeline's transport rather than the work.
 # None of these claims alone is evidence the daemon died: a drive call is only
 # waiting for a read while the fix round runs in the background.
@@ -490,15 +475,24 @@ nm_reclassify_failed_run_as_held_green() {
 # refused socket, timeout, non-zero answer - means the daemon is not provably
 # up, which is the only fact the coarse fallback needs.
 nm_daemon_probe_down() {
-  local diagnostic
+  local diagnostic probe_budget=$NM_TIMEOUT remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
   if [ "${1:-}" = confirmed ]; then
-    if diagnostic=$(fm_nm_run_bounded "$WT" "$NM_TIMEOUT" daemon status 2>&1); then
-      return 1
+    if [ -n "$deadline" ]; then
+      remaining=$((deadline - $(date +%s) - 2))
+      [ "$remaining" -gt 0 ] || return 1
+      [ "$remaining" -ge "$probe_budget" ] || probe_budget=$remaining
     fi
+    [ "$probe_budget" -gt 0 ] || return 1
+    # shellcheck source=bin/fm-timeout-lib.sh
+    . "$SCRIPT_DIR/fm-timeout-lib.sh"
+    diagnostic=$(cd "$WT" && fm_run_timed "$probe_budget" no-mistakes daemon status 2>&1)
+    case "$?" in
+      0|124) return 1 ;;
+    esac
     case "$diagnostic" in
       [Dd]aemon\ not\ running|[Dd]aemon\ is\ not\ running) return 0 ;;
     esac
-    log_reports_daemon_socket_down "$diagnostic"
+    status_reports_daemon_socket_down "$diagnostic"
     return
   fi
   fm_nm_run_checked "$WT" "$NM_TIMEOUT" daemon status >/dev/null || return 0
@@ -789,7 +783,7 @@ if [ "$HAVE_RUN" = 1 ]; then
   case "$LOG_VERB" in
     needs-decision|blocked)
       if [ "$LOG_VERB" = blocked ] \
-        && log_reports_daemon_socket_down "$LOG_LINE" \
+        && status_reports_daemon_socket_down "$LOG_LINE" \
         && { [ "$REPORT_HERDR" = false ] || nm_daemon_probe_down confirmed; }; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi

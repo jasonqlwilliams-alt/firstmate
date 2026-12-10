@@ -357,20 +357,18 @@ fm_backend_tmux_foreground_pids_checked() {  # <target>
   local target tty processes
   target=$(fm_tmux_exact_target "$1") || return 0
   tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
-  processes=$(fm_backend_tmux_foreground_processes_on_tty "$tty") || return 1
-  [ -n "$processes" ] || return 0
-  cut -d ' ' -f 1 <<< "$processes"
+  processes=$(fm_backend_tmux_processes_on_tty "$tty") || return 1
+  fm_backend_tmux_foreground_rows "$processes" | cut -d ' ' -f 1
 }
 
-fm_backend_tmux_foreground_processes_on_tty() {
-  local tty=$1 rows pid pgid tpgid
+fm_backend_tmux_processes_on_tty() {
+  local tty=$1
   [ -n "$tty" ] || return 0
-  rows=$(LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid= 2>/dev/null) || return 1
-  while read -r pid pgid tpgid _; do
-    [ -n "$pid" ] || continue
-    [ "$pgid" = "$tpgid" ] || continue
-    printf '%s %s\n' "$pid" "$pgid"
-  done <<< "$rows"
+  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid= 2>/dev/null
+}
+
+fm_backend_tmux_foreground_rows() {  # <tty-process-rows>
+  awk 'NF >= 3 && $2 == $3 { print $1, $2 }' <<< "$1"
 }
 
 # The foreground process-group leader: pid == pgid == tpgid. Children that
@@ -545,11 +543,15 @@ fm_backend_tmux_window_panes() {
   fi
 }
 
-fm_backend_tmux_classify_observed_processes() {  # <foreground-rows> <expected-harness> <canonical-home>
-  local processes=$1 harness=$2 home=$3 pid shell_seen=0
+fm_backend_tmux_classify_observed_processes() {  # <tty-process-rows> <expected-harness> <canonical-home>
+  local processes=$1 harness=$2 home=$3 pid pgid tpgid shell_seen=0
   local other_seen=0
-  while read -r pid _; do
+  while read -r pid pgid tpgid _; do
     [ -n "$pid" ] || continue
+    if [ -z "$tpgid" ] || [ "$pgid" != "$tpgid" ]; then
+      other_seen=1
+      continue
+    fi
     case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
       agent) printf 'alive'; return 0 ;;
       shell) shell_seen=1 ;;
@@ -586,11 +588,11 @@ fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canoni
     esac
     return 0
   fi
-  processes=$(fm_backend_tmux_foreground_processes_on_tty "$tty") || processes=
+  processes=$(fm_backend_tmux_processes_on_tty "$tty") || processes=
   verdict=$(fm_backend_tmux_classify_observed_processes "$processes" "$harness" "$home")
   if [ "$verdict" != present ]; then
-    if ! current_processes=$(fm_backend_tmux_foreground_processes_on_tty "$tty") \
-      || [ "$current_processes" != "$processes" ] \
+    if ! current_processes=$(fm_backend_tmux_processes_on_tty "$tty") \
+      || [ "$(fm_backend_tmux_foreground_rows "$current_processes")" != "$(fm_backend_tmux_foreground_rows "$processes")" ] \
       || [ "$(fm_backend_tmux_classify_observed_processes "$current_processes" "$harness" "$home")" != "$verdict" ]; then
       verdict=present
     fi
