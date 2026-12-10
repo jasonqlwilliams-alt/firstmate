@@ -480,7 +480,16 @@ FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" local_parent_snapshot | jq
     any(.tasks[]; .id == "local-mate" and .kind == null and .endpoint.target == null
       and .endpoint.exists == null and .current_state.state == "unknown")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown")
+    and .main_inventory.valid and .main_inventory.unowned_current == []
   ' >/dev/null || fail "Fleet lost the unavailable task or followed symlinked metadata"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+  "$ROOT/bin/fm-bearings-snapshot.sh" --json --fields endpoints | jq -e '
+    any(.endpoints[]; .id == "local-mate" and .exists == null and .agent == "unknown")
+    and all(.in_flight[]; .id != "local-mate")
+    and all(.reports[]; .id != "local-mate")
+    and all(.gates[]; .id != "(main-inventory)")
+  ' >/dev/null || fail "Bearings treated refused metadata as a live worker or lost its endpoint diagnostic"
 FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "refused metadata prevented the writer from publishing an unavailable summary"
 jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["local-mate"]}
@@ -624,9 +633,10 @@ FM_TEST_MATE_PS_MARK="$TMP_ROOT/oversized-registry-process" \
     any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
       and .current_state.source == "none" and .endpoint.agent_alive == "unknown")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-      and .provenance.summary_source == "local-ledger" and any(.queued[]; .id == "mate-queued"))
+      and (.current.reason | contains("cannot verify a unique local route"))
+      and .provenance.summary_source == null and .queued == [])
     and (.secondmate_current.registry.reasons | index("byte_limit") != null)
-  ' >/dev/null || fail "the fleet lost a complete local route or promoted unbound state at the byte cap"
+  ' >/dev/null || fail "Fleet projected a local ledger without proof of a unique route"
 [ ! -e "$TMP_ROOT/oversized-registry-process" ] || fail "an oversized registry authorized a process inspection"
 mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/oversized-direct-registry-process" \
   FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes + 1))" read_local_mate)
@@ -634,11 +644,34 @@ assert_contains "$mate_state" 'state: unknown · source: none · no current-stat
   "the direct read keeps an unbound receipt unknown"
 [ ! -e "$TMP_ROOT/oversized-direct-registry-process" ] || fail "an oversized registry authorized a direct process inspection"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$TMP_ROOT/before-registry-cap.meta"
+printf '%s\n' "$registry_line" > "$local_registry"
 FM_SNAPSHOT_REGISTRY_BYTES="$((registry_bytes))" local_parent_snapshot | jq -e '
     any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "captain_decision"
       and .provenance.summary_source == "local-ledger" and any(.queued[]; .id == "mate-queued"))
-    and (.secondmate_current.registry.reasons | index("byte_limit") != null)
-  ' >/dev/null || fail "the byte cap dropped a complete local ledger route ending at the newline"
+    and .secondmate_current.registry.complete
+  ' >/dev/null || fail "a complete bounded registry lost its baseline local ledger"
+printf -- '- local-mate - Conflicting route (home: %s; scope: fixture; projects: firstmate; added 2026-08-28)\n' \
+  "$later_mate" >> "$local_registry"
+cp "$TMP_ROOT/before-registry-cap.meta" "$resampled_meta"
+for bound in byte_limit line_limit; do
+  case "$bound" in
+    byte_limit) max_bytes=$registry_bytes; max_lines=2 ;;
+    line_limit) max_bytes=$(LC_ALL=C wc -c < "$local_registry"); max_lines=1 ;;
+  esac
+  PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" \
+    FM_TEST_MATE_LATE_META="$resampled_meta" \
+    FM_TEST_MATE_LATE_LEDGER="$LOCAL_MATE/state/home-summary.json" \
+    FM_SNAPSHOT_REGISTRY_BYTES="$((max_bytes))" FM_SNAPSHOT_REGISTRY_LINES="$max_lines" local_parent_snapshot \
+    | jq -e --arg bound "$bound" '
+      any(.secondmate_current.records[]; .id == "local-mate" and .registered and .current.state == "unknown"
+        and (.current.reason | contains("cannot verify a unique local route"))
+        and .provenance.summary_source == null and .reconcile_inventory == null
+        and .decisions_open == [] and .holds == [] and .queued == [] and .landed == [])
+      and (.secondmate_current.registry.reasons | index($bound) != null)
+    ' >/dev/null || fail "an unseen conflicting route authorized local ledger data at $bound"
+  [ -f "$resampled_meta" ] || fail "Fleet opened a local ledger before proving a unique route at $bound"
+done
+unlink "$resampled_meta"
 mv "$TMP_ROOT/before-registry-cap.meta" "$LOCAL_PARENT/state/local-mate.meta"
 printf '%s\n' "$registry_line" > "$local_registry"
 

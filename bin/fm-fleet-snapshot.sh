@@ -1119,7 +1119,7 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-che
          | select(.id as $id | [$tasks[].id] | index($id) | not)
          | .id ]) as $orphan_in_flight
     | ([ $tasks[]
-         | select(.kind != "secondmate")
+         | select(.kind != null and .kind != "secondmate")
          | select(transitioning | not)
          | select(held_child($backlog) | not)
          | select(.id as $id | [$owned_in_flight[].id] | index($id) | not)
@@ -1472,7 +1472,12 @@ JQ
   output_filter=$(cat <<'JQ'
       {present:true,available:true,reason:null,provenance:"registered-table",path:$path,
        freshness:{status:"fresh",observed_at:$observed},
-       records:(if length > $max_records then .[:$max_records] else . end),
+       records:(if length > $max_records then .[:$max_records] else . end
+         | if $byte_truncated or $line_truncated then
+             map(if .remote == false and .registry_error == null then
+                   .registry_error = "incomplete registered secondmate table cannot verify a unique local route"
+                 else . end)
+           else . end),
        input_truncated:($byte_truncated or $line_truncated),records_truncated:$records_truncated,
        complete:(($byte_truncated or $line_truncated or $records_truncated) | not),
        reasons:[
