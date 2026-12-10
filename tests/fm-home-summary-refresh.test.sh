@@ -320,6 +320,15 @@ assert_local_parent_unverified "tmux Claude process in the recorded Codex window
 FM_TEST_MATE_PID=1004 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a foreign cwd did not publish"
 assert_local_parent_unverified "tmux Codex running from a foreign home"
+fm_test_record_proc "$LOCAL_PROC" 1008 codex-aarch64-a "$LOCAL_MATE"
+printf '%s\0' /fixture/codex-aarch64-apple-darwin > "$LOCAL_PROC/1008/cmdline"
+FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "tmux parent refresh with target-suffixed Codex did not publish"
+assert_local_parent_current
+printf '%s\0' /fixture/codex-aarch64-apple-darwin-helper > "$LOCAL_PROC/1008/cmdline"
+FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "tmux parent refresh with a similarly named process did not publish"
+assert_local_parent_unverified "tmux process with truncated Codex name and unrelated argv0"
 for backend in tmux herdr; do
   probe_path=$PATH
   for profile in pi pi-signed; do

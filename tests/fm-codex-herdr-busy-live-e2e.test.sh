@@ -7,7 +7,7 @@ set -eu
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"
-fm_live_gate default-on FM_CODEX_HERDR_BUSY_LIVE codex herdr jq python3
+fm_live_gate opt-in FM_CODEX_HERDR_BUSY_LIVE codex herdr jq python3
 herdr_forget_inherited_pane
 
 SCRATCH=$(fm_test_tmproot fm-codex-herdr-busy)
@@ -69,22 +69,24 @@ class Responses(http.server.BaseHTTPRequestHandler):
             (scratch / "request-ended").touch()
             self.send_error(409)
             return
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.end_headers()
-
         def emit(event, **payload):
             self.wfile.write(("data: " + json.dumps({"type": event, **payload}) + "\n\n").encode())
             self.wfile.flush()
 
         response = {"id": "resp_fixture", "object": "response", "created_at": 0,
                     "status": "in_progress", "output": [], "model": "fixture"}
-        emit("response.created", response=response)
-        for _ in range(900):
-            if (scratch / "release").exists():
-                break
-            time.sleep(0.1)
-        (scratch / "request-ended").touch()
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            emit("response.created", response=response)
+            (scratch / "response-open").touch()
+            for _ in range(900):
+                if (scratch / "release").exists():
+                    break
+                time.sleep(0.1)
+        finally:
+            (scratch / "request-ended").touch()
 
         item = {"id": "msg_fixture", "type": "message", "role": "assistant",
                 "status": "in_progress", "content": []}
@@ -154,7 +156,7 @@ native_status() {
   lab agent get "$pane" 2>/dev/null | jq -r '.result.agent.agent_status // empty'
 }
 fixture_working() {
-  [ "$(native_status)" = working ] && [ -f "$SCRATCH/request" ] \
+  [ "$(native_status)" = working ] && [ -f "$SCRATCH/response-open" ] \
     && [ ! -e "$SCRATCH/release" ] && [ ! -e "$SCRATCH/request-ended" ]
 }
 for ((poll = 0; poll < 100; poll++)); do

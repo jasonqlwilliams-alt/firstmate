@@ -28,7 +28,11 @@ fm_agent_process_is_native_codex() {  # <executable>
 fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
   local expected=$1 path base
   case "$expected" in
-    codex) fm_agent_process_is_native_codex "$2" || fm_agent_process_is_native_codex "$3"; return ;;
+    codex)
+      fm_agent_process_is_native_codex "$2" || fm_agent_process_is_native_codex "$3" \
+        || [ "${2##*/}" = codex-aarch64-apple-darwin ] || [ "${3##*/}" = codex-aarch64-apple-darwin ]
+      return
+      ;;
     cursor) fm_cursor_process_matches "$2" '' "$3" || fm_cursor_process_matches "$3" '' "$3"; return ;;
   esac
   for path in "$2" "$3"; do
