@@ -124,7 +124,7 @@ Home-summary publication uses current-state observations from [the crew-state co
 Tracked local tmux secondmates have no verified ledger source for current state until a receipt can be attributed to the actual launch.
 The fleet snapshot retains backlog inventory whose eligibility can be established without process observations and reports incomplete counts when evidence is bounded or ambiguous.
 The existing ledger cannot distinguish some queued external holds from in-flight holds selected using worker state, so the launch-unbound projection withholds those entries and reports incomplete queue and hold inventories.
-Validated remote ledgers and local fleet ledgers without a recorded parent endpoint or launch can still supply structured fleet state.
+Validated remote ledgers and local fleet ledgers without a recorded parent task can still supply structured fleet state.
 Process inspection for a tmux secondmate requires a validated binding to its registered home.
 Local Herdr secondmates with a present pane report unknown for this ledger read because the available foreground process response includes arguments before the reader can independently bind those processes to the registered home.
 This applies to registered and unregistered Herdr panes, including panes that appear to contain only a shell.

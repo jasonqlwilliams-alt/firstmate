@@ -1991,7 +1991,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     remote=$(printf '%s' "$row" | jq -r '.remote // false')
     registered=$(printf '%s' "$row" | jq -r '.registered')
     registry_error=$(printf '%s' "$row" | jq -r '.registry_error // ""')
-    task=$(printf '%s' "$row" | jq -c '.parent_task // {}')
+    task=$(printf '%s' "$row" | jq -c '.parent_task')
     sampled_spawn_gen=$(printf '%s' "$task" | jq -r '.spawn_gen // ""')
     status_file=$(printf '%s' "$task" | jq -r '.paths.status_log.path // ""')
     status_observation_file=
@@ -2074,8 +2074,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         summary_observed=$(jq -r '.generated' "$summary_file")
       fi
     fi
-    if [ -z "$reason" ] && [ "$remote" = false ] \
-      && { [ -n "$sampled_spawn_gen" ] || jq -e '.endpoint.target != null' <<< "$task" >/dev/null; }; then
+    if [ -z "$reason" ] && [ "$remote" = false ] && [ "$task" != null ]; then
       if jq -e "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS"' durable_inventory_valid' "$summary_file" >/dev/null 2>&1; then
         reason="structured home ledger has no receipt bound to the current launch"
         summary_historical=true

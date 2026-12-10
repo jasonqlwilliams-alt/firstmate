@@ -390,7 +390,8 @@ local_parent_snapshot | jq -e '
 
 cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/valid-inventory-ledger.json"
 jq --slurpfile worker "$HOME_DIR/state/home-summary.json" '
-  .active_children = $worker[0].active_children
+  .state = "active_child_work"
+  | .active_children = $worker[0].active_children
   | .endpoints = $worker[0].endpoints
   | .counts.active_children = 3 | .counts.endpoints = 1
   | .omitted += [{surface:"active_children",count:2}]
@@ -410,6 +411,43 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_M
   and any(.omitted[]; .surface == "secondmate local-mate endpoints inventory unavailable")
   and all(.omitted[]; .surface != "secondmate local-mate active children omitted by snapshot bound: 2")
 ' >/dev/null || fail "Bearings treated withheld inventory as a snapshot cap"
+
+mv "$LOCAL_PARENT/state/local-mate.meta" "$TMP_ROOT/before-incomplete-mate.meta"
+fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "kind=secondmate" "mode=secondmate" \
+  "harness=codex" "home=$LOCAL_MATE"
+mate_state=$(read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · no backend target recorded' ] \
+  || fail "the direct reader trusted current state without a recorded target"
+local_parent_snapshot | jq -e '
+  any(.tasks[]; .id == "local-mate" and .kind == "secondmate" and .spawn_gen == null
+    and .endpoint.target == null and .current_state.state == "unknown")
+  and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+    and .registered == true and .provenance.summary_source == "local-ledger"
+    and .active_children == [] and .endpoints == [] and .reconcile_inventory == null
+    and any(.queued[]; .id == "mate-queued")
+    and any(.holds[]; .id == "mate-hold" and .source == "backlog")
+    and any(.landed[]; .id == "landed-before-launch"))
+' >/dev/null || fail "incomplete tracked metadata revived current ledger state or lost durable inventory"
+publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "incomplete mate metadata prevented summary publication"
+jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["local-mate"]}
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.target == null)' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "the writer treated the tracked mate without a target as current"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+  any(.secondmates[]; .id == "local-mate" and .state == "unknown")
+  and all(.in_flight[]; .id != "local-mate/ledger-task")
+  and any(.decisions_open[]; .id == "local-mate/mate-hold")
+' >/dev/null || fail "Bearings reported stale child work or hid the durable captain hold"
+unlink "$LOCAL_PARENT/state/local-mate.meta"
+local_parent_snapshot | jq -e '
+  all(.tasks[]; .id != "local-mate")
+  and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "active_child_work"
+    and .provenance.summary_valid == true
+    and any(.active_children[]; .id == "ledger-task" and .state == "working"))
+' >/dev/null || fail "a registry-only mate lost its validated legacy ledger state"
+mv "$TMP_ROOT/before-incomplete-mate.meta" "$LOCAL_PARENT/state/local-mate.meta"
+
 for diagnostic in '"unstructured current backlog row"' '42'; do
   case "$diagnostic" in 42) detail='unknown reason' ;; *) detail='unstructured current backlog row' ;; esac
   jq --argjson reason "$diagnostic" \
