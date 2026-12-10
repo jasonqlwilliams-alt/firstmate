@@ -327,6 +327,20 @@ exec "$FM_TEST_REAL_HEAD" "$@"
 SH
 chmod +x "$late_probe_bin/head"
 real_head=$(command -v head)
+cp "$LOCAL_PARENT/state/local-mate.status" "$TMP_ROOT/before-late-relaunch-status"
+printf '%s\n' 'needs-decision [key=old]: Choose a release' \
+  'working [key=old-pr]: Publishing https://github.com/example/fixture/pull/12' \
+  > "$LOCAL_PARENT/state/local-mate.status"
+mkdir -p "$LOCAL_PARENT/data/local-mate"
+printf '%s\n' 'Report from selected generation' > "$LOCAL_PARENT/data/local-mate/report.md"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+FM_SNAPSHOT_PARENT_ACTIVITY_LINES=1 local_parent_snapshot | jq -e '
+  any(.tasks[]; .id == "local-mate" and .pr.source == "status_event" and .paths.report.present
+    and .hints.pending_decision and .paths.status_log.present)
+  and any(.scout_reports[]; .id == "local-mate")
+  and any(.secondmate_current.records[]; .id == "local-mate"
+    and .parent_event.activity_scan.input_truncated and (.parent_event.open_activities | length) == 1)
+' >/dev/null || fail "the selected task did not expose the mutable evidence before relaunch"
 for prior_generation in absent "$old_generation"; do
   record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
   mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
@@ -334,13 +348,22 @@ for prior_generation in absent "$old_generation"; do
     record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$prior_generation"
   fi
   PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
-    local_parent_snapshot | jq -e --arg prior "$prior_generation" '
+    FM_SNAPSHOT_PARENT_ACTIVITY_LINES=1 local_parent_snapshot | jq -e --arg prior "$prior_generation" '
       ([.tasks[] | select(.id == "local-mate")] as $tasks
       | if $prior == "absent" then $tasks == [] else
         any($tasks[]; .spawn_gen == $prior and .current_state.state == "unknown"
-          and .current_state.source == "none" and .endpoint.exists == null) end)
+          and .current_state.source == "none" and .endpoint.exists == null
+          and .pr == {url:null,source:"absent"}
+          and .paths.status_log.present == false and .paths.status_log.last_event == {state:"",note:"",raw:""}
+          and .paths.report.present == false and .hints.scout_report_present == false
+          and .hints.open_decisions == [] and .hints.last_event_text == "") end)
+      and all(.scout_reports[]; .id != "local-mate")
       and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
         and .reconcile_inventory == null and .active_children == [] and .endpoints == []
+        and .parent_event.raw == "" and .parent_event.note == "" and .parent_event.age_seconds == null
+        and .parent_event.open_activities == [] and .parent_event.open_decisions == []
+        and (.parent_event.activity_scan | .input_truncated == false and .retained_truncated == false
+          and .reasons == [] and .records == [] and .lines_in_window == 0 and .records_in_window == 0)
         and any(.decisions_open[]; .id == "mate-hold" and .source == "backlog")
         and any(.holds[]; .id == "mate-hold" and .source == "backlog")
         and any(.queued[]; .id == "mate-queued") and .counts.queued == 2)
@@ -360,17 +383,21 @@ printf -- '- zz-later-mate - Fixture (home: %s; scope: local fixture; projects: 
   "$later_mate" >> "$LOCAL_PARENT/data/secondmates.md"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
-record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation" "pr=https://github.com/example/fixture/pull/34"
 PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
   FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
     any(.secondmate_current.records[]; .id == "zz-later-mate" and .current.state == "captain_decision")
-    and any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown" and .endpoint.exists == null)
+    and any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown" and .endpoint.exists == null
+      and .pr == {url:"https://github.com/example/fixture/pull/34",source:"meta"}
+      and .paths.report.present == false and .paths.status_log.present == false)
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .reconcile_inventory == null and .endpoints == [] and .terminal_evidence.captured == false)
     and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
   ' >/dev/null || fail "fleet reused a mate sample superseded during the next ledger read"
 [ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the later ledger read"
 printf '%s\n' "$initial_registry" > "$LOCAL_PARENT/data/secondmates.md"
+mv "$TMP_ROOT/before-late-relaunch-status" "$LOCAL_PARENT/state/local-mate.status"
+unlink "$LOCAL_PARENT/data/local-mate/report.md"
 
 cat > "$late_probe_bin/jq" <<'SH'
 #!/usr/bin/env bash

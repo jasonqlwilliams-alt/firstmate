@@ -1864,8 +1864,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
   def retain_durable_inventory:
     .current.reason as $reason
     | inventory_gap("decisions_open") as $decisions_gap
-    | inventory_gap("holds") as $holds_gap
-    | inventory_gap("queued") as $queued_gap
+    | (inventory_gap("holds") + ([.holds[] | select(.source == "backlog")] | length)) as $holds_total
+    | (inventory_gap("queued") + (.queued | length)) as $queued_total
     | .current.state = "unknown"
     | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
                           or .kind == "orphan_in_flight" then . else null end)
@@ -1878,6 +1878,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | ([.queued[].id, .decisions_open[].id] | unique) as $durable_ids
     | .holds |= map(select(.source == "backlog" and (.id as $id | $durable_ids | index($id) != null)))
     | . as $inventory
+    | ($holds_total - ($inventory.holds | length)) as $holds_gap
+    | ($queued_total - ($inventory.queued | length)) as $queued_gap
     | .counts += {active_children:0,endpoints:0,
                   decisions_open:inventory_count($decisions_gap; $inventory.decisions_open),
                   holds:inventory_count($holds_gap; $inventory.holds),
@@ -2131,36 +2133,43 @@ EOF
 }
 
 snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
-  local tasks_file=$1 current_file=${2:-} ids id changed_file="$JSON_TRANSPORT_DIR/changed-secondmate-ids"
+  local tasks_file=$1 current_file=${2:-} ids id no_status no_activities
   ids=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
     [ ($tasks[0][] | select(.kind == "secondmate" and .remote == null) | .id),
       ($current[0].records[]? | select(.remote == false) | .id) ] | unique[]
   ') || return 1
-  : > "$changed_file" || return 1
+  : > "$CHANGED_SECONDMATE_IDS_FILE" || return 1
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
-      printf '%s\n' "$id" >> "$changed_file" || return 1
+      printf '%s\n' "$id" >> "$CHANGED_SECONDMATE_IDS_FILE" || return 1
     fi
   done <<< "$ids"
-  [ -s "$changed_file" ] || return 0
+  [ -s "$CHANGED_SECONDMATE_IDS_FILE" ] || return 0
 
-  jq --rawfile changed "$changed_file" '
+  no_status=$(status_event_json "") || return 1
+  jq --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" --argjson no_status "$no_status" '
     ($changed | split("\n")) as $ids
     | map(if .kind == "secondmate" and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
-        | .hints += {pending_decision:false,blocked_event:false,open_decisions:[]}
+        | .paths.status_log += ($no_status | del(.path))
+        | .paths.report.present = false
+        | if .pr.source == "status_event" then .pr = {url:null,source:"absent"} else . end
+        | .hints += {pending_decision:false,blocked_event:false,open_decisions:[],
+                     scout_report_present:false,last_event_text:""}
+        | del(.cancelled_pr_awaiting_merge)
       else . end)
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
-  jq --rawfile changed "$changed_file" "$FM_SECONDMATE_DURABLE_JQ_DEFS"'
+  no_activities=$(bounded_parent_activities_json "") || return 1
+  jq --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" --argjson no_activities "$no_activities" "$FM_SECONDMATE_DURABLE_JQ_DEFS"'
     ($changed | split("\n")) as $ids
     | .records |= map(if .remote == false and (.id as $id | $ids | index($id) != null) then
         .current = {state:"unknown",reason:"task generation changed during snapshot"}
         | retain_durable_inventory
-        | .parent_event += {open_activities:[],open_decisions:[]}
-        | .parent_event.activity_scan.records = []
+        | .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
+                           open_decisions:[],activity_scan:$no_activities}
       else . end)
   ' "$current_file" > "$current_file.checked" && mv -- "$current_file.checked" "$current_file"
 }
@@ -2224,6 +2233,7 @@ MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
 SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
 SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
 SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
+CHANGED_SECONDMATE_IDS_FILE="$JSON_TRANSPORT_DIR/changed-secondmate-ids"
 printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
   || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
 printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
@@ -2262,12 +2272,14 @@ jq -n \
   --slurpfile tasks "$TASKS_JSON_FILE" \
   --slurpfile main_inventory "$MAIN_INVENTORY_JSON_FILE" \
   --slurpfile scout_reports "$SCOUT_REPORTS_JSON_FILE" \
+  --rawfile changed "$CHANGED_SECONDMATE_IDS_FILE" \
   --slurpfile secondmate_current "$SECONDMATE_CURRENT_JSON_FILE" \
   --slurpfile secondmate_landed "$SECONDMATE_LANDED_JSON_FILE" \
   '($backlog[0]) as $backlog
    | ($tasks[0]) as $tasks
    | ($main_inventory[0]) as $main_inventory
    | ($scout_reports[0]) as $scout_reports
+   | ($changed | split("\n")) as $changed_ids
    | ($secondmate_current[0]) as $secondmate_current
    | ($secondmate_landed[0]) as $secondmate_landed
    | def backlog_by_id($id): ($backlog.records[]? | select(.structured == true and .id == $id) | .) // null;
@@ -2281,7 +2293,8 @@ jq -n \
      backlog:$backlog,
      tasks:($tasks | map(. + {backlog:backlog_by_id(.id)})),
      main_inventory:$main_inventory,
-     scout_reports:($scout_reports | map(. + {kind:report_kind(.id)})),
+     scout_reports:($scout_reports | map(select(.id as $id | $changed_ids | index($id) == null)
+       | . + {kind:report_kind(.id)})),
      secondmate_current:$secondmate_current,
      secondmate_landed:$secondmate_landed,
      secondmate_guidance:{

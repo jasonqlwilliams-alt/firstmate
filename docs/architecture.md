@@ -122,7 +122,8 @@ Generated secondmate charters reject generic receipt or start acknowledgements, 
 Cross-home reads validate the seeded identity and operational-directory boundaries without reviving a parent event as current work; `bin/fm-fleet-snapshot.sh`'s header owns collection, cache selection, unreadable-home behavior, and which incomplete homes retain trustworthy structured surfaces or report unknown current state.
 Home-summary publication uses current-state observations from [the crew-state command](../bin/fm-crew-state.sh), including attributed run steps and verified harness evidence for ordinary workers.
 Tracked local tmux secondmates have no verified ledger source for current state until a receipt can be attributed to the actual launch.
-The fleet snapshot retains backlog inventory whose eligibility can be established without process observations and reports incomplete counts when the ledger was bounded.
+The fleet snapshot retains backlog inventory whose eligibility can be established without process observations and reports incomplete counts when evidence is bounded or ambiguous.
+The existing ledger cannot distinguish some queued external holds from in-flight holds selected using worker state, so the launch-unbound projection withholds those entries and reports incomplete queue and hold inventories.
 Validated remote ledgers and local fleet ledgers without a recorded parent endpoint or launch can still supply structured fleet state.
 Process inspection for a tmux secondmate requires a validated binding to its registered home.
 Local Herdr secondmates with a present pane report unknown for this ledger read because the available foreground process response includes arguments before the reader can independently bind those processes to the registered home.

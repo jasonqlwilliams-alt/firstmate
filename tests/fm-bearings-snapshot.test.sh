@@ -519,6 +519,7 @@ test_structured_child_decision_reaches_captains_call() {
 - [ ] phase8-decision-release - Choose sample release (repo: sample) (kind: captain) (hold: captain release choice pending) (hold-kind: captain)
 - [ ] phase8-decision-region - Choose release region (repo: sample) (kind: captain) (hold: captain region choice pending) (hold-kind: captain)
 - [ ] phase9 - Prepare deployment (repo: sample) (kind: ship)
+- [ ] queued-vendor-hold - Wait for vendor release (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
 
 ## Done
 - [x] phase7 - Sample rollout Phase 7 (repo: sample) (kind: ship) (done 2026-07-12)
@@ -535,18 +536,25 @@ EOF
       and (.decisions_open | any(.[]; .id == "domain-alpha/phase8-decision-release"
         and .key == "phase8-decision-release" and .verb == "captain-hold"))
       and (.gates | any(.id == "phase9" and .owner == "domain-alpha"))
-      and (.gates | all(.id != "phase8"))
+      and (.gates | all(.id != "phase8" and .id != "queued-vendor-hold"))
+      and any(.omitted[]; .surface == "secondmate domain-alpha queued inventory incomplete")
+      and any(.omitted[]; .surface == "secondmate domain-alpha holds inventory incomplete")
       and (.in_flight | any(.[]; .id == "domain-alpha") | not)
   ' >/dev/null || fail "structured child captain hold did not reach Captain Call: $json"
-  jq -e 'any(.queued[]; .id == "phase8") and any(.holds[]; .id == "phase8")' \
-    "$mate/state/home-summary.json" >/dev/null || fail "the child ledger did not exercise the sampled idle hold"
+  jq -e '
+    any(.queued[]; .id == "phase8") and any(.holds[]; .id == "phase8")
+    and any(.queued[]; .id == "queued-vendor-hold") and any(.holds[]; .id == "queued-vendor-hold")
+  ' "$mate/state/home-summary.json" >/dev/null || fail "the child ledger did not include both ambiguous holds"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
     any(.secondmate_current.records[]; .id == "domain-alpha"
       and [.decisions_open[].id] == ["phase8-decision-release", "phase8-decision-region"]
       and all(.decisions_open[]; .source == "backlog")
-      and all(.queued[]; .id != "phase8") and all(.holds[]; .id != "phase8")
-      and .counts.queued == 3 and .counts.holds == 2
+      and all(.queued[]; .id != "phase8" and .id != "queued-vendor-hold")
+      and all(.holds[]; .id != "phase8" and .id != "queued-vendor-hold")
+      and .counts.queued == null and .counts.holds == null
+      and any(.omitted[]; .surface == "queued" and .count == 2)
+      and any(.omitted[]; .surface == "holds" and .count == 2)
       and .endpoints == [] and .reconcile_inventory == null)
   ' >/dev/null || fail "fleet inventory did not distinguish the durable hold from endpoint-dependent claims"
   json=$(FM_SNAPSHOT_SECONDMATE_DECISIONS=1 FM_SNAPSHOT_SECONDMATE_QUEUED=1 run "$home" "$fakebin" --json)
@@ -560,8 +568,23 @@ EOF
     any(.secondmate_current.records[]; .id == "domain-alpha"
       and .counts.decisions_open == null and .counts.holds == null and .counts.queued == null
       and any(.omitted[]; .surface == "decisions_open" and .count >= 1)
-      and any(.omitted[]; .surface == "holds" and .count == 2))
+      and any(.omitted[]; .surface == "holds" and .count == 4))
   ' >/dev/null || fail "fleet inventory reported clipped slices as complete totals"
+
+  cat > "$mate/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] phase9 - Prepare deployment (repo: sample) (kind: ship)
+- [ ] phase10 - Deploy blocked-by: vendor - Wait for vendor release (repo: sample) (kind: ship)
+EOF
+  json=$(FM_SNAPSHOT_SECONDMATE_QUEUED=1 run "$home" "$fakebin" --json)
+  jq -e '.counts.holds == 1 and any(.holds[]; .id == "phase10") and all(.queued[]; .id != "phase10")' \
+    "$mate/state/home-summary.json" >/dev/null || fail "the capped queue did not hide the hold's supporting entry"
+  printf '%s' "$json" | jq -e '
+    any(.gates[]; .id == "phase9" and .owner == "domain-alpha")
+    and any(.omitted[]; .surface == "secondmate domain-alpha holds inventory incomplete")
+  ' >/dev/null || fail "the fleet hid an unverified hold after its supporting queue entry was capped"
   pass "a structured child captain hold reaches Captain's Call"
 }
 
