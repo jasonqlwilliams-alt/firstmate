@@ -153,10 +153,12 @@ secondmate_registry_validate_bindings() {
       SECONDMATE_REGISTRY_ERROR="secondmate registry exceeded byte limit: $reg"
       return 1
     fi
-    secondmate_registry_validate_binding_stream "$resolver" "$expected_id" "$expected_home" < <(printf '%s' "$snapshot")
-    return
   fi
-  secondmate_registry_validate_binding_stream "$resolver" "$expected_id" "$expected_home" < "$reg" || {
+  secondmate_registry_validate_binding_stream "$resolver" "$expected_id" "$expected_home" < <(
+    set -o pipefail
+    if [ -n "$max_bytes" ]; then printf '%s' "$snapshot"; else cat -- "$reg"; fi |
+      LC_ALL=C sed 's/^/ /' && printf '\nregistry-complete\n'
+  ) || {
     SECONDMATE_REGISTRY_ERROR=${SECONDMATE_REGISTRY_ERROR:-"secondmate registry is unavailable or unsafe: $reg"}
     return 1
   }
@@ -166,6 +168,12 @@ secondmate_registry_validate_binding_stream() {
   local resolver=$1 expected_id=$2 expected_home=$3
   local bindings='' binding line id host root home home_key duplicate_homes duplicate_ids overlaps expected_home_key
   while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      registry-complete) break ;;
+      " "*) line=${line# } ;;
+      '') continue ;;
+      *) return 1 ;;
+    esac
     case "$line" in
       "- "*)
         if ! secondmate_registry_parse_line "$line"; then
@@ -251,6 +259,7 @@ secondmate_registry_validate_binding_stream() {
         ;;
     esac
   done
+  [ "$line" = registry-complete ] || return 1
   duplicate_homes=$(printf '%s' "$bindings" | awk -F '\t' '
     {
       if ($1 in owner) {

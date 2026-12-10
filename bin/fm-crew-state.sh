@@ -822,7 +822,7 @@ if [ "$KIND" = secondmate ]; then
   # shellcheck source=bin/fm-home-summary-lib.sh
   . "$SCRIPT_DIR/fm-home-summary-lib.sh"
   local_secondmate_state() {
-    local home ledger now launch_gen launch_epoch=null
+    local home ledger now launch_gen
     [ ! -L "$LIVE_META" ] && [ ! -L "$META" ] || return 1
     home=$(fm_backend_secondmate_recorded_home "$META") || return 1
     secondmate_registry_validate_bindings "$DATA/secondmates.md" resolve_path "$ID" "" \
@@ -834,12 +834,9 @@ if [ "$KIND" = secondmate ]; then
       "${FM_CREW_STATE_LEDGER_HOME_MODE:-local}") || return 1
     now=$(date +%s) || return 1
     launch_gen=$(fm_backend_meta_exact_value "$META" spawn_gen) || launch_gen=
-    if [[ "$launch_gen" =~ ^s(0|[1-9][0-9]*)\.[0-9]+\.[0-9]+$ ]]; then
-      launch_epoch=${BASH_REMATCH[1]}
-    fi
-    jq -er --argjson now "$now" --argjson launch_epoch "$launch_epoch" '
+    fm_home_summary_covers_launch "$launch_gen" <<< "$ledger" || return 1
+    jq -er --argjson now "$now" '
       select(.valid and .invalidity.kind == null and .invalidity.ids == []
-        and ($launch_epoch == null or .generated_epoch >= $launch_epoch)
         and .generated_epoch <= $now and .generated_epoch >= ($now - 600))
       | .state
       | select(. == "no_active_work" or . == "active_child_work"

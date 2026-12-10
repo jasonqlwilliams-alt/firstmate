@@ -264,6 +264,8 @@ for path_fields in home both; do
   publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "local parent $path_fields ledger did not publish"
   assert_local_parent_current
 done
+printf -- '- [x] landed-before-launch - Prior work (repo: firstmate) (kind: ship) (merged 2026-08-28)\n' \
+  >> "$LOCAL_MATE/data/backlog.md"
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
   || fail "child refresh could not publish with the exact registered home"
@@ -282,6 +284,11 @@ publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh after
 jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "alive")' \
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the replacement mate vouched for a pre-launch ledger"
+local_parent_snapshot | jq -e '
+    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+      and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
+    and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
+  ' >/dev/null || fail "fleet attributed pre-launch state to the replacement or dropped landed history"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$EPOCH_ONE.1001.1"
 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh for the same launch second did not publish"
 assert_local_parent_current
@@ -302,6 +309,26 @@ mate_state=$(read_local_mate)
 assert_contains "$mate_state" 'state: no_active_work · source: local-ledger' \
   "the direct read still validates the full registry"
 printf '%s\n' "$registry_line" > "$local_registry"
+
+partial_registry_bin="$TMP_ROOT/partial-registry-bin"
+mkdir "$partial_registry_bin"
+cat > "$partial_registry_bin/cat" <<'SH'
+#!/usr/bin/env bash
+if [ "${*: -1}" = "$FM_TEST_REGISTRY_FILE" ]; then
+  head -n 1 "$FM_TEST_REGISTRY_FILE"
+  touch "$FM_TEST_REGISTRY_FAILED"
+  exit 1
+fi
+exec "$FM_TEST_REAL_CAT" "$@"
+SH
+chmod +x "$partial_registry_bin/cat"
+real_cat=$(command -v cat)
+mate_state=$(PATH="$partial_registry_bin:$PATH" FM_TEST_REAL_CAT="$real_cat" \
+  FM_TEST_REGISTRY_FILE="$local_registry" FM_TEST_REGISTRY_FAILED="$TMP_ROOT/registry-read-failed" \
+  read_local_mate)
+[ -f "$TMP_ROOT/registry-read-failed" ] || fail "the direct reader did not encounter the registry read failure"
+assert_contains "$mate_state" 'state: unknown · source: none' \
+  "a complete route in the prefix cannot survive a registry producer failure"
 
 record_local_mate "worktree=$LOCAL_MATE"
 validator_tmp="$TMP_ROOT/validator-tmp"
