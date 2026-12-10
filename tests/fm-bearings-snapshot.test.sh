@@ -918,6 +918,8 @@ EOF
       and .provenance.summary_source == "remote-ledger" and .provenance.summary_valid
       and .counts.decisions_open == 1
       and any(.decisions_open[]; .id == "decision-child" and .key == "live-route" and .verb == "needs-decision")
+      and (.parent_event.reconciliation.activities
+        | any(.key == "default" and .verb == "working" and .verdict == "inconclusive" and .matched == null))
       and (.parent_event.reconciliation.decisions
         | any(.key == "stale-route" and .verb == "needs-decision" and .verdict == "contradicts" and .matched == null)))
   ' >/dev/null || fail "the validated remote ledger did not reconcile keyed parent evidence"

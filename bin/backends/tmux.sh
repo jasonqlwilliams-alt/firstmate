@@ -534,8 +534,12 @@ fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canoni
   esac
   [ -n "$harness" ] && [[ "$pane" =~ ^%[0-9]+$ ]] || { printf 'present'; return 0; }
   if ! tty=$(tmux display-message -p -t "$pane" '#{pane_tty}' 2>&1); then
-    fm_tmux_read_failure_status "$tty" || lookup_rc=$?
+    case "$tty" in
+      "can't find pane:"*) fm_tmux_exact_target "$target" >/dev/null || lookup_rc=$? ;;
+      *) fm_tmux_read_failure_status "$tty" || lookup_rc=$? ;;
+    esac
     case "$lookup_rc" in
+      0) printf 'present' ;;
       1) printf 'missing' ;;
       *) printf 'unverified' ;;
     esac

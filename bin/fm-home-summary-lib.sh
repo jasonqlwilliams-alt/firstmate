@@ -10,7 +10,8 @@ fm_home_summary_read() (  # <file> <expected-home> [durable] -> validated JSON
     def optional_count:
       . == null or (type == "number" and isfinite and . >= 0 and floor == .);
     def optional_text: . == null or type == "string";
-    def optional_text_list: . == null or (type == "array" and all(.[]; type == "string"));
+    def inventory_id: type == "string" and length > 0;
+    def optional_id_list: . == null or (type == "array" and all(.[]; inventory_id));
     def optional_age: . == null or (type == "number" and isfinite);
     select(utf8bytelength <= $limit)
     | fromjson
@@ -32,20 +33,23 @@ fm_home_summary_read() (  # <file> <expected-home> [durable] -> validated JSON
       and all(.omitted[]; type == "object" and (.surface | optional_text) and (.count | optional_count))
       and (.invalidity.kind | optional_text)
       and all(.decisions_open[]; type == "object"
-        and ([.id, .key, .source, .verb, .summary, .reason, .hold_bucket, .hold_until] | all(.[]; optional_text))
+        and (.id | inventory_id)
+        and ([.key, .source, .verb, .summary, .reason, .hold_bucket, .hold_until] | all(.[]; optional_text))
         and (.hold_age_days | optional_age)
-        and (.unresolved_blocker_ids | optional_text_list))
+        and (.unresolved_blocker_ids | optional_id_list))
       and all(.queued[]; type == "object"
-        and ([.id, .title, .hold_bucket, .hold_kind, .hold_reason, .blocked_reason,
+        and (.id | inventory_id)
+        and ([.title, .hold_bucket, .hold_kind, .hold_reason, .blocked_reason,
               .hold_until, .hold_set, .since, .pr_url, .report_path] | all(.[]; optional_text))
         and (.hold_age_days | optional_age)
         and (.captain_actionable | . == null or type == "boolean")
-        and (.unresolved_blocker_ids | optional_text_list)
+        and (.unresolved_blocker_ids | optional_id_list)
         and (.blockers | . == null or (type == "array"
-          and all(.[]; type == "object" and ([.id, .title] | all(.[]; optional_text))))))
-      and all(.holds[]; type == "object" and ([.source, .id] | all(.[]; optional_text)))
+          and all(.[]; type == "object" and (.id | inventory_id) and (.title | optional_text)))))
+      and all(.holds[]; type == "object" and (.id | inventory_id) and (.source | optional_text))
       and all(.landed[]; type == "object"
-        and ([.id, .title, .kind, .hold_kind, .pr_url, .report_path, .local_note, .since] | all(.[]; optional_text))
+        and (.id | inventory_id)
+        and ([.title, .kind, .hold_kind, .pr_url, .report_path, .local_note, .since] | all(.[]; optional_text))
         and (.completion | . == null or (type == "object" and ([.date, .verb] | all(.[]; optional_text)))))
     ))'
 )

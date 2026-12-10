@@ -88,8 +88,10 @@
 #     queued, landed, endpoints, counts, and omitted. provenance.summary_source
 #     distinguishes "local-ledger", "remote-ledger", and "remote-ledger-cache";
 #     freshness is "cached" only for the cache source, and observed_at/age_seconds
-#     come from the selected summary's generation. Every successfully sampled home also carries
-#     reconcile_inventory independently of projection trust.
+#     come from the selected summary's generation. A sampled ledger can supply
+#     reconcile_inventory independently of projection trust. The field is null
+#     when a local ledger lacks a receipt bound to the current launch or the
+#     local task generation changes during the snapshot.
 #     Actionable captain holds appear in decisions_open; every captain hold remains
 #     in the bounded queued inventory with its structured classification metadata.
 #     Before that queued bound is applied, non-captain-actionable rows are selected

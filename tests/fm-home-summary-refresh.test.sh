@@ -50,6 +50,7 @@ cat > "$FAKEBIN/tmux" <<'SH'
 case "${1:-}" in
   list-windows)
     [ "${FM_TEST_MATE_MISSING:-0}" = 0 ] || exit 0
+    [ ! -e "${FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK:-}" ] || exit 0
     if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then
       printf '@1 fmtest:fm-local-mate\n' | fm_fake_tmux_window_ids "$@"
     fi ;;
@@ -71,6 +72,9 @@ case "${1:-}" in
       '#{pane_current_path}') printf '%s\n' "${FM_TEST_MATE_CWD:-${FM_TEST_MATE_HOME:-}}" ;;
       '#{pane_tty}')
         if [ -n "${FM_TEST_MATE_TTY_ERROR:-}" ]; then
+          if [ -n "${FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK:-}" ]; then
+            : > "$FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK"
+          fi
           printf '%s\n' "$FM_TEST_MATE_TTY_ERROR" >&2
           exit 1
         fi
@@ -296,7 +300,9 @@ local_parent_snapshot | jq -e '
 
 cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/valid-inventory-ledger.json"
 for damage in '.counts.holds = "2"' '.omitted += [{surface:"queued",count:"2"}]' \
-  '.queued[0] = "invalid row"' '.landed[0].completion = "merged"'; do
+  '.queued[0] = "invalid row"' '.landed[0].completion = "merged"' \
+  'del(.decisions_open[0].id)' '.holds[0].id = ""' '.landed[0].id = false' \
+  '.queued[0].blockers = [{title:"Missing blocker identity"}]'; do
   jq "$damage" "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
   malformed_snapshot=$(local_parent_snapshot) || fail "a malformed child ledger aborted the fleet snapshot"
   printf '%s\n' "$malformed_snapshot" | jq -e '
@@ -305,16 +311,18 @@ for damage in '.counts.holds = "2"' '.omitted += [{surface:"queued",count:"2"}]'
       and .provenance.selected != "structured-home" and .queued == [])
   ' >/dev/null || fail "a malformed local ledger bypassed the per-home fallback"
 done
-jq '.queued[] |= (if .id == "mate-queued" then .unresolved_blocker_ids = "broken" else . end)' \
-  "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
-PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
-  FM_TEST_MATE_COMMAND=codex FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_TEST_MATE_HOME="$LOCAL_MATE" \
-  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh" --json \
-  | jq -e '
-    any(.secondmates[]; .id == "local-mate" and .state == "unknown"
-      and (.reason | contains("missing, unreadable, or invalid")))
-    and all(.gates[]; .owner != "local-mate")
-  ' >/dev/null || fail "Bearings did not isolate a malformed blocker list to its child ledger"
+for damage in '.unresolved_blocker_ids = "broken"' '.id = null'; do
+  jq ".queued[] |= (if .id == \"mate-queued\" then $damage else . end)" \
+    "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
+  PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_TEST_MATE_COMMAND=codex FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_TEST_MATE_HOME="$LOCAL_MATE" \
+    FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh" --json \
+    | jq -e '
+      any(.secondmates[]; .id == "local-mate" and .state == "unknown"
+        and (.reason | contains("missing, unreadable, or invalid")))
+      and all(.gates[]; .owner != "local-mate")
+    ' >/dev/null || fail "Bearings did not isolate malformed queue evidence to its child ledger"
+done
 mv "$TMP_ROOT/valid-inventory-ledger.json" "$LOCAL_MATE/state/home-summary.json"
 
 for launch_epoch in "$EPOCH_TWO" "$EPOCH_ONE" "$((EPOCH_ONE - 1))"; do
@@ -662,12 +670,22 @@ mate_state=$(FM_TEST_MATE_PANE_ERROR='no current client' read_local_mate)
 
 tty_error="can't find pane: %1"
 mate_state=$(FM_TEST_MATE_TTY_ERROR="$tty_error" read_local_mate)
+[ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \
+  || fail "the standalone reader treated selected pane loss as loss of a surviving window"
+FM_TEST_MATE_TTY_ERROR="$tty_error" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  || fail "selected pane loss blocked summary publication"
+jq -e '(.valid | not) and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+  and .endpoint.exists == true and .endpoint.agent_alive == "unknown")' "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
+  || fail "the parent summary treated selected pane loss as loss of a surviving window"
+mate_state=$(FM_TEST_MATE_TTY_ERROR="$tty_error" \
+  FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK="$TMP_ROOT/direct-tty-window-closed" read_local_mate)
 [ "$mate_state" = 'state: unknown · source: none · backend target gone: fmtest:fm-local-mate' ] \
-  || fail "the standalone reader lost definitive pane absence during TTY lookup"
-FM_TEST_MATE_TTY_ERROR="$tty_error" local_parent_snapshot | jq -e '
+  || fail "the standalone reader lost definitive window absence during TTY lookup"
+FM_TEST_MATE_TTY_ERROR="$tty_error" FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK="$TMP_ROOT/fleet-tty-window-closed" \
+  local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .endpoint.exists == false and .endpoint.agent_alive == "dead"
       and .current_state.detail == "backend target gone: fmtest:fm-local-mate")
-  ' >/dev/null || fail "the fleet reader lost definitive pane absence during TTY lookup"
+  ' >/dev/null || fail "the fleet reader lost definitive window absence during TTY lookup"
 mate_state=$(FM_TEST_MATE_TTY_ERROR='no current client' read_local_mate)
 [ "$mate_state" = 'state: unknown · source: none · backend unreachable (tmux endpoint state unverified)' ] \
   || fail "the standalone reader treated an inconclusive TTY lookup as an endpoint verdict"
