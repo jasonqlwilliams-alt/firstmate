@@ -648,6 +648,7 @@ prefetch_task_observations() {  # <meta> <id>
   local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
   local status_log status_capture report_path report_capture
   local kind='' backend target endpoint_exists=null agent_alive=not_checked generation_current=1
+  local endpoint_sample presence_rc='' observed_agent
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
   endpoint_file="$SNAPSHOT_TASK_DIR/$id.endpoint"
@@ -674,20 +675,32 @@ prefetch_task_observations() {  # <meta> <id>
     current_pid=$!
     if [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
       && snapshot_task_generation_is_current "$meta" "$id"; then
-      if FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "$target" "fm-$id" >/dev/null 2>&1; then
-        endpoint_exists=true
-      elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
-        endpoint_exists=null
-      else
-        endpoint_exists=false
-      fi
       if [ "$kind" = secondmate ]; then
-        case "$(fm_backend_observed_agent_state "$meta" 2>/dev/null)" in
-          alive) agent_alive=alive ;;
-          dead|missing) agent_alive=dead ;;
-          *) agent_alive=unknown ;;
-        esac
+        agent_alive=unknown
+        if endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
+          env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
+            . "$1/fm-backend.sh"
+            presence_rc=0
+            fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
+            agent=$(fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META") || exit 1
+            printf "%s %s\n" "$presence_rc" "$agent"
+          ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" 2>/dev/null); then
+          read -r presence_rc observed_agent <<< "$endpoint_sample"
+          case "$observed_agent" in
+            alive) agent_alive=alive ;;
+            dead|missing) agent_alive=dead ;;
+          esac
+        fi
+      else
+        presence_rc=0
+        FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "$target" "fm-$id" \
+          >/dev/null 2>&1 || presence_rc=$?
       fi
+      case "$presence_rc:$backend" in
+        0:*) endpoint_exists=true ;;
+        2:tmux|2:herdr|:*) endpoint_exists=null ;;
+        *) endpoint_exists=false ;;
+      esac
     fi
   else
     jq -n '{state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}' \

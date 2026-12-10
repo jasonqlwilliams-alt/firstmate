@@ -279,6 +279,10 @@ LOCAL_HERDR_BIN="$TMP_ROOT/herdr-bin"
 mkdir -p "$LOCAL_HERDR_BIN"
 cat > "$LOCAL_HERDR_BIN/herdr" <<'SH'
 #!/usr/bin/env bash
+if [ "${FM_TEST_MATE_STALL_OBSERVATION:-}" = "$1 $2" ] && [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
+  touch "$FM_TEST_MATE_STALL_MARKER"
+  sleep 20
+fi
 case "$1 $2" in
   'pane get')
     jq -cn --arg pane "$3" --arg cwd "$FM_TEST_MATE_HOME" --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
@@ -302,6 +306,18 @@ record_local_herdr_mate
 PATH="$LOCAL_HERDR_BIN:$PATH" publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
   || fail "local parent refresh with a live Herdr mate did not publish"
 assert_local_parent_current
+for observation in 'pane get' 'pane process-info'; do
+  stall_marker="$TMP_ROOT/${observation// /-}.stalled"
+  PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_STALL_OBSERVATION="$observation" \
+    FM_TEST_MATE_STALL_MARKER="$stall_marker" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 FM_HOME_SUMMARY_TIMEOUT=12 \
+    publish_local_parent codex-rs "$NOW_TWO" "$EPOCH_TWO" \
+    || fail "a stalled Herdr $observation prevented the parent refresh from publishing"
+  [ -e "$stall_marker" ] || fail "the snapshot did not reach the stalled Herdr $observation probe"
+  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+    and any(.endpoints[]; .id == "local-mate" and .state == "unknown"
+      and .endpoint.exists == null and .endpoint.agent_alive == "unknown")' \
+    "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "a stalled Herdr $observation was not reported as unknown"
+done
 recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=less FM_TEST_MATE_HOME="$LOCAL_MATE" \
   FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 FM_BACKEND_HERDR_ENDPOINT_META="$LOCAL_PARENT/state/local-mate.meta" \
   bash -c '. "$1/bin/fm-backend.sh"; fm_backend_agent_state herdr fmtest:w1:p1' bash "$ROOT")
