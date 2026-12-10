@@ -1509,8 +1509,11 @@ test_no_run_herdr_rendered_work_stays_unknown() {
       assert_contains "$out" "harness state unavailable (unknown herdr-rendered-unbound)" \
         "a reachable pane with an older working event must retain the unknown verdict"
     done
+    FM_FAKE_HERDR_BUSY=1 FM_FAKE_HERDR_AGENT_STATUS=idle PATH="$d/fakebin:$PATH" \
+      FM_STATE_OVERRIDE="$d/state" signal_crew_provably_working "$d/state/feat-rendered.turn-ended" \
+      || fail "wake absorption did not use the established $harness footer evidence"
   done
-  pass "Herdr rendered work and retained working events stay unknown"
+  pass "Herdr reporting withholds rendered work and the watcher can still absorb a busy wake"
 }
 
 test_no_run_codex_rejects_unattributed_herdr_registration() {
@@ -1747,12 +1750,10 @@ test_no_run_herdr_idle_agent_status_outranked_by_record() {
   pass "a mid-tool-call crew stays working because its record outranks herdr's generation state"
 }
 
-# The record must not mask a genuinely idle or human-blocked agent: an idle
-# record with idle agent_status still reads not-busy.
-test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle() {
+test_herdr_idle_receipt_and_status_history_are_not_current_evidence() {
   command -v jq >/dev/null 2>&1 || { pass "herdr idle+idle-record skipped without jq"; return; }
   reset_fakes
-  local d; d=$(new_case herdr-idle-idle-record)
+  local d event out; d=$(new_case herdr-idle-idle-record)
   make_repo_on_branch "$d/wt" fm/feat-herdr-stopped
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr-stopped.meta" "window=default:w1:p4" "worktree=$d/wt" "kind=ship" \
@@ -1767,22 +1768,26 @@ test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle() {
   local gen; gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-stopped)
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-stopped idle --gen "$gen" \
     --source claude-hook --event stop
-  local out; out=$(run_crew_state "$d" feat-herdr-stopped)
-  [ "$out" = 'state: idle · source: pane · harness idle (claude-hook)' ] \
-    || fail "the replacement's verified idle state was overridden by the old working event"
+  for event in working done failed paused; do
+    printf '%s: previous launch\n' "$event" > "$d/state/feat-herdr-stopped.status"
+    out=$(run_crew_state "$d" feat-herdr-stopped)
+    [ "$out" = 'state: unknown · source: pane · harness idle evidence is not bound to the current launch' ] \
+      || fail "a retained $event event or idle hook was treated as current"
+  done
+  [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-stopped)" = paused ] \
+    || fail "the watcher lost its declared-pause classification"
   printf 'needs-decision [key=q1]: which database?\n' >> "$d/state/feat-herdr-stopped.status"
-  out=$(run_crew_state "$d" feat-herdr-stopped)
-  assert_contains "$out" "state: parked · source: status-log · which database?" \
-    "verified idle still permits the keyed decision fallback"
   printf 'resolved [key=q1]: selected the database\n' >> "$d/state/feat-herdr-stopped.status"
-  out=$(run_crew_state "$d" feat-herdr-stopped)
-  [ "$out" = 'state: idle · source: pane · harness idle (claude-hook)' ] \
-    || fail "a decision resolution masked the replacement's verified idle state"
+  out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr-stopped)
+  assert_contains "$out" "state: unknown · source: pane" "a readable shell and a retained receipt did not prove idle"
   unlink "$d/state/feat-herdr-stopped.status"
+  out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr-stopped)
+  assert_contains "$out" "state: unknown · source: pane" "an absent status log did not establish a live launch"
+  printf 'done: PR https://github.com/o/r/pull/4 checks green\n' > "$d/state/feat-herdr-stopped.status"
+  FM_FAKE_AXI_STATUS="$(run_running fm/feat-herdr-stopped)"
   out=$(run_crew_state "$d" feat-herdr-stopped)
-  [ "$out" = 'state: idle · source: pane · harness idle (claude-hook)' ] \
-    || fail "a worker without a status log lost its verified idle state"
-  pass "verified Herdr idle survives stale work, a resolved decision, and an absent status log"
+  assert_contains "$out" "state: working · source: run-step" "a retained terminal event must not override an attributed active run"
+  pass "Herdr reporting requires current evidence while watcher pause classification keeps action policy"
 }
 
 # (g) no run + idle pane -> the status-log verb, as-is
@@ -2670,7 +2675,7 @@ test_no_run_herdr_cli_failure_reads_unreachable_not_gone
 test_no_run_herdr_alive_with_failed_read_stays_live
 test_no_run_herdr_husk_dead_still_reads_gone
 test_no_run_herdr_idle_agent_status_outranked_by_record
-test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle
+test_herdr_idle_receipt_and_status_history_are_not_current_evidence
 test_no_run_idle_pane_uses_log
 test_no_run_idle_pane_uses_keyed_log
 test_no_run_idle_pane_paused

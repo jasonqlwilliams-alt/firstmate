@@ -901,7 +901,7 @@ task_json_one() {  # <captured-meta>
   open_decisions_tsv=$(status_open_decisions "$status_log")
   if [ "$kind" != secondmate ]; then
     case "$backend:$current_source:$current_state" in
-      herdr:pane:unknown|herdr:pane:idle|*:*:parked|*:*:blocked) ;;
+      herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
       *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
     esac
   fi

@@ -1249,36 +1249,43 @@ fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
   --gen "$replacement_busy_gen" --source claude-hook --event stop
 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .spawn_gen == "after-relaunch"
-    and .current_state.state == "idle" and .current_state.source == "pane"
+    and .current_state.state == "unknown" and .current_state.source == "pane"
+    and .paths.status_log.last_event.state == "working"
     and [.hints.open_decisions[] | [.key,.verb]] == [["access","blocked"]])
 ' >/dev/null || fail "Fleet revived work from the previous launch or lost the keyed blocker"
-run_rendered_fixture "$WRITER" || fail "the writer could not publish for the idle replacement"
-jq -e '.valid and .invalidity == {kind:null,ids:[]} and .state == "no_active_work"
-  and .active_children == []
-  and any(.endpoints[]; .id == "ledger-task" and .state == "idle" and .endpoint.exists == true)
-  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]' \
-  "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "the writer reported the old work as active or lost the keyed blocker"
+for event in done failed paused; do
+  printf '%s: previous launch\n' "$event" >> "$rendered_home/state/ledger-task.status"
+  run_rendered_fixture "$WRITER" || fail "the writer could not publish after retained $event evidence"
+  jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+    and .active_children == [] and .holds == []
+    and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == true)
+    and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]' \
+    "$rendered_home/state/home-summary.json" >/dev/null \
+    || fail "the writer used a retained $event event as current state or lost the keyed blocker"
+done
 run_rendered_fixture "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
-  any(.in_flight[]; .id == "ledger-task" and .state == "idle" and .doing == "harness idle (claude-hook)")
-' >/dev/null || fail "Bearings did not report the verified idle replacement"
+  any(.in_flight[]; .id == "ledger-task" and .state == "unknown"
+    and .doing == "harness idle evidence is not bound to the current launch")
+' >/dev/null || fail "Bearings treated the unbound idle receipt or pause as current"
 
 printf '%s\n' 'needs-decision [key=storage]: choose a storage engine' \
   'resolved [key=access]: access restored' >> "$rendered_home/state/ledger-task.status"
-run_rendered_fixture "$WRITER" || fail "the writer could not publish after the idle worker resolved a key"
-jq -e '.valid and .invalidity == {kind:null,ids:[]} and .state == "captain_decision"
+FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 run_rendered_fixture "$WRITER" \
+  || fail "the writer could not publish after a key was resolved"
+jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
   and .active_children == []
-  and any(.endpoints[]; .id == "ledger-task" and .state == "idle" and .source == "pane")
+  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "pane" and .endpoint.exists)
   and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["storage","needs-decision"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "resolving a key masked verified idle or closed another decision"
+  || fail "resolving a key validated a retained idle receipt or closed another decision"
 unlink "$rendered_home/state/ledger-task.status"
-run_rendered_fixture "$WRITER" || fail "the writer could not publish verified idle without a status log"
-jq -e '.valid and .invalidity == {kind:null,ids:[]} and .state == "no_active_work"
+FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 run_rendered_fixture "$WRITER" \
+  || fail "the writer could not publish without a status log"
+jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
   and .active_children == [] and .decisions_open == []
-  and any(.endpoints[]; .id == "ledger-task" and .state == "idle" and .source == "pane")' \
+  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "pane" and .endpoint.exists)' \
   "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "a missing status log masked verified idle or reported active work"
+  || fail "a readable shell and a retained idle receipt without a status log validated the summary"
 
 fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" "backend=tmux" \
   "harness=codex" "kind=ship" "project=firstmate" "worktree=$HOME_DIR/projects/task"

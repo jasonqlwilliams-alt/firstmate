@@ -120,7 +120,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
 
 ID=${1:-}
-[ -n "$ID" ] || { echo "usage: fm-crew-state.sh <id>" >&2; exit 2; }
+[ -n "$ID" ] || { echo "usage: fm-crew-state.sh <id> [action]" >&2; exit 2; }
+STATE_PURPOSE=${2:-}
 
 # Fleet snapshot composition supplies its captured metadata path here so every
 # state read resolves the same task generation selected by that snapshot.
@@ -249,6 +250,10 @@ fi
 TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
+REPORT_HERDR=false
+if [ "$TASK_BACKEND" = herdr ] && [ "$STATE_PURPOSE" != action ]; then
+  REPORT_HERDR=true
+fi
 require_current_endpoint() {
   local current
   [ ! -L "$LIVE_META" ] || emit unknown none "task metadata is not a regular file"
@@ -269,11 +274,10 @@ pane_readable() {  # <target>
 # owner (bin/fm-busy-lib.sh), as "<busy|idle|unknown> <source>".
 crew_busy_verdict() {  # <target>
   local tail40=''
-  case "$TASK_BACKEND:$HARNESS" in
-    herdr:*) ;;
-    *:grok*) tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40='' ;;
+  case "$REPORT_HERDR:$HARNESS" in
+    false:grok*) tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40='' ;;
   esac
-  fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$tail40"
+  fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$tail40" "$STATE_PURPOSE"
 }
 
 # --- no-mistakes run lookup (authoritative when a run matches this branch) --
@@ -744,7 +748,7 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
-  if [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
+  if [ "$REPORT_HERDR" = false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
       emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
     fi
@@ -896,7 +900,11 @@ require_current_endpoint
 BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
 case "${BUSY_VERDICT%% *}" in
   busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
-  idle) ;;
+  idle)
+    if [ "$REPORT_HERDR" = true ]; then
+      emit unknown pane "harness idle evidence is not bound to the current launch"
+    fi
+    ;;
   *) emit unknown pane "harness state unavailable ($BUSY_VERDICT)" ;;
 esac
 
@@ -911,13 +919,9 @@ esac
 # `unknown` verdict as the "not a state" test needs no second verb list here.
 if [ -n "$LOG_VERB" ]; then
   LOG_STATE=$(map_log_state "$LOG_LINE")
-  case "$TASK_BACKEND:$LOG_STATE" in
-    herdr:working|*:unknown) ;;
-    *) emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")" ;;
-  esac
-fi
-if [ "$TASK_BACKEND" = herdr ]; then
-  emit idle pane "harness idle (${BUSY_VERDICT#* })"
+  if [ "$LOG_STATE" != unknown ]; then
+    emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")"
+  fi
 fi
 
 emit unknown none "no current-state source available"
