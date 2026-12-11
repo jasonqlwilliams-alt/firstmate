@@ -202,6 +202,7 @@ fm_test_record_proc "$WORKER_PROC" 1101 claude "$HOME_DIR/projects/task"
 fm_test_record_proc "$WORKER_PROC" 1102 bash "$HOME_DIR/projects/task"
 fm_test_record_proc "$WORKER_PROC" 1103 codex "$HOME_DIR/projects/task"
 fm_test_record_proc "$WORKER_PROC" 1104 claude "$HOME_DIR"
+fm_test_record_proc "$WORKER_PROC" 1105 claude "$HOME_DIR/projects/task"
 cat > "$HOME_DIR/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] ledger-task - Publish the home ledger (repo: firstmate) (kind: ship) (since 2026-08-28)
@@ -257,7 +258,9 @@ wait_for_ledger_generation() {  # <generated> [tenths]
   return 1
 }
 
-run_writer "$NOW_ONE" "$EPOCH_ONE" || fail "initial home-summary publication failed"
+tmux_worker_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_writer "$NOW_ONE" "$EPOCH_ONE" \
+  || fail "initial home-summary publication failed"
 jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   .schema == "fm-secondmate-home-summary.v1"
   and .home == $home
@@ -266,15 +269,16 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   and .valid == true and .reason == null and .invalidity == {kind:null,ids:[]}
   and .counts.decisions_open == 0 and all(.omitted[]; .surface != "decisions_open")
   and .state == "active_child_work"
-  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "pane"
-    and .doing == "harness busy (claude-hook)")
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
+    and .doing == "validating (running)")
   and any(.endpoints[]; .id == "ledger-task" and .state == "working" and .endpoint.exists == true)
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
-  || fail "the writer did not publish a valid ledger for the reachable worker with a trusted busy hook"
+  || fail "the writer did not publish a valid ledger for the reachable worker with an attributed run"
 cp "$HOME_DIR/state/home-summary.json" "$TMP_ROOT/verified-worker-summary.json"
 mv "$HOME_DIR/data/backlog.md" "$TMP_ROOT/worker-backlog.md"
 printf 'needs-decision [key=independent]: confirm the deployment window\n' > "$HOME_DIR/state/ledger-task.status"
-run_writer "$NOW_ONE" "$EPOCH_ONE" || fail "missing backlog prevented publication"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_writer "$NOW_ONE" "$EPOCH_ONE" \
+  || fail "missing backlog prevented publication"
 jq -e '. as $ledger | .valid == false and .invalidity == {kind:"missing_backlog",ids:[]}
   and any(.endpoints[]; .id == "ledger-task" and .state == "working")
   and any(.decisions_open[]; .key == "independent" and .source == "status")
@@ -575,9 +579,9 @@ local_parent_snapshot | jq -e '
   any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
     and .current.reason == "structured home state invalid: unknown reason" and .queued == []
     and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
-    and .counts.queued == null and any(.landed[]; .id == "landed-before-launch"))
-  and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
-' >/dev/null || fail "a malformed ordinary ledger diagnostic aborted its fallback"
+    and .counts.queued == null and .landed == [] and .counts.landed == null)
+  and all(.secondmate_landed.records[]; .home_id != "local-mate")
+' >/dev/null || fail "a rejected registry-only ledger lost its diagnostic or supplied landed history"
 mv "$TMP_ROOT/before-invalid-reason.meta" "$LOCAL_PARENT/state/local-mate.meta"
 
 mv "$LOCAL_MATE/data/backlog.md" "$TMP_ROOT/mate-backlog.md"
@@ -1012,7 +1016,7 @@ real_hash=$(command -v shasum || command -v sha256sum)
 cat > "$late_probe_bin/${real_hash##*/}" <<'SH'
 #!/usr/bin/env bash
 if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
-  mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/local-mate.meta" || exit 1
+  mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/${FM_TEST_LATE_TASK_ID:-local-mate}.meta" || exit 1
 fi
 exec "$FM_TEST_REAL_HASH" "$@"
 SH
@@ -1408,14 +1412,13 @@ run_rendered_fixture() {
     FM_TEST_MATE_HOME="$HOME_DIR/projects/task" FM_TEST_MATE_HERDR_SERVER=running \
     FM_TEST_WORKER_FOOTER="${footer:-}" FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$@"
 }
-tmux_worker_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
 for launch in before-relaunch after-relaunch; do
   tmux_busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$rendered_home/state" ledger-task)
   if [ "$launch" = after-relaunch ]; then
     "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
       --gen "$tmux_busy_gen" --source claude-hook --event user-prompt-submit
     stale_busy_state=$(run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
-    assert_contains "$stale_busy_state" "state: unknown · source: pane · harness state unavailable (unknown gen-mismatch)" \
+    assert_contains "$stale_busy_state" "state: unknown · source: pane · harness turn evidence is not bound to the current launch" \
       "the replacement hook cannot supply work for the prior metadata generation"
   fi
   fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" \
@@ -1441,37 +1444,81 @@ jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:
   and .active_children == [] and [.decisions_open[].key] == ["api","access"]' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer republished previous tmux work"
 cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-tmux-run-status"
-for old_event in 'done: PR https://github.com/example/fixture/pull/4 checks green' \
-  'blocked [key=pipeline]: no-mistakes daemon socket refused connections'; do
-  printf '%s\n' "$old_event" >> "$rendered_home/state/ledger-task.status"
-  FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_RECENT=1 \
-    run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$old_event" '
-    any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
-      and .paths.status_log.last_event.raw == $event
-      and (.current_state.detail | contains("not a daemon failure") | not)
-      and [.hints.open_decisions[].key] ==
-        (if ($event | startswith("blocked")) then ["api","access","pipeline"] else ["api","access"] end))
-  ' >/dev/null || fail "a previous tmux event overrode the attributed run or cleared an open key"
-done
+green_event='done: PR https://github.com/example/fixture/pull/4 checks green'
+socket_event='blocked [key=pipeline]: no-mistakes daemon socket refused connections'
+printf '%s\n' "$green_event" >> "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$green_event" '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and .paths.status_log.last_event.raw == $event and [.hints.open_decisions[].key] == ["api","access"])
+' >/dev/null || fail "a previous green event overrode the attributed tmux run or cleared an open key"
+printf '%s\n' "$socket_event" >> "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_RECENT=1 FM_TEST_DAEMON_INCONCLUSIVE=1 \
+  run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$socket_event" '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and .paths.status_log.last_event.raw == $event and [.hints.open_decisions[].key] == ["api","access","pipeline"]
+    and (.current_state.detail | contains("not a daemon failure") | not))
+' >/dev/null || fail "an inconclusive daemon probe overrode the attributed tmux run, cleared a key, or claimed health"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish the confirmed daemon outage"
+jq -e '.active_children == [] and [.decisions_open[].key] == ["api","access","pipeline"]
+  and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer ignored a confirmed outage for an attributed tmux run"
+printf '%s\n' 'resolved [key=pipeline]: connectivity restored' >> "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and [.hints.open_decisions[].key] == ["api","access"])
+' >/dev/null || fail "a resolved outage overrode the attributed tmux run"
 mv "$TMP_ROOT/before-tmux-run-status" "$rendered_home/state/ledger-task.status"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
   --gen "$tmux_busy_gen" --source claude-hook --event user-prompt-submit
-shell_worker_state=$(FM_TEST_WORKER_PID=1102 run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
-assert_contains "$shell_worker_state" 'state: unknown · source: pane · current worker is unverified (dead)' \
-  "a surviving shell cannot establish current work from the retained receipt"
-for worker_pid in 1102 1103 1104; do
+for worker_pid in 1102 1103 1104 1105; do
   FM_TEST_WORKER_PID="$worker_pid" run_rendered_fixture "$WRITER" \
     || fail "the writer could not publish after observing an unverified tmux worker"
   jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
     and .active_children == [] and [.decisions_open[].key] == ["api","access"]
     and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == true)' \
     "$rendered_home/state/home-summary.json" >/dev/null \
-    || fail "a retained hook validated work without the expected tmux worker"
+    || fail "a retained hook validated work for a surviving shell or an unbound worker"
 done
-run_rendered_fixture "$WRITER" || fail "the writer did not publish the tmux replacement hook"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_WORKER_PID=1105 run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish the attributed tmux run"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and [.decisions_open[].key] == ["api","access"]
-  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .doing == "harness busy (claude-hook)")' \
-  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost current tmux hook work or open decisions"
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
+    and (.doing | startswith("validating (running)")))' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost the attributed tmux work or open decisions"
+
+cp "$rendered_home/data/backlog.md" "$TMP_ROOT/before-worker-check-backlog"
+awk '/^## In flight$/ {print; print "- [ ] watch - Standing check (repo: firstmate) (kind: watch)"; next} 1' \
+  "$TMP_ROOT/before-worker-check-backlog" > "$rendered_home/data/backlog.md"
+cp "$LOCAL_PARENT/state/watch.check.sh" "$rendered_home/state/watch.check.sh"
+FM_HOME="$rendered_home" "$ROOT/bin/fm-check-register.sh" watch >/dev/null || fail "cannot register the worker check fixture"
+cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-worker-relaunch.meta"
+for projection in fleet writer; do
+  cp "$TMP_ROOT/before-worker-relaunch.meta" "$rendered_home/state/ledger-task.meta"
+  sed 's/^spawn_gen=.*/spawn_gen=late-worker-relaunch/' "$TMP_ROOT/before-worker-relaunch.meta" > "$resampled_meta"
+  if [ "$projection" = fleet ]; then
+    projection_args=("$SNAPSHOT" --json)
+  else
+    projection_args=("$WRITER")
+  fi
+  PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" \
+    FM_TEST_REAL_HASH="$real_hash" FM_TEST_MATE_LATE_META="$resampled_meta" FM_TEST_LATE_TASK_ID=ledger-task \
+    FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/worker-projection.json" \
+    || fail "a late worker relaunch prevented $projection publication"
+  [ ! -e "$resampled_meta" ] || fail "the worker did not relaunch during the registered check hash"
+  if [ "$projection" = fleet ]; then
+    jq -e 'any(.tasks[]; .id == "ledger-task" and .current_state.state == "unknown"
+      and .current_state.detail == "task generation changed during snapshot"
+      and .endpoint.exists == null and .hints.open_decisions == [])' \
+      "$TMP_ROOT/worker-projection.json" >/dev/null || fail "Fleet retained a superseded worker observation"
+  else
+    jq -e '.invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]} and .active_children == []
+      and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == null)' \
+      "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer retained a superseded worker observation"
+  fi
+done
+mv "$TMP_ROOT/before-worker-relaunch.meta" "$rendered_home/state/ledger-task.meta"
+mv "$TMP_ROOT/before-worker-check-backlog" "$rendered_home/data/backlog.md"
 
 cancelled_worktree="$rendered_home/projects/cancelled"
 mkdir -p "$cancelled_worktree"
@@ -2652,6 +2699,8 @@ pass "a complete remote route retains collection and cache eligibility"
 jq -e 'select(.valid) | .home = "/remote/home"
   | .valid = false | .state = "unknown"
   | .invalidity = {kind:"unstructured_current",ids:[]} | .reason = "unstructured current backlog row"
+  | .landed += [{id:"rejected-landed",title:"Rejected landed row",repo:"firstmate",kind:"ship",
+                 completion:{verb:"merged",date:"2026-08-28"}}] | .counts.landed += 1
   | .counts.decisions_open = null | .omitted += [{surface:"decisions_open",count:null}]' \
   "$TMP_ROOT/idle-home-ledger.json" > "$remote_summary" || fail "could not prepare an invalid remote ledger fixture"
 for expected_source in remote-ledger remote-ledger-cache; do
@@ -2660,8 +2709,10 @@ for expected_source in remote-ledger remote-ledger-cache; do
     FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$SNAPSHOT" --json | jq -e '
       any(.secondmate_current.records[]; .id == "rsm" and .remote and .current.state == "unknown"
         and .reconcile_inventory.kind == "unstructured_current" and .decisions_open == []
-        and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null}))
-    ' >/dev/null || fail "Fleet lost the invalid ledger decision-history omission from $expected_source"
+        and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
+        and .landed == [] and .counts.landed == null and any(.omitted[]; . == {surface:"landed",count:null}))
+      and all(.secondmate_landed.records[]; .id != "rejected-landed")
+    ' >/dev/null || fail "Fleet lost inventory omissions or admitted landed rows from $expected_source"
   PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
     FM_SSH_BIN="$TMP_ROOT/sshbin/ledger-ssh" FM_TEST_REMOTE_SUMMARY="$remote_summary" \
     FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \

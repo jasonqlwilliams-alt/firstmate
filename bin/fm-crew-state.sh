@@ -294,13 +294,6 @@ pane_readable() {  # <target>
 # owner (bin/fm-busy-lib.sh), as "<busy|idle|unknown> <source>".
 crew_busy_verdict() {  # <target>
   local tail40=''
-  if [ "$REPORT_TRACKED_TMUX" = true ]; then
-    case "$HARNESS" in
-      grok*|rovo*) printf 'unknown tmux-rendered-unbound'; return ;;
-    esac
-    fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "" "$STATE_PURPOSE" "$(meta_value busy_gen)"
-    return
-  fi
   case "$REPORT_HERDR:$HARNESS" in
     false:grok*) tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40='' ;;
   esac
@@ -819,7 +812,8 @@ if [ "$HAVE_RUN" = 1 ]; then
   # activity; the answer is then to steer the crew to reattach without touching
   # the shared daemon.
   DAEMON_OBSERVATION=
-  if [ "$REPORT_HERDR" = true ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
+  if { [ "$REPORT_HERDR" = true ] || [ "$REPORT_TRACKED_TMUX" = true ]; } \
+    && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
     [ -z "$SOCKET_BLOCKER" ] || emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
     DAEMON_OBSERVATION=daemon-reachable
   fi
@@ -947,13 +941,8 @@ fi
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
 require_current_endpoint
+[ "$REPORT_TRACKED_TMUX" != true ] || emit unknown pane "harness turn evidence is not bound to the current launch"
 BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
-if [ "$REPORT_TRACKED_TMUX:${BUSY_VERDICT%% *}" = true:busy ]; then
-  WORKTREE_PATH=$(cd -- "$WT" 2>/dev/null && pwd -P) || emit unknown pane "worker worktree is unavailable"
-  AGENT_STATE=$(fm_backend_tmux_observed_agent_state "$BACKEND_TARGET" "$HARNESS" "$WORKTREE_PATH")
-  require_current_endpoint
-  [ "$AGENT_STATE" = alive ] || emit unknown pane "current worker is unverified ($AGENT_STATE)"
-fi
 case "$REPORT_HERDR:${BUSY_VERDICT%% *}" in
   true:busy|true:idle) emit unknown pane "harness turn evidence is not bound to the current launch" ;;
   *:busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
@@ -973,9 +962,6 @@ esac
 if [ -n "$LOG_VERB" ]; then
   LOG_STATE=$(map_log_state "$LOG_LINE")
   if [ "$LOG_STATE" != unknown ]; then
-    if [ "$REPORT_TRACKED_TMUX" = true ]; then
-      emit unknown pane "last status event is not bound to the current launch"
-    fi
     emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")"
   fi
 fi

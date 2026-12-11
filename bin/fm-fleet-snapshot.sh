@@ -1909,9 +1909,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
   def withhold_inventory($surfaces):
     reduce $surfaces[] as $surface (.; .[$surface] = [])
     | mark_inventory_unavailable($surfaces);
-  def withhold_unavailable_inventory($retain_landed):
-    withhold_inventory(["active_children","endpoints","decisions_open","holds","queued"]
-      + (if $retain_landed then [] else ["landed"] end));
+  def withhold_all_inventory:
+    withhold_inventory(["active_children","endpoints","decisions_open","holds","queued","landed"]);
   def discard_current_evidence:
     .current.reason as $reason
     | .current.state = "unknown" | .reconcile_inventory = null | .contradiction = false
@@ -2171,7 +2170,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         --arg provenance "$provenance" --arg freshness "$freshness" --arg event_raw "$event_raw" --arg event_note "$event_note" \
         --argjson registered "$registered" --argjson event_age "$event_age" --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" \
-        --argjson summary_sampled "$summary_sampled" "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
+        --argjson summary_sampled "$summary_sampled" "$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
         ($summary[0]) as $summary
         |
         {id:$id,home:($home | if . == "" then null else . end),host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
@@ -2183,14 +2182,10 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
          terminal_evidence:$terminal,contradiction:false}
-        | if ($remote | not) then withhold_unavailable_inventory(false)
+        | if ($remote | not) then withhold_all_inventory
           elif $summary_sampled and ($summary | decision_history_unavailable) then withhold_inventory(["decisions_open"])
           else . end
-        | if .reconcile_inventory.kind == "unstructured_current" then
-            if ($summary | durable_inventory_valid) then
-              .landed = $summary.landed | .counts.landed = $summary.counts.landed
-              | .omitted |= (map(select(.surface != "landed")) + [$summary.omitted[] | select(.surface == "landed")])
-            else mark_inventory_unavailable(["landed"]) end
+        | if $remote and .reconcile_inventory.kind == "unstructured_current" then mark_inventory_unavailable(["landed"])
           else . end
         | disclose_backlog_gaps(.reconcile_inventory.kind)' >> "$records_file" || return 1
     fi
@@ -2208,25 +2203,25 @@ EOF
     "$records_file" > "$output_file"
 }
 
-snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
+snapshot_revalidate_generations() {  # <tasks-file> [secondmate-current-file]
   local tasks_file=$1 current_file=${2:-} ids id no_status no_activities
   ids=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
-    [ ($tasks[0][] | select(.kind == "secondmate" and .remote == null) | .id),
+    [ ($tasks[0][] | select(.kind != null and .remote == null) | .id),
       ($current[0].records[]? | select(.remote == false) | .id) ] | unique[]
   ') || return 1
-  : > "$UNVERIFIED_SECONDMATE_IDS_FILE" || return 1
+  : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
   while IFS= read -r id; do
     [ -n "$id" ] || continue
     if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
-      printf '%s\n' "$id" >> "$UNVERIFIED_SECONDMATE_IDS_FILE" || return 1
+      printf '%s\n' "$id" >> "$UNVERIFIED_TASK_IDS_FILE" || return 1
     fi
   done <<< "$ids"
-  [ -s "$UNVERIFIED_SECONDMATE_IDS_FILE" ] || return 0
+  [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
 
   no_status=$(status_event_json "") || return 1
-  jq --rawfile unverified "$UNVERIFIED_SECONDMATE_IDS_FILE" --argjson no_status "$no_status" '
+  jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" '
     ($unverified | split("\n")) as $ids
-    | map(if .kind == "secondmate" and .remote == null and (.id as $id | $ids | index($id) != null) then
+    | map(if .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
         | .paths.status_log += ($no_status | del(.path))
@@ -2238,7 +2233,7 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
   no_activities=$(bounded_parent_activities_json "" false) || return 1
-  jq --rawfile unverified "$UNVERIFIED_SECONDMATE_IDS_FILE" --slurpfile tasks "$tasks_file" \
+  jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --slurpfile tasks "$tasks_file" \
     --argjson no_activities "$no_activities" \
     "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS"'
     ($unverified | split("\n")) as $ids
@@ -2251,8 +2246,7 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
             | . + {invalidity:null,omitted:[]}
           else . end
         | if .provenance.summary_source == "local-ledger" then retain_durable_inventory(true)
-          else withhold_unavailable_inventory(.reconcile_inventory.kind == "unstructured_current")
-               | discard_current_evidence end
+          else withhold_all_inventory | discard_current_evidence end
         | .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
                            open_decisions:[],activity_scan:$no_activities}
         | if .provenance.selected == "parent-event-fallback" then
@@ -2268,11 +2262,11 @@ secondmate_landed_from_current_json() {  # <secondmate-current-json-file> <outpu
     ($current[0]) as $current
     |
     {records:[ $current.records[]
-      | . as $mate
+      | select(.provenance.selected == "structured-home") as $mate
       | $mate.landed[]
       | . + {home:$mate.home,home_id:$mate.id,remote:$mate.remote}],
      truncated:[ $current.records[]
-       | select(.counts.landed > (.landed | length))
+       | select(.provenance.selected == "structured-home" and .counts.landed > (.landed | length))
        | .home],
      unreadable:[ $current.records[]
        | select(.current.state == "unknown" and .provenance.selected != "structured-home")
@@ -2322,7 +2316,7 @@ MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
 SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
 SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
 SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
-UNVERIFIED_SECONDMATE_IDS_FILE="$JSON_TRANSPORT_DIR/unverified-secondmate-ids"
+UNVERIFIED_TASK_IDS_FILE="$JSON_TRANSPORT_DIR/unverified-task-ids"
 printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
   || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
 printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
@@ -2331,8 +2325,8 @@ REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
   || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
 
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
-  snapshot_revalidate_secondmates "$TASKS_JSON_FILE" \
-    || { echo "fm-fleet-snapshot: secondmate generation validation failed" >&2; exit 1; }
+  snapshot_revalidate_generations "$TASKS_JSON_FILE" \
+    || { echo "fm-fleet-snapshot: task generation validation failed" >&2; exit 1; }
   secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0
@@ -2342,8 +2336,8 @@ scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
 secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
   || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
-snapshot_revalidate_secondmates "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: secondmate generation validation failed" >&2; exit 1; }
+snapshot_revalidate_generations "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
+  || { echo "fm-fleet-snapshot: task generation validation failed" >&2; exit 1; }
 main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$SECONDMATE_CURRENT_JSON_FILE" \
   > "$MAIN_INVENTORY_JSON_FILE" || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 secondmate_landed_from_current_json "$SECONDMATE_CURRENT_JSON_FILE" "$SECONDMATE_LANDED_JSON_FILE" \
@@ -2361,7 +2355,7 @@ jq -n \
   --slurpfile tasks "$TASKS_JSON_FILE" \
   --slurpfile main_inventory "$MAIN_INVENTORY_JSON_FILE" \
   --slurpfile scout_reports "$SCOUT_REPORTS_JSON_FILE" \
-  --rawfile unverified "$UNVERIFIED_SECONDMATE_IDS_FILE" \
+  --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" \
   --slurpfile secondmate_current "$SECONDMATE_CURRENT_JSON_FILE" \
   --slurpfile secondmate_landed "$SECONDMATE_LANDED_JSON_FILE" \
   '($backlog[0]) as $backlog

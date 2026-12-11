@@ -227,7 +227,7 @@ fm_busy_source_trusted() {  # <harness> <source>
 #   malformed    unparseable line, bad tokens, or a missing armed gen for an
 #                existing record
 #   gen-mismatch a record from a stale incarnation
-fm_busy_record_read() {  # <state-dir> <id> [expected-gen]
+fm_busy_record_read() {  # <state-dir> <id>
   local state=$1 id=$2 rec gen line extra ver f
   local r_gen='' r_seq='' r_state='' r_source='' r_event='' r_ts=''
   rec=$(fm_busy_record_path "$state" "$id")
@@ -268,7 +268,7 @@ fm_busy_record_read() {  # <state-dir> <id> [expected-gen]
   case "$r_seq" in ''|*[!0-9]*) printf 'malformed'; return 1 ;; esac
   case "$r_ts" in ''|*[!0-9]*) printf 'malformed'; return 1 ;; esac
   case "$r_state" in busy|idle|unknown) : ;; *) printf 'malformed'; return 1 ;; esac
-  if [ "$r_gen" != "$gen" ] || { [ "$#" -ge 3 ] && [ "$r_gen" != "$3" ]; }; then
+  if [ "$r_gen" != "$gen" ]; then
     printf 'gen-mismatch'
     return 1
   fi
@@ -859,7 +859,7 @@ fm_busy_rovo_tail_busy() {
 # busy|idle|unknown plus the producing source (see header). <tail40> is optional
 # pre-captured output for the Grok and Rovo fallbacks. Action callers also use
 # Herdr's native busy observation when there is no worker record.
-fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [action] [expected-gen]
+fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [action]
   local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} purpose=${7-}
   local out rc r_state r_source log
   case "$harness" in
@@ -894,14 +894,12 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [
       return 0
       ;;
   esac
-  out=$(fm_busy_record_read "$state" "$id" "${@:8:1}") && rc=0 || rc=$?
+  out=$(fm_busy_record_read "$state" "$id") && rc=0 || rc=$?
   if [ "$rc" = 0 ]; then
     r_state=${out%% *}
     out=${out#* }
     r_source=${out%% *}
-    if [ "$#" -ge 8 ] && [ "$r_state:$r_source" = busy:fm-spawn ]; then
-      printf 'unknown launch-seed'
-    elif fm_busy_source_trusted "$harness" "$r_source"; then
+    if fm_busy_source_trusted "$harness" "$r_source"; then
       printf '%s %s' "$r_state" "$r_source"
     else
       printf 'unknown source-mismatch'
