@@ -1392,6 +1392,16 @@ if [ "${FM_TEST_MATE_STALL_OBSERVATION:-}" = "$1 $2" ] && [ -z "${FM_CREW_STATE_
 fi
 case "$1 $2" in
   'pane get')
+    if [ "$3" = w1:p7 ] && [ -n "${FM_TEST_WORKER_PANE_MARK:-}" ]; then
+      if ! mkdir "$FM_TEST_WORKER_PANE_MARK" 2>/dev/null; then
+        : > "$FM_TEST_WORKER_PANE_MARK.duplicate"
+        sleep 20
+      fi
+    fi
+    if [ "$3" = w1:p7 ] && [ "${FM_TEST_WORKER_HERDR_STOPPED:-0}" = 1 ]; then
+      printf '{"error":{"code":"transport_unavailable"}}\n'
+      exit 1
+    fi
     if [ "$3" = w1:p7 ] && [ "${FM_TEST_WORKER_HERDR_MISSING:-0}" = 1 ]; then
       printf '{"error":{"code":"pane_not_found"}}\n'
       exit 1
@@ -1418,6 +1428,10 @@ case "$1 $2" in
     printf 'fixture pane\n%s\n' "${FM_TEST_WORKER_FOOTER:-}" ;;
   'status --json')
     [ "$*" = 'status --json --session fmtest' ] || exit 1
+    if [ "${FM_TEST_WORKER_HERDR_STOPPED:-0}" = 1 ]; then
+      printf '{"server":{"running":false}}\n'
+      exit 0
+    fi
     case "$FM_TEST_MATE_HERDR_SERVER" in
       stopped) printf '{"server":{"running":false}}\n' ;;
       running) printf '{"server":{"running":true}}\n' ;;
@@ -1737,6 +1751,14 @@ fs.stat = async (path, ...args) => {
 };
 syncBuiltinESMExports();
 JS
+cat > "$TMP_ROOT/metadata-interrupted.sh" <<'SH'
+if [ "$0" = fm-report-metadata ] && [ "${7:-}" = "$FM_HOME/state/ledger-task.meta" ]; then
+  unset FM_TIMEOUT_MECHANISM_OVERRIDE
+  timeout() {
+    : > "$FM_TEST_GIT_STALL_MARK.metadata"
+  }
+fi
+SH
 cat > "$late_probe_bin/node" <<'SH'
 #!/usr/bin/env bash
 if [ "${1##*/}" = fm-checkout-observation.mjs ] && [ "${2:-}" = confirm ]; then
@@ -1745,6 +1767,9 @@ if [ "${1##*/}" = fm-checkout-observation.mjs ] && [ "${2:-}" = confirm ]; then
       mv "$FM_TEST_ACCEPTANCE_META" "$FM_HOME/state/ledger-task.meta" || exit 1
     fi
   done
+  if [ "$FM_TEST_METADATA_PHASE" = metadata-interrupted ]; then
+    export BASH_ENV="$FM_TEST_METADATA_ENV"
+  fi
   if [ -n "$FM_TEST_CHECKOUT_STALL_MODULE" ]; then
     exec "$FM_TEST_REAL_CHECKOUT_NODE" --require "$FM_TEST_CHECKOUT_STALL_MODULE" "$@"
   fi
@@ -1755,6 +1780,11 @@ chmod +x "$late_probe_bin/node"
 real_checkout_sed=$(command -v sed)
 cat > "$late_probe_bin/sed" <<'SH'
 #!/usr/bin/env bash
+if [ "$FM_TEST_METADATA_PHASE" = metadata-unreadable ] && [ "${*: -1}" = "$FM_HOME/state/ledger-task.meta" ] \
+  && [ ! -e "$FM_TEST_GIT_STALL_MARK.metadata" ]; then
+  : > "$FM_TEST_GIT_STALL_MARK.metadata"
+  exit 2
+fi
 if [ -f "$FM_TEST_GIT_STALL_MARK.early" ] && [ "${*: -1}" = "$FM_HOME/state/ledger-task.meta" ] \
   && [ ! -e "$FM_TEST_GIT_STALL_MARK.metadata" ]; then
   case "$FM_TEST_METADATA_PHASE" in
@@ -1801,7 +1831,7 @@ SH
 chmod +x "$late_probe_bin/git"
 for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall \
     simultaneous-timeouts serial-budget peer-head-change peer-head-change-same-batch peer-head-change-later-batch \
-    metadata-head-change metadata-stall; do
+    metadata-head-change metadata-stall metadata-interrupted metadata-unreadable; do
   for projection in fleet writer; do
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
@@ -1835,9 +1865,10 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
           metadata-head-change)
             metadata_head=$next_head
             unavailable='["healthy-worker"]' ledger_state=working verified_peer=slow-peer ;;
-          metadata-stall)
+          metadata-stall|metadata-interrupted|metadata-unreadable)
             checkout_concurrency=1 unavailable='["ledger-task"]' verified_peer=slow-peer
-            endpoint_exists=null unavailable_detail="task generation could not be revalidated during snapshot" ;;
+            endpoint_exists=null unavailable_detail="task generation could not be revalidated during snapshot"
+            [ "$phase" != metadata-unreadable ] || decisions='[]' ;;
           pr-metadata)
             metadata_pr="$checkout_mark.meta"
             sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' \
@@ -1878,6 +1909,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
       FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_CHECKOUT_STALL_MODULE="$stall_module" \
       FM_TEST_REAL_CHECKOUT_SED="$real_checkout_sed" FM_TEST_METADATA_HEAD="$metadata_head" \
       FM_TEST_METADATA_PHASE="$metadata_phase" FM_TEST_METADATA_PR="$metadata_pr" \
+      FM_TEST_METADATA_ENV="$TMP_ROOT/metadata-interrupted.sh" \
       FM_TEST_EARLY_WORKTREE="$cancelled_worktree" FM_TEST_PEER_NEXT_HEAD="$peer_next_head" \
       FM_TEST_CHECKOUT_CAN_FINISH="$can_finish" \
       FM_TEST_HEALTHY_WORKTREE="$healthy_worktree" FM_TEST_HEALTHY_GIT_DIR="$healthy_git_dir" \
@@ -1925,7 +1957,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
       fi
     elif [ "$projection" = fleet ]; then
       jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" \
-        --argjson exists "$endpoint_exists" --arg detail "$unavailable_detail" \
+        --argjson exists "$endpoint_exists" --arg detail "$unavailable_detail" --arg phase "$phase" \
         --arg peer "$verified_peer" --arg peer_state "$peer_state" --arg ledger_state "$ledger_state" '
         [.tasks[] | select(.current_state.state == "unknown") | .id] == $unavailable
         and any(.tasks[]; .id == "ledger-task" and .current_state.state == $ledger_state
@@ -1933,15 +1965,19 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
                and (.current_state.detail | endswith("daemon socket down"))
                elif $ledger_state == "working" then .current_state.source == "run-step"
                else .current_state.detail == $detail end)
-          and .endpoint.exists == $exists and [.hints.open_decisions[].key] == $decisions)
+          and .endpoint.exists == $exists and [.hints.open_decisions[].key] == $decisions
+          and (if $phase == "metadata-unreadable" then .paths.status_log.available == false else true end))
         and any(.tasks[]; .id == $peer and .current_state.state == $peer_state
           and .current_state.source == "run-step" and .endpoint.exists == true)
       ' "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet mishandled final revalidation during $phase"
     else
-      jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" --argjson exists "$endpoint_exists" \
+      jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" --argjson exists "$endpoint_exists" --arg phase "$phase" \
         --arg peer "$verified_peer" --arg peer_state "$peer_state" --arg ledger_state "$ledger_state" '
         .valid == false and .invalidity == {kind:"child_current_unavailable",ids:$unavailable}
         and [.decisions_open[].key] == $decisions
+        and (if $phase == "metadata-unreadable" then
+               .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
+             else true end)
         and any(.endpoints[]; .id == "ledger-task" and .state == $ledger_state and .endpoint.exists == $exists)
         and (if $ledger_state == "blocked" then
                any(.holds[]; .id == "ledger-task" and (.reason | endswith("daemon socket down")))
@@ -2062,19 +2098,24 @@ fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
   "project=firstmate" "worktree=$HOME_DIR/projects/task" "spawn_gen=after-relaunch"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
   --gen "$replacement_busy_gen" --source claude-hook --event user-prompt-submit
-for observation in unregistered recycled missing; do
-  registration=idle terminal=fixture-terminal absent=0 alive=unknown exists=true
+for observation in registered unregistered recycled missing stopped; do
+  registration=idle terminal=fixture-terminal absent=0 stopped=0 alive=unknown exists=true
+  pane_mark="$TMP_ROOT/guarded-herdr-pane-$observation"
   case "$observation" in
     unregistered) registration=unregistered ;;
     recycled) terminal=replacement-terminal; exists=null ;;
     missing) absent=1; exists=false; alive=dead ;;
+    stopped) stopped=1; exists=false; alive=dead ;;
   esac
   FM_TEST_MATE_COMMAND=claude FM_TEST_MATE_AGENT_STATUS="$registration" \
     FM_TEST_WORKER_TERMINAL="$terminal" FM_TEST_WORKER_HERDR_MISSING="$absent" \
+    FM_TEST_WORKER_HERDR_STOPPED="$stopped" FM_TEST_WORKER_PANE_MARK="$pane_mark" \
     FM_TEST_WORKER_PROCESS_MARK="$TMP_ROOT/guarded-herdr-process-read" FM_TEST_MATE_READ_MARK="$TMP_ROOT/guarded-herdr-pane-read" \
     run_rendered_fixture "$WRITER" || fail "the writer could not publish for a $observation Herdr worker"
   [ ! -e "$TMP_ROOT/guarded-herdr-pane-read" ] && [ ! -e "$TMP_ROOT/guarded-herdr-process-read" ] \
     || fail "a guarded report read terminal content or process arguments for a $observation Herdr worker"
+  [ -e "$pane_mark" ] && [ ! -e "$pane_mark.duplicate" ] \
+    || fail "a guarded report did not use a single pane read for a $observation Herdr worker"
   jq -e --argjson exists "$exists" --arg alive "$alive" '
     (.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
     and .active_children == []
@@ -2135,15 +2176,17 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fi
     and [.hints.open_decisions[].key] == ["release","package","default"]
     and .paths.status_log.last_event.raw == "blocked: daemon is not running")
 ' >/dev/null || fail "an ambiguous historical blocker overrode the run or disappeared from the decision fold"
-printf '%s\n' 'resolved: closed the earlier unqualified blocker' \
-  'blocked [key=pipeline]: no-mistakes daemon: daemon is not running' >> "$rendered_home/state/ledger-task.status"
+printf '%s\n' 'needs-decision [key=release]: choose a release date' \
+  'blocked [key=package]: waiting for the package' \
+  'blocked [key=validation]: no-mistakes daemon: daemon is not running' > "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and .endpoint.exists == true and .endpoint.agent_alive == "unknown"
     and (.current_state.detail | contains("not a daemon failure"))
     and .hints.pending_decision and .hints.blocked_event
     and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
       [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"]]
-    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon: daemon is not running")
+    and .paths.status_log.last_event.raw == "blocked [key=validation]: no-mistakes daemon: daemon is not running")
 ' >/dev/null || fail "reconciling a historical socket event lost unrelated keys or the source event"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
   FM_TEST_DAEMON_PROBE_MARK="$TMP_ROOT/daemon-confirmation-started" run_rendered_fixture "$WRITER" \
@@ -2153,14 +2196,14 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
     and (.doing | contains("not a daemon failure") | not))
   and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] ==
-    [["release","needs-decision"],["package","blocked"],["pipeline","blocked"]]' \
+    [["release","needs-decision"],["package","blocked"],["validation","blocked"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "a stalled daemon probe lost the attributed run or an unresolved decision"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 FM_TEST_DAEMON_INCONCLUSIVE=1 \
   run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
     and (.current_state.detail | contains("not a daemon failure") | not)
-    and [.hints.open_decisions[].key] == ["release","package","pipeline"])
+    and [.hints.open_decisions[].key] == ["release","package","validation"])
 ' >/dev/null || fail "an inconclusive daemon probe hid an unresolved pipeline blocker"
 
 printf '%s\n' 'blocked [key=container]: Docker daemon connection refused' \
@@ -2179,19 +2222,19 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fi
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .active_children == []
   and any(.holds[]; .id == "ledger-task" and (.reason | contains("daemon is not running")))
   and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")
-  and [.decisions_open[] | select(.id == "ledger-task") | .key] == ["release","package","pipeline","container"]' \
+  and [.decisions_open[] | select(.id == "ledger-task") | .key] == ["release","package","validation","container"]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "a later note hid the confirmed outage or removed an unresolved decision"
 
-printf '%s\n' 'resolved [key=pipeline]: daemon recovered' >> "$rendered_home/state/ledger-task.status"
+printf '%s\n' 'resolved [key=validation]: daemon recovered' >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$WRITER" \
-  || fail "the writer did not publish after the pipeline key was resolved"
+  || fail "the writer did not publish after the validation key was resolved"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
   and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] ==
     [["release","needs-decision"],["package","blocked"],["container","blocked"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "resolving the pipeline key lost the attributed run or unrelated open decisions"
+  || fail "resolving the validation key lost the attributed run or unrelated open decisions"
 
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS=completed \
   run_rendered_fixture "$SNAPSHOT" --json | jq -e '
@@ -2584,11 +2627,16 @@ mkdir -p "$STATELESS_HOME/data" "$STATELESS_HOME/config" \
   "$STATELESS_HOME/projects"
 printf '%s\n' '## In flight' '' '## Queued' '' '## Done' \
   > "$STATELESS_HOME/data/backlog.md"
+printf -- '- local-mate - Fixture (home: %s; scope: local fixture; projects: firstmate; added 2026-08-28)\n' \
+  "$LOCAL_MATE" > "$STATELESS_HOME/data/secondmates.md"
 PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$STATELESS_HOME" \
-  FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
   "$SNAPSHOT" --json > "$TMP_ROOT/stateless-snapshot.json" \
   || fail "fleet snapshot json mode failed without a state directory"
-jq -e '.schema == "fm-fleet-snapshot.v1" and (.tasks | length) == 0' \
+jq -e '.schema == "fm-fleet-snapshot.v1" and (.tasks | length) == 0
+  and any(.secondmate_current.records[]; .id == "local-mate" and .registered
+    and .current.state == "captain_decision" and .provenance.summary_valid == true
+    and any(.decisions_open[]; .id == "mate-hold" and .source == "backlog"))' \
   "$TMP_ROOT/stateless-snapshot.json" >/dev/null \
   || fail "stateless fleet snapshot output was not valid"
 [ ! -e "$STATELESS_HOME/state" ] \

@@ -131,6 +131,9 @@ FM_BACKEND_HERDR_ENDPOINT_META=$META
 LOG=${FM_CREW_STATE_STATUS_OVERRIDE:-"$STATE/$ID.status"}
 NM_TIMEOUT=${FM_CREW_STATE_NM_TIMEOUT:-10}
 case "$NM_TIMEOUT" in ''|*[!0-9]*) NM_TIMEOUT=10 ;; esac
+ENDPOINT_TIMEOUT=${FM_SNAPSHOT_CREW_STATE_TIMEOUT:-10}
+case "$ENDPOINT_TIMEOUT" in ''|*[!0-9]*) ENDPOINT_TIMEOUT=10 ;; esac
+[ "$ENDPOINT_TIMEOUT" -gt 0 ] 2>/dev/null || ENDPOINT_TIMEOUT=10
 # How many of the most recent `no-mistakes runs` rows each ledger read
 # (fm_nm_runs_status_for_worktree in bin/fm-nm-run-lib.sh) scans, whether it is
 # the cross-branch fallback or the live-sibling probe behind a terminal `axi
@@ -936,10 +939,7 @@ if [ "$KIND" = secondmate ]; then
     MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
     # shellcheck source=bin/fm-timeout-lib.sh
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
-    MATE_TIMEOUT=${FM_SNAPSHOT_CREW_STATE_TIMEOUT:-10}
-    case "$MATE_TIMEOUT" in *[!0-9]*) MATE_TIMEOUT=10 ;; esac
-    [ "$MATE_TIMEOUT" -gt 0 ] 2>/dev/null || MATE_TIMEOUT=10
-    MATE_AGENT=$(FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" fm_run_timed "$MATE_TIMEOUT" bash -c '
+    MATE_AGENT=$(FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
       . "$1/fm-backend.sh"
       shift
       fm_backend_observed_agent_state "$@"
@@ -958,17 +958,16 @@ if [ "$KIND" = secondmate ]; then
 fi
 
 if [ "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" = herdr:true ]; then
-  if fm_backend_source herdr; then
-    HERDR_REPORT_ENDPOINT=$(fm_backend_herdr_report_endpoint_state "$BACKEND_TARGET")
+  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+    report_endpoint=$(fm_backend_endpoint_state herdr "$BACKEND_TARGET")
   else
-    HERDR_REPORT_ENDPOINT=unverified
+    report_endpoint=$(fm_backend_run_timed "$((10#$ENDPOINT_TIMEOUT * 1000))" \
+      fm_backend_endpoint_state herdr "$BACKEND_TARGET") || report_endpoint=unreadable
   fi
   require_current_endpoint
+  HERDR_REPORT_ENDPOINT=$report_endpoint
   case "$HERDR_REPORT_ENDPOINT" in
     present) ;;
-    dead)
-      emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)"
-      ;;
     missing)
       emit unknown none "backend target gone: $BACKEND_TARGET"
       ;;

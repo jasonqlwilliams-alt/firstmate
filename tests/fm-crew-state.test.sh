@@ -1530,8 +1530,8 @@ test_no_run_herdr_claude_replacement_requires_worker_evidence() {
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
   out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr)
-  assert_contains "$out" "agent gone, pane shell remains" \
-    "a retained busy hook record cannot contradict proven agent death"
+  assert_contains "$out" "state: unknown · source: pane · harness turn evidence is not bound to the current launch" \
+    "a retained busy hook record cannot establish work on a reachable terminal"
   pass "same-harness replacement cannot inherit retained registered or hook work evidence"
 }
 
@@ -1678,11 +1678,7 @@ test_no_run_herdr_alive_with_failed_read_stays_live() {
   pass "failed scrollback preserves reachability without promoting a retained hook record"
 }
 
-# Issue #4115: a registration Herdr kept after its Pi exited to a plain shell is
-# not an agent. The recovery-grade read proves the process level, so the
-# shell-only pane reads as positive agent-gone evidence, never as a live agent
-# or as unreachable.
-test_no_run_herdr_stale_registration_over_shell_reads_agent_gone() {
+test_herdr_stale_registration_keeps_report_and_recovery_distinct() {
   command -v jq >/dev/null 2>&1 || { pass "herdr stale-registration test skipped without jq"; return; }
   reset_fakes
   local d; d=$(new_case herdr-stale-reg)
@@ -1695,11 +1691,11 @@ test_no_run_herdr_stale_registration_over_shell_reads_agent_gone() {
   FM_FAKE_HERDR_AGENT_STATUS=idle
   FM_FAKE_HERDR_PROCESS=shell
   local out; out=$(run_crew_state "$d" feat-herdr-stale)
-  assert_contains "$out" "state: unknown" "a stale registration over a shell-only pane is not a live state"
-  assert_contains "$out" "backend target gone" "a stale registration over a shell-only pane must read as positive agent-gone evidence"
-  assert_contains "$out" "agent gone, pane shell remains" "the agent-gone reason must name the remaining shell"
-  assert_not_contains "$out" "backend unreachable" "a readable shell-only pane is not unreachable"
-  pass "herdr stale registration over a shell-only pane reads agent gone, not alive"
+  assert_contains "$out" "state: unknown · source: pane" "a bound pane does not prove liveness of a registered agent"
+  assert_not_contains "$out" "backend target gone" "routine reporting cannot prove death from a pane-only process read"
+  out=$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" "$CREW_STATE" feat-herdr-stale action)
+  assert_contains "$out" "agent gone, pane shell remains" "recovery retains its shell-only evidence"
+  pass "Herdr reports presence and recovery detects a remaining shell"
 }
 
 # The busy half of the same defect: a `working` record Herdr kept after the
@@ -2768,7 +2764,7 @@ test_active_fix_round_unfetched_pipeline_head_reports_current
 test_unanchored_unfetched_active_row_does_not_match
 test_unresolved_terminal_row_is_history_not_current
 test_runs_list_continuation_found_when_axi_answers_other_branch
-test_no_run_herdr_stale_registration_over_shell_reads_agent_gone
+test_herdr_stale_registration_keeps_report_and_recovery_distinct
 test_no_run_herdr_stale_working_record_is_never_busy
 
 echo "all fm-crew-state tests passed"

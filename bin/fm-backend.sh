@@ -360,12 +360,23 @@ fm_meta_get() {  # <meta-file> <key>
   printf '%s' "$value"
 }
 
+fm_backend_metadata_parent_is_observable() {  # <metadata-path>
+  local state_dir=${1%/*} state_parent
+  if [ -d "$state_dir" ]; then
+    [ -x "$state_dir" ]
+  else
+    state_parent=${state_dir%/*}
+    [ -d "$state_parent" ] && [ -x "$state_parent" ] \
+      && [ ! -e "$state_dir" ] && [ ! -L "$state_dir" ]
+  fi
+}
+
 fm_backend_metadata_generation_is_current() {  # <captured-meta> <live-meta> [current-capture]
   local captured_meta=$1 current_meta=$2 captured_gen current_gen captured_contents current_contents
   [ ! -f "$captured_meta.refused" ] || return 2
   [ ! -L "$captured_meta" ] || return 2
   [ ! -L "$current_meta" ] || return 1
-  [ -x "${current_meta%/*}" ] || return 2
+  fm_backend_metadata_parent_is_observable "$current_meta" || return 2
   if [ ! -e "$captured_meta" ]; then
     [ ! -e "$current_meta" ]
     return

@@ -183,9 +183,6 @@ status_reports_daemon_socket_down() {  # <line> [daemon-status]
 status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [history|qualified-only]
   local fields=${1#*$'\t'} key=${1%%$'\t'*} note lowered
   [ "${fields%%$'\t'*}" = blocked ] || return 1
-  if [ "${2:-}" = history ]; then
-    case "$key" in pipeline|default) ;; *) return 1 ;; esac
-  fi
   note=${fields#*$'\t'}
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
@@ -195,7 +192,8 @@ status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [history|qualif
       lowered=${lowered#"${lowered%%[![:space:]]*}"} ;;
     *)
       case "${2:-}:$key:$lowered" in
-        history:*:'daemon is not running'|history:*:'daemon not running'|\
+        history:default:'daemon is not running'|history:default:'daemon not running'|\
+        history:pipeline:'daemon is not running'|history:pipeline:'daemon not running'|\
         ':pipeline:daemon is not running'|':pipeline:daemon not running') ;;
         *) return 1 ;;
       esac ;;

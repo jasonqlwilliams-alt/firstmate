@@ -3789,32 +3789,6 @@ fm_backend_herdr_agent_status_raw() {  # <session> <pane_id>
   printf '%s' "$out" | jq -r '.result.agent.agent_status // empty' 2>/dev/null || true
 }
 
-fm_backend_herdr_report_endpoint_state() {  # <target>
-  local target=$1 binding session pane result=present observed
-  binding=$(fm_backend_herdr_task_identity_state "$target" binding)
-  case "$binding" in
-    missing) printf 'missing'; return ;;
-    match:terminal_id:*) ;;
-    *) printf 'unverified'; return ;;
-  esac
-  session=${target%%:*}
-  pane=${target#*:}
-  case "$(fm_backend_herdr_agent_status_raw "$session" "$pane")" in
-    working|idle|done|blocked)
-      if fm_backend_herdr_recheck_read_binding "$target" "$binding" \
-        && [ "$(fm_backend_herdr_pane_process_state_sample "$session" "$pane")" = shell ]; then
-        result=dead
-      fi
-      ;;
-  esac
-  observed=$(fm_backend_herdr_task_identity_state "$target" binding)
-  case "$observed" in
-    "$binding") printf '%s' "$result" ;;
-    missing) printf 'missing' ;;
-    *) printf 'unverified' ;;
-  esac
-}
-
 # fm_backend_herdr_busy_state: semantic busy state from herdr's native
 # agent-state detection (agent.get), the "first backend where fm_session_busy_state
 # gets real semantics" per the design report. See

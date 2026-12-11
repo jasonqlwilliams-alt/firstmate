@@ -333,7 +333,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false run_branch= run_head= herdr_endpoint=
+  local daemon_reachable=false run_branch= run_head= herdr_endpoint= remaining target
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -369,6 +369,16 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       raw=${raw#*$'\n'}
       ;;
   esac
+  if [ -z "$herdr_endpoint" ] && [ -n "$run_head" ] \
+    && [ "$(fm_backend_of_meta "$captured_meta")" = herdr ] \
+    && ! fm_backend_endpoint_parked_retained "$captured_meta" "$STATE"; then
+    remaining=$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT - $(date +%s)))
+    target=$(fm_backend_target_of_meta "$captured_meta")
+    if [ "$remaining" -gt 0 ] && [ -n "$target" ]; then
+      herdr_endpoint=$(FM_BACKEND_HERDR_ENDPOINT_META="$captured_meta" \
+        fm_backend_run_timed "$((remaining * 1000))" fm_backend_endpoint_state herdr "$target") || herdr_endpoint=unreadable
+    fi
+  fi
   raw=${raw%%$'\n'*}
   sep=' · '
   state=unknown
@@ -669,11 +679,11 @@ prefetch_task_observations() {  # <meta> <id>
   report_capture="$SNAPSHOT_TASK_DIR/$id.report"
 
   snapshot_task_generation_is_current "$meta" "$id" || generation_status=$?
+  if [ "$generation_status" != 0 ] || ! status_capture_file "$status_log" "$status_capture"; then
+    if [ -e "$status_capture" ] || [ -L "$status_capture" ]; then return 1; fi
+    : > "$status_capture.unavailable" || current_rc=1
+  fi
   if [ "$generation_status" = 0 ]; then
-    if ! status_capture_file "$status_log" "$status_capture"; then
-      if [ -e "$status_capture" ] || [ -L "$status_capture" ]; then return 1; fi
-      : > "$status_capture.unavailable" || current_rc=1
-    fi
     snapshot_mark_optional_present "$report_path" "$report_capture" || current_rc=1
   fi
 
@@ -685,13 +695,15 @@ prefetch_task_observations() {  # <meta> <id>
     kind=$(meta_value "$meta" kind)
     backend=$(fm_backend_of_meta "$meta")
     target=$(fm_backend_target_of_meta "$meta")
+    [ "$backend" != herdr ] || agent_alive=unknown
     if [ "$kind" != secondmate ]; then
       crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
       current_pid=$!
     fi
     if [ "$kind" = secondmate ] && [[ "$backend" != tmux && "$backend" != herdr && "$backend" != zellij ]]; then
       agent_alive=unknown
-    elif [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+    elif { [ "$backend" != herdr ] || [ "$kind" = secondmate ]; } \
+      && [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
       && snapshot_task_generation_is_current "$meta" "$id"; then
       if [ "$kind" = secondmate ]; then
         agent_alive=unknown
@@ -928,10 +940,9 @@ task_json_one() {  # <captured-meta>
     return 1
   }
   case "$herdr_endpoint" in
-    dead) endpoint_exists=true; agent_alive=dead ;;
     missing) endpoint_exists=false; agent_alive=dead ;;
     present) endpoint_exists=true; agent_alive=unknown ;;
-    unverified) endpoint_exists=null; agent_alive=unknown ;;
+    unreadable|replaced) endpoint_exists=null; agent_alive=unknown ;;
   esac
   [ -f "$report_path" ] && report_present=1 || report_present=0
   meta_json=$(path_present_json "$original_meta" "$meta")
