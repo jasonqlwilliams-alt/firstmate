@@ -1917,6 +1917,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
      (.omitted[] | select(.surface == $surface) | .count)] | max;
   def inventory_count($gap; $rows):
     if $gap > 0 then null else ($rows | length) end;
+  def decision_history_unavailable:
+    any(.omitted[] | objects; .surface == "decisions_open" and .count == null);
   def withhold_inventory($surfaces):
     .omitted |= map(select(.surface as $surface | $surfaces | index($surface) == null))
     | reduce $surfaces[] as $surface
@@ -1930,7 +1932,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
                              lines:0,bytes:0,event_note_seen:false,contradiction:false};
   def retain_durable_inventory($backlog_readable):
-    any(.omitted[]; .surface == "decisions_open" and .count == null) as $decisions_unavailable
+    decision_history_unavailable as $decisions_unavailable
     | (inventory_gap("decisions_open")
        + ([.decisions_open[] | select(.source == "backlog" and .verb == "captain-hold")] | length)) as $decisions_total
     | (inventory_gap("holds") + ([.holds[] | select(.source == "backlog")] | length)) as $holds_total
@@ -2193,7 +2195,9 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
          terminal_evidence:$terminal,contradiction:false}
-        | if $remote then . else withhold_all_inventory end' >> "$records_file" || return 1
+        | if ($remote | not) then withhold_all_inventory
+          elif $summary_sampled and ($summary | decision_history_unavailable) then withhold_inventory(["decisions_open"])
+          else . end' >> "$records_file" || return 1
     fi
   done <<EOF
 $rows

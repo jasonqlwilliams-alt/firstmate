@@ -308,8 +308,23 @@ read_local_mate() {
 mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/mate-action-process" read_local_mate action)
 assert_contains "$mate_state" 'state: unknown · source: none' "the local mate action verdict remains unknown"
 [ ! -e "$TMP_ROOT/mate-action-process" ] || fail "the local mate action read inspected foreground processes"
-mate_state=$(FM_TEST_MATE_PS_MARK="$TMP_ROOT/mate-report-process" read_local_mate)
+no_status_capture_bin="$TMP_ROOT/no-status-capture-bin"
+mkdir "$no_status_capture_bin"
+real_status_perl=$(command -v perl)
+cat > "$no_status_capture_bin/perl" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -ge 2 ] && [ "${*: -2:1}" = "$FM_TEST_REFUSE_STATUS_SOURCE" ]; then
+  if [ -n "${FM_TEST_STATUS_CAPTURE_MARK:-}" ]; then : > "$FM_TEST_STATUS_CAPTURE_MARK"; fi
+  exit 127
+fi
+exec "$FM_TEST_REAL_STATUS_PERL" "$@"
+SH
+chmod +x "$no_status_capture_bin/perl"
+mate_state=$(PATH="$no_status_capture_bin:$PATH" FM_TEST_MATE_PS_MARK="$TMP_ROOT/mate-report-process" \
+  FM_TEST_REFUSE_STATUS_SOURCE="$LOCAL_PARENT/state/local-mate.status" FM_TEST_REAL_STATUS_PERL="$real_status_perl" \
+  FM_TEST_STATUS_CAPTURE_MARK="$TMP_ROOT/mate-report-status-capture" read_local_mate)
 [ -e "$TMP_ROOT/mate-report-process" ] || fail "the local mate report omitted its foreground process read"
+[ ! -e "$TMP_ROOT/mate-report-status-capture" ] || fail "the local mate report tried to capture status history"
 assert_contains "$mate_state" 'state: unknown · source: none · no current-state source available' \
   "direct read keeps an unbound receipt and a historical working event out of current state"
 local_parent_snapshot() {
@@ -319,6 +334,7 @@ local_parent_snapshot() {
 }
 local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .endpoint.agent_alive == "alive"
+      and .paths.status_log.last_event.raw == "working [key=fixture]: child work started"
       and .current_state.state == "unknown" and .current_state.source == "none")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .provenance.selected != "structured-home")
@@ -509,10 +525,20 @@ for diagnostic in '"unstructured current backlog row"' '42'; do
     and any(.landed[]; .id == "landed-before-launch"))
   ' >/dev/null || fail "an invalid historical backlog supplied actionable inventory or lost landed history"
 done
+jq '.counts.decisions_open = null
+  | .omitted += [{surface:"decisions_open",count:null}]' \
+  "$LOCAL_MATE/state/home-summary.json" > "$TMP_ROOT/local-ledger-unavailable-decisions.json"
+mv "$TMP_ROOT/local-ledger-unavailable-decisions.json" "$LOCAL_MATE/state/home-summary.json"
+local_parent_snapshot | jq -e '
+  any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+    and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
+    and any(.landed[]; .id == "landed-before-launch"))
+' >/dev/null || fail "an invalid historical ledger lost the decision-history omission or landed history"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$TMP_ROOT/before-invalid-reason.meta"
 local_parent_snapshot | jq -e '
   any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-    and .current.reason == "structured home state invalid: unknown reason" and .queued == [])
+    and .current.reason == "structured home state invalid: unknown reason" and .queued == []
+    and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null}))
 ' >/dev/null || fail "a malformed ordinary ledger diagnostic aborted its fallback"
 mv "$TMP_ROOT/before-invalid-reason.meta" "$LOCAL_PARENT/state/local-mate.meta"
 
@@ -1491,17 +1517,6 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --js
     any(.tasks[]; .id == "ledger-task" and .paths.status_log.present == false and .paths.status_log.available == true)
   ' >/dev/null || fail "Fleet reported an absent status log as a failed capture"
 
-no_status_capture_bin="$TMP_ROOT/no-status-capture-bin"
-mkdir "$no_status_capture_bin"
-real_status_perl=$(command -v perl)
-cat > "$no_status_capture_bin/perl" <<'SH'
-#!/usr/bin/env bash
-if [ "$#" -ge 2 ] && [ "${*: -2:1}" = "$FM_TEST_REFUSE_STATUS_SOURCE" ]; then
-  exit 127
-fi
-exec "$FM_TEST_REAL_STATUS_PERL" "$@"
-SH
-chmod +x "$no_status_capture_bin/perl"
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=pipeline]: daemon is not running' > "$rendered_home/state/ledger-task.status"
 PATH="$no_status_capture_bin:$PATH" FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 \
@@ -2436,6 +2451,29 @@ for expected_source in remote-ledger remote-ledger-cache; do
   if [ "$expected_source" = remote-ledger ]; then rm "$remote_summary"; fi
 done
 pass "a complete remote route retains collection and cache eligibility"
+
+jq -e 'select(.valid) | .home = "/remote/home"
+  | .valid = false | .state = "unknown"
+  | .invalidity = {kind:"unstructured_current",ids:[]} | .reason = "unstructured current backlog row"
+  | .counts.decisions_open = null | .omitted += [{surface:"decisions_open",count:null}]' \
+  "$TMP_ROOT/idle-home-ledger.json" > "$remote_summary" || fail "could not prepare an invalid remote ledger fixture"
+for expected_source in remote-ledger remote-ledger-cache; do
+  PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
+    FM_SSH_BIN="$TMP_ROOT/sshbin/ledger-ssh" FM_TEST_REMOTE_SUMMARY="$remote_summary" \
+    FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$SNAPSHOT" --json | jq -e '
+      any(.secondmate_current.records[]; .id == "rsm" and .remote and .current.state == "unknown"
+        and .reconcile_inventory.kind == "unstructured_current" and .decisions_open == []
+        and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null}))
+    ' >/dev/null || fail "Fleet lost the invalid ledger decision-history omission from $expected_source"
+  PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
+    FM_SSH_BIN="$TMP_ROOT/sshbin/ledger-ssh" FM_TEST_REMOTE_SUMMARY="$remote_summary" \
+    FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+    "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+      any(.secondmates[]; .id == "rsm" and .state == "unknown")
+      and any(.omitted[]; .surface == "secondmate rsm decisions_open inventory unavailable")
+    ' >/dev/null || fail "Bearings lost the invalid ledger decision-history omission from $expected_source"
+  if [ "$expected_source" = remote-ledger ]; then unlink "$remote_summary"; fi
+done
 
 # The watcher's beacon is what the rest of supervision reads as proof it is
 # alive. Publication is side-band, so no matter how long it takes, the beacon

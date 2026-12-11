@@ -177,7 +177,8 @@ fi
 if [ "$STATE_PURPOSE" != action ] && [ -z "${FM_CREW_STATE_STATUS_OVERRIDE:-}" ]; then
   STATUS_SOURCE=$LOG
   LOG=
-  if [ ! -L "$STATUS_SOURCE" ] && [ -f "$STATUS_SOURCE" ] \
+  if { [ "$KIND" != secondmate ] || [ -n "$REMOTE_HOST" ]; } \
+    && [ ! -L "$STATUS_SOURCE" ] && [ -f "$STATUS_SOURCE" ] \
     && STATUS_CAPTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-crew-status.XXXXXX" 2>/dev/null); then
     trap 'rm -f -- "$STATUS_CAPTURE_DIR/status"; rmdir "$STATUS_CAPTURE_DIR"' EXIT
     if status_capture_file "$STATUS_SOURCE" "$STATUS_CAPTURE_DIR/status"; then
