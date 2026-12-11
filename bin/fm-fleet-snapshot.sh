@@ -1922,8 +1922,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
      (.omitted[] | select(.surface == $surface) | .count)] | max;
   def inventory_count($gap; $rows):
     if $gap > 0 then null else ($rows | length) end;
-  def decision_history_unavailable:
-    any(.omitted[] | objects; .surface == "decisions_open" and .count == null);
+  def inventory_unavailable($surface):
+    any(.omitted[] | objects; .surface == $surface and .count == null);
   def withhold_inventory($surfaces):
     reduce $surfaces[] as $surface (.; .[$surface] = [])
     | mark_inventory_unavailable($surfaces);
@@ -1936,7 +1936,11 @@ FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
     | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
                              lines:0,bytes:0,event_note_seen:false,contradiction:false};
   def retain_durable_inventory($backlog_readable):
-    decision_history_unavailable as $decisions_unavailable
+    inventory_unavailable("decisions_open") as $decisions_unavailable
+    | ((.provenance.parent_event_role != "fallback-only-not-current")
+       and (.counts.active_children != 0 or (.active_children | length) > 0)) as $may_hide_held_rows
+    | ([ ("queued", "holds") as $surface
+         | select($may_hide_held_rows or inventory_unavailable($surface)) | $surface ]) as $unavailable
     | (inventory_gap("decisions_open") + (.decisions_open | length)) as $decisions_total
     | (inventory_gap("holds") + (.holds | length)) as $holds_total
     | (inventory_gap("queued") + (.queued | length)) as $queued_total
@@ -1962,6 +1966,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
         + [if $decisions_unavailable then {surface:"decisions_open",count:null}
            elif $decisions_gap > 0 then {surface:"decisions_open",count:$decisions_gap} else empty end])
     | withhold_inventory(["active_children","endpoints"])
+    | mark_inventory_unavailable($unavailable)
     | disclose_backlog_gaps(.invalidity.kind)
     | discard_current_evidence
     | .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
@@ -2200,7 +2205,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
          terminal_evidence:$terminal,contradiction:false}
         | if ($remote | not) then withhold_all_inventory
-          elif $summary_sampled and ($summary | decision_history_unavailable) then withhold_inventory(["decisions_open"])
+          elif $summary_sampled and ($summary | inventory_unavailable("decisions_open")) then withhold_inventory(["decisions_open"])
           else . end
         | if $remote and .reconcile_inventory.kind == "unstructured_current" then mark_inventory_unavailable(["landed"])
           else . end

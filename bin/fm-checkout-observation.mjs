@@ -28,6 +28,7 @@ async function readStamp(path) {
 
 function watchWitness(witness, sample) {
   const directories = new Map();
+  const exactParents = new Set(witness.map(([entry]) => dirname(entry)));
   for (const [entry] of witness) {
     for (let path = entry, parent; (parent = dirname(path)) !== path; path = parent) {
       if (!directories.has(parent)) directories.set(parent, new Set());
@@ -45,6 +46,7 @@ function watchWitness(witness, sample) {
       watcher.on("error", () => { sample.invalid = true; });
       sample.watchers.push(watcher);
     } catch (error) {
+      if (error.code === "EACCES" && !exactParents.has(directory)) continue;
       if (error.code !== "ENOENT") throw error;
     }
   }

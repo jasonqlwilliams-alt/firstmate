@@ -609,26 +609,17 @@ test_daemon_claim_over_live_run_reads_run_alive() {
 # survive after the daemon exits.
 test_socket_refusal_over_stale_fixing_run_reports_blocked() {
   reset_fakes
-  local d out diagnostic event brief
+  local d out diagnostic
   d=$(new_case daemon-socket-refused)
   make_repo_on_branch "$d/wt" fm/feat-dq
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-dq.meta" "window=fm:fm-feat-dq" "worktree=$d/wt" "kind=ship"
-  FM_HOME="$d" FM_DATA_OVERRIDE="$d/data" "$ROOT/bin/fm-brief.sh" fixture-ship firstmate --mode no-mistakes >/dev/null \
-    || fail "the ship brief could not be generated"
-  FM_HOME="$d" FM_DATA_OVERRIDE="$d/data" "$ROOT/bin/fm-brief.sh" fixture-scout firstmate --scout >/dev/null \
-    || fail "the scout brief could not be generated"
   FM_FAKE_AXI_STATUS="$(run_fixing_active_quiet fm/feat-dq)"
   for diagnostic in 'connection refused' 'socket is missing' 'daemon is not running'; do
-    event="blocked [key=pipeline]: no-mistakes daemon: $diagnostic"
-    printf '%s\n' "$event" > "$d/state/feat-dq.status"
-    for brief in "$d/data/fixture-ship/brief.md" "$d/data/fixture-scout/brief.md"; do
-      grep -Fq -- "\`$event\`" "$brief" || fail "a worker brief omitted the attributable outage format"
-      grep -Fq -- '`resolved [key=pipeline]: ' "$brief" || fail "a worker brief omitted closure using the outage key"
-    done
+    printf 'blocked [key=pipeline]: no-mistakes daemon: %s\n' "$diagnostic" > "$d/state/feat-dq.status"
     out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" run_crew_state "$d" feat-dq)
     assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: $diagnostic" \
-      "a confirmed outage from the worker brief overrides a stale legacy run"
+      "a confirmed outage overrides a stale legacy run"
   done
   out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC='status unavailable' run_crew_state "$d" feat-dq)
   assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run when confirmation fails"

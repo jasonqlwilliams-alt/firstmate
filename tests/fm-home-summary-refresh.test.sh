@@ -285,8 +285,27 @@ wait_for_ledger_generation() {  # <generated> [tenths]
   return 1
 }
 
+cat > "$TMP_ROOT/ancestor-watch-permissions.cjs" <<'JS'
+const fs = require("node:fs");
+const watch = fs.watch;
+fs.watch = (directory, ...args) => {
+  if (directory === process.env.FM_TEST_UNLISTABLE_ANCESTOR) {
+    throw Object.assign(new Error("fixture ancestor is searchable only"), { code: "EACCES" });
+  }
+  return watch(directory, ...args);
+};
+require("node:module").syncBuiltinESMExports();
+JS
 tmux_worker_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
-FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_writer "$NOW_ONE" "$EPOCH_ONE" \
+cp "$HOME_DIR/data/backlog.md" "$TMP_ROOT/worker-unheld.backlog"
+awk '/^## In flight$/ {
+  print
+  getline
+  print $0 " (hold: waiting on deployment) (hold-kind: external)"
+  next
+} 1' "$TMP_ROOT/worker-unheld.backlog" > "$HOME_DIR/data/backlog.md"
+NODE_OPTIONS="--require=$TMP_ROOT/ancestor-watch-permissions.cjs" FM_TEST_UNLISTABLE_ANCESTOR="$TMP_ROOT" \
+  FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_writer "$NOW_ONE" "$EPOCH_ONE" \
   || fail "initial home-summary publication failed"
 jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   .schema == "fm-secondmate-home-summary.v1"
@@ -296,11 +315,13 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   and .valid == true and .reason == null and .invalidity == {kind:null,ids:[]}
   and .counts.decisions_open == 0 and all(.omitted[]; .surface != "decisions_open")
   and .state == "active_child_work"
+  and .queued == [] and .holds == [] and .counts.queued == 0 and .counts.holds == 0
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
     and .doing == "validating (running)")
   and any(.endpoints[]; .id == "ledger-task" and .state == "working" and .endpoint.exists == true)
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
-  || fail "the writer did not publish a valid ledger for the reachable worker with an attributed run"
+  || fail "the writer lost the attributed worker or exposed its in-flight hold as queued"
+mv "$TMP_ROOT/worker-unheld.backlog" "$HOME_DIR/data/backlog.md"
 cp "$HOME_DIR/state/home-summary.json" "$TMP_ROOT/verified-worker-summary.json"
 mv "$HOME_DIR/data/backlog.md" "$TMP_ROOT/worker-backlog.md"
 printf 'needs-decision [key=independent]: confirm the deployment window\n' > "$HOME_DIR/state/ledger-task.status"
@@ -534,6 +555,12 @@ local_parent_snapshot | jq -e '
     and .provenance.summary_source == "local-ledger" and .reconcile_inventory == null
     and .active_children == [] and .endpoints == []
     and .counts.active_children == null and .counts.endpoints == null
+    and .counts.queued == null and .counts.holds == null
+    and any(.omitted[]; . == {surface:"queued",count:null})
+    and any(.omitted[]; . == {surface:"holds",count:null})
+    and ([.queued[].id] | sort) == ["mate-hold","mate-queued"]
+    and [.holds[].id] == ["mate-hold"]
+    and any(.decisions_open[]; .id == "mate-hold" and .key == "mate-hold")
     and [.omitted[] | select(.surface == "active_children" or .surface == "endpoints")]
       == [{surface:"active_children",count:null},{surface:"endpoints",count:null}])
 ' >/dev/null || fail "fleet gave withheld live inventories a definitive count"
@@ -544,7 +571,8 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_M
   and any(.omitted[]; .surface == "secondmate local-mate endpoints inventory unavailable")
   and any(.omitted[]; .surface == "secondmate local-mate decisions_open inventory incomplete"
     and .reveal == "inspect the publishing home decision history and ledger bounds")
-  and any(.omitted[]; .surface == "secondmate local-mate holds inventory incomplete")
+  and any(.omitted[]; .surface == "secondmate local-mate holds inventory unavailable")
+  and any(.omitted[]; .surface == "secondmate local-mate queued inventory unavailable")
   and all(.omitted[]; .surface != "secondmate local-mate active children omitted by snapshot bound: 2")
 ' >/dev/null || fail "Bearings treated withheld inventory as a snapshot cap"
 
@@ -2853,17 +2881,6 @@ pass "large backlog snapshots and home-summary publication stay within exec limi
 
 atomic_home="$TMP_ROOT/atomic-home"
 mkdir -p "$atomic_home/data"
-cat > "$TMP_ROOT/ancestor-watch-permissions.cjs" <<'JS'
-const fs = require("node:fs");
-const watch = fs.watch;
-fs.watch = (directory, ...args) => {
-  if (directory === process.env.FM_TEST_UNLISTABLE_ANCESTOR) {
-    throw Object.assign(new Error("fixture ancestor is searchable only"), { code: "EACCES" });
-  }
-  return watch(directory, ...args);
-};
-require("node:module").syncBuiltinESMExports();
-JS
 for projection in fleet writer; do
   atomic_read="$TMP_ROOT/atomic-$projection"
   printf '%s\n' '## In flight' '' '## Queued' \
