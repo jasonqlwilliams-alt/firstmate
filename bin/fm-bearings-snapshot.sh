@@ -514,12 +514,10 @@ MODEL=$(printf '%s' "$SNAP" | jq \
           age_seconds:.freshness.age_seconds,contradiction:(.contradiction // false),
           reason:(.current.reason // "-")} ]) as $secondmates_all
   | (if $all_secondmates == 1 then $secondmates_all else $secondmates_all[:$secondmates_n] end) as $shown_secondmates
-  | (.main_inventory.orphan_in_flight // []) as $orphan_in_flight
   | ([ .tasks[]
        | .id as $id
        | .current_state.detail as $reason
-       | (.kind == null and ($orphan_in_flight | index($id) == null)
-          and all($shown_secondmates[]; .id != $id or .reason != $reason)) as $refused
+       | (.kind == null and all($shown_secondmates[]; .id != $id or .reason != $reason)) as $refused
        | select($refused or .endpoint.exists == false or .endpoint.agent_alive == "dead")
        | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive,
           reason:(if $refused then $reason else null end)} ]

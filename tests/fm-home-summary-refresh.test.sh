@@ -96,7 +96,8 @@ case "${1:-}" in
     esac ;;
   capture-pane)
     if [ -n "${FM_TEST_MATE_CAPTURE_MARK:-}" ]; then touch "$FM_TEST_MATE_CAPTURE_MARK"; fi
-    printf 'fixture pane\n> \n' ;;
+    printf 'fixture pane\n> \n'
+    if [ -n "${FM_TEST_WORKER_FOOTER:-}" ]; then printf '%s\n' "$FM_TEST_WORKER_FOOTER"; fi ;;
 esac
 exit 0
 SH
@@ -152,7 +153,12 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
   case "$1 $2" in
     'axi status')
       printf 'run:\n  id: fixture-run\n  branch: fm/ledger-task\n  status: %s\n  head: "%s"\n' \
-        "${FM_TEST_RUN_STATUS:-running}" "$FM_TEST_ACTIVE_RUN_HEAD" ;;
+        "${FM_TEST_RUN_STATUS:-running}" "$FM_TEST_ACTIVE_RUN_HEAD"
+      if [ -n "${FM_TEST_RUN_PR:-}" ]; then printf '  pr: "%s"\n' "$FM_TEST_RUN_PR"; fi
+      if [ -n "${FM_TEST_RUN_OUTCOME:-}" ]; then printf '  outcome: %s\n' "$FM_TEST_RUN_OUTCOME"; fi
+      if [ "${FM_TEST_RUN_RECENT:-0}" = 1 ]; then
+        printf '  active_steps[1]{step,active_for,last_activity,agent_pid,round}:\n    review,1m,8s,44121,fixing\n'
+      fi ;;
     'daemon status')
       if [ "${FM_TEST_DAEMON_DOWN:-0}" = 1 ]; then
         printf 'daemon is not running\n' >&2
@@ -193,6 +199,7 @@ cat > "$HOME_DIR/data/backlog.md" <<'EOF'
 
 ## Done
 EOF
+busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" ledger-task)
 fm_write_meta "$HOME_DIR/state/ledger-task.meta" \
   "window=fmtest:fm-ledger-task" \
   "worktree=$HOME_DIR/projects/task" \
@@ -200,8 +207,7 @@ fm_write_meta "$HOME_DIR/state/ledger-task.meta" \
   "harness=claude" \
   "kind=ship" \
   "mode=no-mistakes" \
-  "spawn_gen=fm.ledger123456"
-busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" ledger-task)
+  "spawn_gen=fm.ledger123456" "busy_gen=$busy_gen"
 "$ROOT/bin/fm-busy-event.sh" apply "$HOME_DIR/state" ledger-task busy \
   --gen "$busy_gen" --source claude-hook --event user-prompt-submit
 
@@ -818,8 +824,9 @@ local_parent_snapshot | jq -e '
 ' >/dev/null || fail "refused worker metadata covered an in-flight inventory gap"
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
-  "$ROOT/bin/fm-bearings-snapshot.sh" --json --fields endpoints | jq -e '
-    any(.endpoints[]; .id == "refused-worker" and .exists == null and .agent == "unknown")
+  "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+    any(.unhealthy_endpoints[]; .id == "refused-worker" and .exists == null and .agent == "unknown"
+      and .reason == "task metadata is not a regular file")
     and all(.in_flight[]; .id != "refused-worker")
     and any(.gates[]; .id == "(main-inventory)" and .title == "in-flight backlog item has no child metadata")
   ' >/dev/null || fail "Bearings missed the refused worker inventory gap or endpoint diagnostic"
@@ -1357,9 +1364,22 @@ run_rendered_fixture() {
 tmux_worker_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
 for launch in before-relaunch after-relaunch; do
   tmux_busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$rendered_home/state" ledger-task)
+  if [ "$launch" = after-relaunch ]; then
+    "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
+      --gen "$tmux_busy_gen" --source claude-hook --event user-prompt-submit
+    stale_busy_state=$(run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
+    assert_contains "$stale_busy_state" "state: unknown · source: pane · harness state unavailable (unknown gen-mismatch)" \
+      "the replacement hook cannot supply work for the prior metadata generation"
+  fi
   fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" \
     "backend=tmux" "harness=claude" "kind=ship" "project=firstmate" \
     "worktree=$HOME_DIR/projects/task" "spawn_gen=$launch" "busy_gen=$tmux_busy_gen"
+  if [ "$launch" = before-relaunch ]; then
+    run_rendered_fixture "$WRITER" || fail "the writer did not publish during tmux launch"
+    jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+      and .active_children == [] and [.decisions_open[].key] == ["api","access"]' \
+      "$rendered_home/state/home-summary.json" >/dev/null || fail "a matching launch seed supplied current work"
+  fi
 done
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task idle \
   --gen "$tmux_busy_gen" --source claude-hook --event stop
@@ -1377,9 +1397,11 @@ cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-tmux-run-status"
 for old_event in 'done: PR https://github.com/example/fixture/pull/4 checks green' \
   'blocked [key=pipeline]: no-mistakes daemon socket refused connections'; do
   printf '%s\n' "$old_event" >> "$rendered_home/state/ledger-task.status"
-  FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$old_event" '
+  FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_RECENT=1 \
+    run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$old_event" '
     any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
       and .paths.status_log.last_event.raw == $event
+      and (.current_state.detail | contains("not a daemon failure") | not)
       and [.hints.open_decisions[].key] ==
         (if ($event | startswith("blocked")) then ["api","access","pipeline"] else ["api","access"] end))
   ' >/dev/null || fail "a previous tmux event overrode the attributed run or cleared an open key"
@@ -1391,14 +1413,52 @@ run_rendered_fixture "$WRITER" || fail "the writer did not publish the tmux repl
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and [.decisions_open[].key] == ["api","access"]
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .doing == "harness busy (claude-hook)")' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost current tmux hook work or open decisions"
+
+cancelled_worktree="$rendered_home/projects/cancelled"
+mkdir -p "$cancelled_worktree"
+fm_git_init_commit "$cancelled_worktree"
+git -C "$cancelled_worktree" checkout -q -b fm/ledger-task
+previous_pr_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
+fixture_pr=https://github.com/example/fixture/pull/4
+mv "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-cancelled-pr.status"
+printf 'done: PR %s checks green\n' "$fixture_pr" > "$rendered_home/state/ledger-task.status"
+git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m replacement
+cancelled_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
+for registered_head in "$previous_pr_head" "$cancelled_head"; do
+  fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" \
+    "backend=tmux" "harness=claude" "kind=ship" "project=firstmate" \
+    "worktree=$cancelled_worktree" "spawn_gen=cancelled-relaunch" "pr=$fixture_pr" "pr_head=$registered_head"
+  FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_STATUS=cancelled \
+    run_rendered_fixture "$WRITER" || fail "the writer did not publish the newer cancelled run"
+  jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
+    and any(.endpoints[]; .id == "ledger-task" and .state == "failed" and .source == "run-step")' \
+    "$rendered_home/state/home-summary.json" >/dev/null || fail "an older green event exempted a newer cancelled head"
+done
+FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
+  FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish current passed checks"
+jq -e '.valid and .invalidity == {kind:null,ids:[]}
+  and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost passed checks for the matched head and PR"
+mv "$TMP_ROOT/before-cancelled-pr.status" "$rendered_home/state/ledger-task.status"
+"$ROOT/bin/fm-busy-event.sh" retire "$rendered_home/state" ledger-task --gen "$tmux_busy_gen"
+
 for harness in grok rovo; do
-  fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
-    "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=$harness" "kind=ship" \
-    "project=firstmate" "worktree=$HOME_DIR/projects/task"
   case "$harness" in
     grok) busy_footer='Ctrl+c:cancel' ;;
     rovo) busy_footer='Rovo is thinking...' ;;
   esac
+  fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" \
+    "backend=tmux" "harness=$harness" "kind=ship" "project=firstmate" \
+    "worktree=$HOME_DIR/projects/task" "spawn_gen=rendered-relaunch"
+  footer="$busy_footer" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+    any(.tasks[]; .id == "ledger-task" and .endpoint.exists == true
+      and .current_state.state == "unknown" and .current_state.source == "pane"
+      and [.hints.open_decisions[].key] == ["api","access"])
+  ' >/dev/null || fail "a retained tmux footer supplied $harness work"
+  fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
+    "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=$harness" "kind=ship" \
+    "project=firstmate" "worktree=$HOME_DIR/projects/task"
   for footer in '' "$busy_footer"; do
     run_rendered_fixture "$WRITER" \
       || fail "the writer could not publish for a reachable Herdr $harness worker"
@@ -1490,25 +1550,29 @@ active_run_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=package]: waiting for the package' \
   'blocked [key=pipeline]: daemon is not running' > "$rendered_home/state/ledger-task.status"
-FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and (.current_state.detail | contains("not a daemon failure"))
     and .hints.pending_decision and .hints.blocked_event
     and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
       [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"]]
     and .paths.status_log.last_event.raw == "blocked [key=pipeline]: daemon is not running")
 ' >/dev/null || fail "reconciling a historical socket event lost unrelated keys or the source event"
-FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
   FM_TEST_DAEMON_PROBE_MARK="$TMP_ROOT/daemon-confirmation-started" run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish while daemon confirmation stalled"
 [ -e "$TMP_ROOT/daemon-confirmation-started" ] || fail "the fixture did not start supplementary daemon confirmation"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
-  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
+    and (.doing | contains("not a daemon failure") | not))
   and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] ==
     [["release","needs-decision"],["package","blocked"],["pipeline","blocked"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "a stalled daemon probe lost the attributed run or an unresolved decision"
-FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_INCONCLUSIVE=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 FM_TEST_DAEMON_INCONCLUSIVE=1 \
+  run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and (.current_state.detail | contains("not a daemon failure") | not)
     and [.hints.open_decisions[].key] == ["release","package","pipeline"])
 ' >/dev/null || fail "an inconclusive daemon probe hid an unresolved pipeline blocker"
 

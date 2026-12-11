@@ -3188,7 +3188,7 @@ test_current_state_uses_captured_status_observation() {
 EOF
   fm_write_meta "$home/state/captured-status.meta" \
     "window=fixture:captured-status" "worktree=$worktree" "project=firstmate" \
-    "harness=claude" "kind=ship" "mode=no-mistakes" "spawn_gen=stable-generation"
+    "harness=claude" "kind=ship" "mode=no-mistakes"
   printf 'working: captured state\n' > "$home/state/captured-status.status"
   record_claude_state "$home/state" captured-status idle
   cat > "$fakebin/perl" <<'SH'
@@ -3211,8 +3211,8 @@ SH
     || fail "fleet snapshot failed during captured status race"
   printf '%s' "$json" | jq -e '
     .tasks[] | select(.id == "captured-status")
-    | .current_state.state == "unknown"
-      and .current_state.source == "pane"
+    | .current_state.state == "working"
+      and .current_state.source == "status-log"
       and .paths.status_log.last_event.raw == "working: captured state"
       and .hints.pending_decision == false
       and .hints.open_decisions == []

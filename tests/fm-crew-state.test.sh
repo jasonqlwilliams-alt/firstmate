@@ -666,11 +666,13 @@ test_herdr_socket_event_requires_current_daemon_evidence() {
     "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=claude"
   printf 'blocked [key=pipeline]: no-mistakes daemon socket refused connections\n' \
     > "$d/state/feat-herdr-socket.status"
-  FM_FAKE_AXI_STATUS="$(run_fixing_active_quiet fm/feat-herdr-socket)"
+  FM_FAKE_AXI_STATUS="$(run_fixing_active_recent fm/feat-herdr-socket)"
   out=$(run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "a healthy daemon leaves the socket event historical"
+  assert_contains "$out" "not a daemon failure" "confirmed reachability supports the healthy diagnosis"
   out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC='status unavailable' run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "an inconclusive current probe cannot confirm the old socket event"
+  assert_not_contains "$out" "not a daemon failure" "recent activity cannot replace confirmation of daemon reachability"
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: blocked · source: status-log" "confirmed current daemon failure preserves the blocker"
   [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-socket)" = none ] \

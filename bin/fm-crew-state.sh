@@ -294,6 +294,13 @@ pane_readable() {  # <target>
 # owner (bin/fm-busy-lib.sh), as "<busy|idle|unknown> <source>".
 crew_busy_verdict() {  # <target>
   local tail40=''
+  if [ "$REPORT_TRACKED_TMUX" = true ]; then
+    case "$HARNESS" in
+      grok*|rovo*) printf 'unknown tmux-rendered-unbound'; return ;;
+    esac
+    fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "" "$STATE_PURPOSE" "$(meta_value busy_gen)"
+    return
+  fi
   case "$REPORT_HERDR:$HARNESS" in
     false:grok*) tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40='' ;;
   esac
@@ -826,6 +833,7 @@ if [ "$HAVE_RUN" = 1 ]; then
         if [ "$RUN_STATE" = working ]; then
           if [ "$LOG_VERB" = blocked ] \
             && log_claims_pipeline_unreachable "$LOG_LINE" \
+            && { [ "$REPORT_HERDR:$REPORT_TRACKED_TMUX" = false:false ] || [ "$DAEMON_OBSERVATION" = daemon-reachable ]; } \
             && { [ "$RUN_STATUS" = running ] || [ "$RUN_STATUS" = fixing ]; } \
             && nm_run_activity_is_recent; then
             RUN_DETAIL="$RUN_DETAIL${SEP}status-log superseded: run alive, not a daemon failure (steer reattach)"
@@ -940,6 +948,7 @@ fi
 # unverified semantic state remains unknown.
 require_current_endpoint
 BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
+if [ "$REPORT_TRACKED_TMUX:${BUSY_VERDICT%% *}" = true:busy ]; then require_current_endpoint; fi
 case "$REPORT_HERDR:${BUSY_VERDICT%% *}" in
   true:busy|true:idle) emit unknown pane "harness turn evidence is not bound to the current launch" ;;
   *:busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;

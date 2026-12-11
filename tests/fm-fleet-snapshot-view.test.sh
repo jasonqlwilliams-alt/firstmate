@@ -1328,7 +1328,7 @@ SH
   pass "green registered PR and validated pending teardown avoid false mismatches while contradictions remain visible"
 }
 
-test_cancelled_run_with_registered_green_pr_is_not_terminal_in_flight() {
+test_cancelled_run_with_unbound_green_pr_stays_terminal_in_flight() {
   local home fakebin out pr other_pr head branch state read_command
   home=$(make_home cancelled-open-pr)
   fakebin=$(make_fakebin "$home")
@@ -1399,8 +1399,8 @@ SH
       and .tasks[0].pr.source == "meta"' >/dev/null \
     || fail "a cancelled validation must stay a failed run-step: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "a cancelled validation with a recorded green PR must stay in flight: $out"
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
+    || fail "a PR-only green event must not exempt a cancellation: $out"
 
   printf 'blocked: waiting for guidance\n' >> "$state/cancelled.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
@@ -1408,8 +1408,8 @@ SH
     '.tasks[0].current_state.detail == $detail' >/dev/null \
     || fail "a cancelled validation must supersede a blocked event with the exact detail: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "the superseded cancellation detail must stay in flight: $out"
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
+    || fail "the superseded cancellation detail must stay terminal: $out"
 
   sed '/^pr=/d' "$state/cancelled.meta" > "$state/rewrite"
   mv "$state/rewrite" "$state/cancelled.meta"
@@ -1478,8 +1478,8 @@ SH
   : > "$home/forge-reads"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a replacement PR"
-  printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "a closed outcome for a different PR must preserve the exemption: $out"
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
+    || fail "replacing the registered PR must not exempt a cancellation: $out"
 
   TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
     "$ROOT/bin/fm-pr-check.sh" cancelled "$pr" >"$home/register.log" 2>&1 \
@@ -1512,7 +1512,7 @@ RUN
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "a validation failure without cancellation must stay terminal in flight: $out"
   [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a failed validation"
-  pass "a cancelled validation with a recorded green PR awaiting merge is not terminal in flight"
+  pass "a cancelled validation with an unbound green PR event stays terminal in flight"
 }
 
 test_teardown_backlog_change_during_capture_is_resampled() {
@@ -1580,7 +1580,7 @@ SH
 test_teardown_backlog_change_during_capture_is_resampled
 
 test_green_registered_pr_and_teardown_inventory
-test_cancelled_run_with_registered_green_pr_is_not_terminal_in_flight
+test_cancelled_run_with_unbound_green_pr_stays_terminal_in_flight
 
 test_held_children_and_registered_watch_inventory() {
   local home fakebin out state section failures=0
