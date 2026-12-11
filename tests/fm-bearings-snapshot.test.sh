@@ -700,7 +700,8 @@ test_bad_secondmate_homes_never_revive_parent_work() {
   printf '%s' "$canonical" | jq -e '
     any(.secondmate_current.records[]; .id == "malformed"
       and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null
-      and .queued == [] and any(.omitted[]; .surface == "queued" and .count == 1))
+      and .queued == [] and .counts.queued == null
+      and any(.omitted[]; .surface == "queued" and .count == null))
   ' >/dev/null || fail "the backlog diagnostic was lost or turned into a reconciliation request"
   chmod 700 "$unreadable/data"
   printf '%s' "$json" | jq -e '

@@ -1133,6 +1133,19 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-che
 
 # Project one home's canonical structured inventory into the bounded shape a
 # validated parent read needs. It does not collect nested inventory.
+FM_BACKLOG_INVENTORY_JQ_DEFS='
+  def mark_inventory_unavailable($surfaces):
+    .omitted |= map(select(.surface as $surface | $surfaces | index($surface) == null))
+    | reduce $surfaces[] as $surface
+        (.; .counts[$surface] = null | .omitted += [{surface:$surface,count:null}]);
+  def disclose_backlog_gaps($kind):
+    if $kind == "missing_backlog" then
+      mark_inventory_unavailable(["active_children","decisions_open","holds","queued","landed"])
+    elif $kind == "unstructured_current" then
+      mark_inventory_unavailable(["active_children","decisions_open","holds","queued"])
+    else . end;
+'
+
 secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json>
   jq -n \
     --arg generated "$SNAPSHOT_NOW" \
@@ -1145,7 +1158,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
     --argjson checks "$3" \
-    --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS"'
+    --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS$FM_BACKLOG_INVENTORY_JQ_DEFS"'
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
       | any($backlog.records[]?; .structured and .state != "done" and .id == $id
@@ -1347,7 +1360,8 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
           (if ($tasks | length) > $child_n then {surface:"endpoints",count:(($tasks | length) - $child_n)} else empty end),
           (if $landed_n > 0 and ($landed_all | length) > $landed_n then {surface:"landed",count:(($landed_all | length) - $landed_n)} else empty end)
         ]
-      }'
+      }
+    | disclose_backlog_gaps($invalidity.kind)'
 }
 
 # Current registered-secondmate aggregation.
@@ -1884,7 +1898,7 @@ parent_evidence_reconciliation_json() {  # <summary-json-file> <activities-json>
        inconclusive:any(($activity_results + $decision_results)[]; .verdict == "inconclusive")}'
 }
 
-FM_SECONDMATE_DURABLE_JQ_DEFS='
+FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
   def inventory_gap($surface):
     [0, ((.counts[$surface] // 0) - (.[$surface] | length)),
      (.omitted[] | select(.surface == $surface) | .count)] | max;
@@ -1893,11 +1907,11 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
   def decision_history_unavailable:
     any(.omitted[] | objects; .surface == "decisions_open" and .count == null);
   def withhold_inventory($surfaces):
-    .omitted |= map(select(.surface as $surface | $surfaces | index($surface) == null))
-    | reduce $surfaces[] as $surface
-        (.; .[$surface] = [] | .counts[$surface] = null | .omitted += [{surface:$surface,count:null}]);
-  def withhold_all_inventory:
-    withhold_inventory(["active_children","endpoints","decisions_open","holds","queued","landed"]);
+    reduce $surfaces[] as $surface (.; .[$surface] = [])
+    | mark_inventory_unavailable($surfaces);
+  def withhold_unavailable_inventory($retain_landed):
+    withhold_inventory(["active_children","endpoints","decisions_open","holds","queued"]
+      + (if $retain_landed then [] else ["landed"] end));
   def discard_current_evidence:
     .current.reason as $reason
     | .current.state = "unknown" | .reconcile_inventory = null | .contradiction = false
@@ -1932,6 +1946,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
         + [if $decisions_unavailable then {surface:"decisions_open",count:null}
            elif $decisions_gap > 0 then {surface:"decisions_open",count:$decisions_gap} else empty end])
     | withhold_inventory(["active_children","endpoints"])
+    | disclose_backlog_gaps(.invalidity.kind)
     | discard_current_evidence
     | .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
     | .freshness.status = "stale";
@@ -2156,7 +2171,7 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         --arg provenance "$provenance" --arg freshness "$freshness" --arg event_raw "$event_raw" --arg event_note "$event_note" \
         --argjson registered "$registered" --argjson event_age "$event_age" --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" \
-        --argjson summary_sampled "$summary_sampled" "$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
+        --argjson summary_sampled "$summary_sampled" "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
         ($summary[0]) as $summary
         |
         {id:$id,home:($home | if . == "" then null else . end),host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
@@ -2168,9 +2183,16 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
          terminal_evidence:$terminal,contradiction:false}
-        | if ($remote | not) then withhold_all_inventory
+        | if ($remote | not) then withhold_unavailable_inventory(false)
           elif $summary_sampled and ($summary | decision_history_unavailable) then withhold_inventory(["decisions_open"])
-          else . end' >> "$records_file" || return 1
+          else . end
+        | if .reconcile_inventory.kind == "unstructured_current" then
+            if ($summary | durable_inventory_valid) then
+              .landed = $summary.landed | .counts.landed = $summary.counts.landed
+              | .omitted |= (map(select(.surface != "landed")) + [$summary.omitted[] | select(.surface == "landed")])
+            else mark_inventory_unavailable(["landed"]) end
+          else . end
+        | disclose_backlog_gaps(.reconcile_inventory.kind)' >> "$records_file" || return 1
     fi
   done <<EOF
 $rows
@@ -2229,7 +2251,8 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
             | . + {invalidity:null,omitted:[]}
           else . end
         | if .provenance.summary_source == "local-ledger" then retain_durable_inventory(true)
-          else withhold_all_inventory | discard_current_evidence end
+          else withhold_unavailable_inventory(.reconcile_inventory.kind == "unstructured_current")
+               | discard_current_evidence end
         | .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
                            open_decisions:[],activity_scan:$no_activities}
         | if .provenance.selected == "parent-event-fallback" then
@@ -2245,11 +2268,11 @@ secondmate_landed_from_current_json() {  # <secondmate-current-json-file> <outpu
     ($current[0]) as $current
     |
     {records:[ $current.records[]
-      | select(.provenance.selected == "structured-home") as $mate
+      | . as $mate
       | $mate.landed[]
       | . + {home:$mate.home,home_id:$mate.id,remote:$mate.remote}],
      truncated:[ $current.records[]
-       | select(.provenance.selected == "structured-home" and (.counts.landed > (.landed | length)))
+       | select(.counts.landed > (.landed | length))
        | .home],
      unreadable:[ $current.records[]
        | select(.current.state == "unknown" and .provenance.selected != "structured-home")

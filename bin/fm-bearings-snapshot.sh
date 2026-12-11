@@ -686,7 +686,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (($snap.secondmate_current.records // [])[] as $m
          | $m.omitted[]? as $gap
          | if $gap.count == null and ($gap.surface == "active_children" or $gap.surface == "endpoints" or $gap.surface == "decisions_open"
-                or ($m.remote == false and ($gap.surface == "holds"
+                or (($m.remote == false or $m.reconcile_inventory.kind == "missing_backlog"
+                      or $m.reconcile_inventory.kind == "unstructured_current") and ($gap.surface == "holds"
                     or $gap.surface == "queued" or $gap.surface == "landed"))) then
              {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory unavailable"),
               reveal:"inspect the secondmate launch and home ledger"}

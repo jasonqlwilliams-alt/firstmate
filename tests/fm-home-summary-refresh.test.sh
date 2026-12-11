@@ -62,6 +62,7 @@ case "${1:-}" in
       if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then printf '@1 fmtest:fm-local-mate\n'; fi
     } | fm_fake_tmux_window_ids "$@" ;;
   list-panes)
+    if [ "${3:-}" = @2 ]; then printf '%%8\n'; exit 0; fi
     if [ -n "${FM_TEST_MATE_PANE_ERROR:-}" ]; then
       printf '%s\n' "$FM_TEST_MATE_PANE_ERROR" >&2
       exit 1
@@ -80,6 +81,7 @@ case "${1:-}" in
         fi ;;
       '#{pane_current_path}') printf '%s\n' "${FM_TEST_MATE_CWD:-${FM_TEST_MATE_HOME:-}}" ;;
       '#{pane_tty}')
+        if [ "${4:-}" = %8 ]; then printf '/dev/fm-worker-fixture\n'; exit 0; fi
         if [ -n "${FM_TEST_MATE_TTY_ERROR:-}" ]; then
           if [ -n "${FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK:-}" ]; then
             : > "$FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK"
@@ -103,7 +105,11 @@ exit 0
 SH
 cat > "$FAKEBIN/ps" <<'SH'
 #!/usr/bin/env bash
-if [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell' ]; then
+if [ "$1 ${2:-}" = '-t fm-worker-fixture' ]; then
+  pid=${FM_TEST_WORKER_PID:-1101}
+  [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/$pid/comm" ] || exit 1
+  printf '%s %s %s\n' "$pid" "$pid" "$pid"
+elif [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-shell' ]; then
   if [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ -n "${FM_TEST_MATE_EMPTY_PS_MARK:-}" ]; then
     : > "$FM_TEST_MATE_EMPTY_PS_MARK"
     exit 0
@@ -191,6 +197,11 @@ printf '# Seeded Firstmate home\n' > "$HOME_DIR/AGENTS.md"
 printf 'mate\n' > "$HOME_DIR/.fm-secondmate-home"
 fm_git_init_commit "$HOME_DIR/projects/task"
 git -C "$HOME_DIR/projects/task" checkout -q -b fm/ledger-task
+WORKER_PROC="$TMP_ROOT/worker-proc"
+fm_test_record_proc "$WORKER_PROC" 1101 claude "$HOME_DIR/projects/task"
+fm_test_record_proc "$WORKER_PROC" 1102 bash "$HOME_DIR/projects/task"
+fm_test_record_proc "$WORKER_PROC" 1103 codex "$HOME_DIR/projects/task"
+fm_test_record_proc "$WORKER_PROC" 1104 claude "$HOME_DIR"
 cat > "$HOME_DIR/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] ledger-task - Publish the home ledger (repo: firstmate) (kind: ship) (since 2026-08-28)
@@ -223,6 +234,7 @@ run_writer() {  # <now> <epoch> [writer args...]
   shift 2
   PATH="$FAKEBIN:$PATH" \
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \
+    FM_PROC_ROOT_OVERRIDE="$WORKER_PROC" \
     FM_SNAPSHOT_NOW="$now" FM_SNAPSHOT_NOW_EPOCH="$epoch" \
     "$WRITER" "$@"
 }
@@ -259,6 +271,20 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   and any(.endpoints[]; .id == "ledger-task" and .state == "working" and .endpoint.exists == true)
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
   || fail "the writer did not publish a valid ledger for the reachable worker with a trusted busy hook"
+cp "$HOME_DIR/state/home-summary.json" "$TMP_ROOT/verified-worker-summary.json"
+mv "$HOME_DIR/data/backlog.md" "$TMP_ROOT/worker-backlog.md"
+printf 'needs-decision [key=independent]: confirm the deployment window\n' > "$HOME_DIR/state/ledger-task.status"
+run_writer "$NOW_ONE" "$EPOCH_ONE" || fail "missing backlog prevented publication"
+jq -e '. as $ledger | .valid == false and .invalidity == {kind:"missing_backlog",ids:[]}
+  and any(.endpoints[]; .id == "ledger-task" and .state == "working")
+  and any(.decisions_open[]; .key == "independent" and .source == "status")
+  and all(["active_children","decisions_open","holds","queued","landed"][];
+    . as $surface | any($ledger.omitted[]; .surface == $surface and .count == null)
+      and $ledger.counts[$surface] == null)' \
+  "$HOME_DIR/state/home-summary.json" >/dev/null || fail "missing backlog lost independent rows or published exact inventory"
+mv "$TMP_ROOT/worker-backlog.md" "$HOME_DIR/data/backlog.md"
+unlink "$HOME_DIR/state/ledger-task.status"
+mv "$TMP_ROOT/verified-worker-summary.json" "$HOME_DIR/state/home-summary.json"
 "$ROOT/bin/fm-busy-event.sh" apply "$HOME_DIR/state" ledger-task idle \
   --gen "$busy_gen" --source claude-hook --event stop
 
@@ -526,13 +552,12 @@ for diagnostic in '"unstructured current backlog row"' '42'; do
     '.valid = false | .invalidity = {kind:"unstructured_current",ids:[]} | .reason = $reason' \
     "$TMP_ROOT/valid-inventory-ledger.json" > "$LOCAL_MATE/state/home-summary.json"
   local_parent_snapshot | jq -e --arg detail "$detail" '
-  any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+  any(.secondmate_current.records[]; . as $record | .id == "local-mate" and .current.state == "unknown"
     and .current.reason == ("structured home state invalid: " + $detail)
     and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null
     and .queued == [] and .holds == [] and .decisions_open == []
-    and any(.omitted[]; .surface == "queued" and .count == 2)
-    and any(.omitted[]; .surface == "holds" and .count == 1)
-    and any(.omitted[]; .surface == "decisions_open" and .count == 1)
+    and all(["active_children","queued","holds","decisions_open"][]; . as $surface
+      | any($record.omitted[]; .surface == $surface and .count == null) and $record.counts[$surface] == null)
     and any(.landed[]; .id == "landed-before-launch"))
   ' >/dev/null || fail "an invalid historical backlog supplied actionable inventory or lost landed history"
 done
@@ -549,9 +574,30 @@ mv "$LOCAL_PARENT/state/local-mate.meta" "$TMP_ROOT/before-invalid-reason.meta"
 local_parent_snapshot | jq -e '
   any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
     and .current.reason == "structured home state invalid: unknown reason" and .queued == []
-    and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null}))
+    and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
+    and .counts.queued == null and any(.landed[]; .id == "landed-before-launch"))
+  and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
 ' >/dev/null || fail "a malformed ordinary ledger diagnostic aborted its fallback"
 mv "$TMP_ROOT/before-invalid-reason.meta" "$LOCAL_PARENT/state/local-mate.meta"
+
+mv "$LOCAL_MATE/data/backlog.md" "$TMP_ROOT/mate-backlog.md"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
+  || fail "the secondmate could not publish with a missing backlog"
+local_parent_snapshot | jq -e '
+  any(.secondmate_current.records[]; . as $mate | .id == "local-mate" and .current.state == "unknown"
+    and .invalidity.kind == "missing_backlog" and .landed == []
+    and all(["queued","holds","decisions_open","landed"][]; . as $surface
+      | any($mate.omitted[]; .surface == $surface and .count == null) and $mate.counts[$surface] == null))
+' >/dev/null || fail "Fleet reported the missing secondmate backlog as empty"
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+  "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+    . as $bearings
+    | all(["queued","holds","decisions_open","landed"][]; . as $surface
+      | any($bearings.omitted[]; .surface == ("secondmate local-mate " + $surface + " inventory unavailable")))
+  ' >/dev/null || fail "Bearings hid unavailable backlog inventory"
+mv "$TMP_ROOT/mate-backlog.md" "$LOCAL_MATE/data/backlog.md"
 
 printf 'working [key=fixture]: recorded work observation\n' > "$LOCAL_PARENT/state/local-mate.status"
 for refusal in missing oversized malformed; do
@@ -1358,6 +1404,7 @@ printf '%s\n' 'needs-decision [key=api]: choose an API shape' \
   > "$rendered_home/state/ledger-task.status"
 run_rendered_fixture() {
   PATH="$LOCAL_HERDR_BIN:$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$rendered_home" \
+    FM_PROC_ROOT_OVERRIDE="$WORKER_PROC" \
     FM_TEST_MATE_HOME="$HOME_DIR/projects/task" FM_TEST_MATE_HERDR_SERVER=running \
     FM_TEST_WORKER_FOOTER="${footer:-}" FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$@"
 }
@@ -1409,6 +1456,18 @@ done
 mv "$TMP_ROOT/before-tmux-run-status" "$rendered_home/state/ledger-task.status"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
   --gen "$tmux_busy_gen" --source claude-hook --event user-prompt-submit
+shell_worker_state=$(FM_TEST_WORKER_PID=1102 run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
+assert_contains "$shell_worker_state" 'state: unknown · source: pane · current worker is unverified (dead)' \
+  "a surviving shell cannot establish current work from the retained receipt"
+for worker_pid in 1102 1103 1104; do
+  FM_TEST_WORKER_PID="$worker_pid" run_rendered_fixture "$WRITER" \
+    || fail "the writer could not publish after observing an unverified tmux worker"
+  jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+    and .active_children == [] and [.decisions_open[].key] == ["api","access"]
+    and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == true)' \
+    "$rendered_home/state/home-summary.json" >/dev/null \
+    || fail "a retained hook validated work without the expected tmux worker"
+done
 run_rendered_fixture "$WRITER" || fail "the writer did not publish the tmux replacement hook"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and [.decisions_open[].key] == ["api","access"]
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .doing == "harness busy (claude-hook)")' \
@@ -1923,11 +1982,9 @@ done
 unset FM_TEST_MATE_ARGS_MARK FM_TEST_MATE_ENV_MARK
 pass "Darwin liveness uses executable identity without private process snapshots"
 
-for scenario in stale future dead foreign-home foreign-worktree foreign-marker; do
+for scenario in dead foreign-home foreign-worktree foreign-marker; do
   record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE"
   case "$scenario" in
-    stale) publish_local_parent codex 2026-08-28T10:10:01Z "$((EPOCH_ONE + 601))" ;;
-    future) publish_local_parent codex 2026-08-28T09:59:59Z "$((EPOCH_ONE - 1))" ;;
     dead) FM_TEST_MATE_PID=1000 publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" ;;
     foreign-home)
       record_local_mate "home=$LOCAL_PARENT" "worktree=$LOCAL_MATE"

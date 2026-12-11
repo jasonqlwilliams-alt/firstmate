@@ -948,7 +948,12 @@ fi
 # unverified semantic state remains unknown.
 require_current_endpoint
 BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
-if [ "$REPORT_TRACKED_TMUX:${BUSY_VERDICT%% *}" = true:busy ]; then require_current_endpoint; fi
+if [ "$REPORT_TRACKED_TMUX:${BUSY_VERDICT%% *}" = true:busy ]; then
+  WORKTREE_PATH=$(cd -- "$WT" 2>/dev/null && pwd -P) || emit unknown pane "worker worktree is unavailable"
+  AGENT_STATE=$(fm_backend_tmux_observed_agent_state "$BACKEND_TARGET" "$HARNESS" "$WORKTREE_PATH")
+  require_current_endpoint
+  [ "$AGENT_STATE" = alive ] || emit unknown pane "current worker is unverified ($AGENT_STATE)"
+fi
 case "$REPORT_HERDR:${BUSY_VERDICT%% *}" in
   true:busy|true:idle) emit unknown pane "harness turn evidence is not bound to the current launch" ;;
   *:busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
