@@ -266,13 +266,9 @@ fi
 TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
-REPORT_HERDR=false
-REPORT_TRACKED_TMUX=false
-if [ "$STATE_PURPOSE" != action ]; then
-  case "$TASK_BACKEND" in
-    herdr) REPORT_HERDR=true ;;
-    tmux) if [ -n "$(meta_value spawn_gen)" ]; then REPORT_TRACKED_TMUX=true; fi ;;
-  esac
+REQUIRE_LAUNCH_EVIDENCE=false
+if [ "$STATE_PURPOSE" != action ] && status_requires_current_launch_evidence "$TASK_BACKEND" "$(meta_value spawn_gen)"; then
+  REQUIRE_LAUNCH_EVIDENCE=true
 fi
 require_current_endpoint() {
   local current
@@ -294,9 +290,9 @@ pane_readable() {  # <target>
 # owner (bin/fm-busy-lib.sh), as "<busy|idle|unknown> <source>".
 crew_busy_verdict() {  # <target>
   local tail40=''
-  case "$REPORT_HERDR:$HARNESS" in
-    false:grok*) tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40='' ;;
-  esac
+  if [[ "$HARNESS" == grok* ]] && { [ "$TASK_BACKEND" != herdr ] || [ "$STATE_PURPOSE" = action ]; }; then
+    tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40=''
+  fi
   fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$tail40" "$STATE_PURPOSE"
 }
 
@@ -784,7 +780,7 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
-  if [ "$REPORT_HERDR:$REPORT_TRACKED_TMUX" = false:false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
+  if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
       emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
     fi
@@ -812,14 +808,13 @@ if [ "$HAVE_RUN" = 1 ]; then
   # activity; the answer is then to steer the crew to reattach without touching
   # the shared daemon.
   DAEMON_OBSERVATION=
-  if { [ "$REPORT_HERDR" = true ] || [ "$REPORT_TRACKED_TMUX" = true ]; } \
-    && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
+  if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
     [ -z "$SOCKET_BLOCKER" ] || emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
     DAEMON_OBSERVATION=daemon-reachable
   fi
   case "$LOG_VERB" in
     needs-decision|blocked)
-      if [ "$REPORT_HERDR:$REPORT_TRACKED_TMUX" = false:false ] && [ "$LOG_VERB" = blocked ] \
+      if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$LOG_VERB" = blocked ] \
         && status_reports_daemon_socket_down "$LOG_LINE"; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
@@ -827,7 +822,7 @@ if [ "$HAVE_RUN" = 1 ]; then
         if [ "$RUN_STATE" = working ]; then
           if [ "$LOG_VERB" = blocked ] \
             && log_claims_pipeline_unreachable "$LOG_LINE" \
-            && { [ "$REPORT_HERDR:$REPORT_TRACKED_TMUX" = false:false ] || [ "$DAEMON_OBSERVATION" = daemon-reachable ]; } \
+            && { [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] || [ "$DAEMON_OBSERVATION" = daemon-reachable ]; } \
             && { [ "$RUN_STATUS" = running ] || [ "$RUN_STATUS" = fixing ]; } \
             && nm_run_activity_is_recent; then
             RUN_DETAIL="$RUN_DETAIL${SEP}status-log superseded: run alive, not a daemon failure (steer reattach)"
@@ -863,10 +858,10 @@ fi
 require_current_endpoint
 if [ "$KIND" = secondmate ]; then
   [ "$STATE_PURPOSE" != action ] || emit unknown none "no current-state source available"
-  MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
-  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ]; then
-    MATE_AGENT=$(fm_backend_observed_agent_state "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null) || true
+  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+    MATE_AGENT=${FM_CREW_STATE_MATE_OBSERVATION:-unverified}
   else
+    MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
     # shellcheck source=bin/fm-timeout-lib.sh
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
     MATE_TIMEOUT=${FM_SNAPSHOT_CREW_STATE_TIMEOUT:-10}
@@ -941,9 +936,11 @@ fi
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
 require_current_endpoint
-[ "$REPORT_TRACKED_TMUX" != true ] || emit unknown pane "harness turn evidence is not bound to the current launch"
+if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && [ "$TASK_BACKEND" != herdr ]; then
+  emit unknown pane "harness turn evidence is not bound to the current launch"
+fi
 BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
-case "$REPORT_HERDR:${BUSY_VERDICT%% *}" in
+case "$REQUIRE_LAUNCH_EVIDENCE:${BUSY_VERDICT%% *}" in
   true:busy|true:idle) emit unknown pane "harness turn evidence is not bound to the current launch" ;;
   *:busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
   *:idle) ;;

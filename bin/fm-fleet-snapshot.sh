@@ -331,7 +331,7 @@ last_nonempty_line() {  # <file>
 # A local crew-state read is bounded so one slow child cannot extend this
 # snapshot without limit. Remote secondmate endpoint liveness is never read here.
 # A local read that hits the bound folds to state unknown.
-crew_state_json() {  # <id> <captured-meta> <captured-status>
+crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
   local daemon_reachable=false
   started=$(date +%s) || return 1
@@ -343,8 +343,8 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
       FM_CREW_STATE_SNAPSHOT=1 \
+      FM_CREW_STATE_MATE_OBSERVATION="${4:-}" \
       FM_CREW_STATE_DEADLINE_EPOCH="$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT))" \
-      FM_SNAPSHOT_REGISTRY_BYTES="$FM_SNAPSHOT_REGISTRY_BYTES" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
       FM_CONFIG_OVERRIDE="$CONFIG" \
@@ -646,7 +646,7 @@ prefetch_task_observations() {  # <meta> <id>
   local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
   local status_log status_capture report_path report_capture
   local kind='' backend target endpoint_exists=null agent_alive=not_checked generation_current=1
-  local endpoint_sample presence_rc='' observed_agent
+  local endpoint_sample presence_rc='' observed_agent=unverified
   [ ! -f "$meta.refused" ] || return 0
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
@@ -673,8 +673,10 @@ prefetch_task_observations() {  # <meta> <id>
     kind=$(meta_value "$meta" kind)
     backend=$(fm_backend_of_meta "$meta")
     target=$(fm_backend_target_of_meta "$meta")
-    crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
-    current_pid=$!
+    if [ "$kind" != secondmate ]; then
+      crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
+      current_pid=$!
+    fi
     if [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
       && snapshot_task_generation_is_current "$meta" "$id"; then
       if [ "$kind" = secondmate ]; then
@@ -703,6 +705,11 @@ prefetch_task_observations() {  # <meta> <id>
           present) presence_rc=0 ;;
           missing) presence_rc=1; agent_alive=dead ;;
           unverified) presence_rc=2 ;;
+          *)
+            case "$presence_rc" in
+              0) observed_agent=present ;;
+              *) observed_agent=unverified ;;
+            esac ;;
         esac
       else
         presence_rc=0
@@ -714,6 +721,9 @@ prefetch_task_observations() {  # <meta> <id>
         2:tmux|2:herdr|:*) endpoint_exists=null ;;
         *) endpoint_exists=false ;;
       esac
+    fi
+    if [ "$kind" = secondmate ]; then
+      crew_state_json "$id" "$meta" "$status_capture" "$observed_agent" > "$current_file" || current_rc=1
     fi
   else
     jq -n '{state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}' \
@@ -736,10 +746,9 @@ prefetch_task_observations() {  # <meta> <id>
   return "$current_rc"
 }
 
-# Current-state and endpoint reads are independent observations. Start each
-# task's pair together so five local workers pay one slow no-mistakes response
-# window rather than five in series, while every command bound remains owned by
-# fm-timeout-lib.sh.
+# Start each ordinary worker's current-state and endpoint reads together so
+# local workers share a slow no-mistakes response window. A local secondmate's
+# current-state detail uses its endpoint observation.
 prefetch_task_current_states() {
   local meta captured_meta id active=0 index=0 rc=0
   local -a pids=()
@@ -800,7 +809,7 @@ task_json_one() {  # <captured-meta>
   local remote_host remote_root current_file endpoint_file observation_line
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source pending_decision blocked_event report_present=0 pr_from_status
-  local open_decisions_tsv open_decisions_json outage_history=no decision
+  local open_decisions_tsv open_decisions_json outage_history=no daemon_reachable decision
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -854,8 +863,8 @@ task_json_one() {  # <captured-meta>
   }
   event_json=$(status_event_json "$status_log" "$STATE/$id.status")
   last_event_raw=$(printf '%s' "$event_json" | jq -r '.last_event.raw // ""')
-  IFS=$'\t' read -r current_state current_source < <(
-    printf '%s' "$current_json" | jq -r '[.state // "", .source // ""] | @tsv'
+  IFS=$'\t' read -r current_state current_source daemon_reachable < <(
+    printf '%s' "$current_json" | jq -r '[.state // "", .source // "", (.daemon_reachable == true)] | @tsv'
   )
 
   # Durable keyed open-decision set: fold the WHOLE status stream
@@ -876,20 +885,20 @@ task_json_one() {  # <captured-meta>
   else
     open_decisions_tsv=$(status_open_decisions "$status_log")
   fi
-  if [ "$kind" != secondmate ] && { [ "$backend" != tmux ] || [ -z "$spawn_gen" ] || [ -n "$remote_host" ]; }; then
-    case "$backend:$current_source:$outage_history:$current_state" in
-      herdr:run-step:yes:*)
-        if printf '%s' "$current_json" | jq -e '.daemon_reachable == true' >/dev/null; then
-          open_decisions_tsv=$(
-            while IFS= read -r decision; do
-              status_no_mistakes_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
-            done <<< "$open_decisions_tsv"
-          )
-        fi
-        ;;
-      herdr:pane:*:unknown|*:*:*:parked|*:*:*:blocked) ;;
-      *:run-step:*:*|*:pane:*:*|*:*:*:done|*:*:*:failed) open_decisions_tsv= ;;
-    esac
+  if [ "$kind" != secondmate ]; then
+    if [ "$current_source:$daemon_reachable" = run-step:true ]; then
+      open_decisions_tsv=$(
+        while IFS= read -r decision; do
+          status_no_mistakes_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
+        done <<< "$open_decisions_tsv"
+      )
+    elif [ "$outage_history" = no ] && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \
+      || ! status_requires_current_launch_evidence "$backend" "$spawn_gen"; }; then
+      case "$backend:$current_source:$current_state" in
+        herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
+        *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
+      esac
+    fi
   fi
   open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
     [ splits("\n") | select(length > 0)

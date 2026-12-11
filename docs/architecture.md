@@ -101,7 +101,7 @@ The fallback rules for consulting the recorded endpoint or status log live in [`
 Decision-only events such as `resolved` never become current state or leak their prose into the current-state detail.
 In that status-log fallback, a declared external wait reports the distinct `paused` state with its reason.
 The semantic branch reports working only on an exact busy verdict and names the source that produced it; an unknown verdict never becomes working, never permits the status-log fallback, and never becomes a silent idle.
-Herdr and tracked tmux reporting withhold turn evidence that lacks a binding to the current live launch.
+Herdr, Zellij, Orca, cmux, and tracked tmux reporting withhold turn evidence that lacks a binding to the current live launch.
 In these reports, an open socket blocker can override an attributed run only when a current daemon probe confirms the failure.
 The status log remains available as event history, and its keyed decision fold remains visible.
 For whole-fleet review, `bin/fm-fleet-snapshot.sh --json` emits schema `fm-fleet-snapshot.v1` from the backlog, task metadata, local current crew state, supervision-owned endpoint evidence, PR/report pointers, scout reports, bounded current summaries from registered secondmate homes, and secondmate return-channel guidance.

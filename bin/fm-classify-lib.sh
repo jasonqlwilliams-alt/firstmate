@@ -154,6 +154,14 @@ status_is_terminal_verb() {
   esac
 }
 
+status_requires_current_launch_evidence() {  # <backend> <spawn-gen>
+  case "$1" in
+    herdr|zellij|orca|cmux) return 0 ;;
+    tmux) [ -n "$2" ] ;;
+    *) return 1 ;;
+  esac
+}
+
 status_reports_daemon_socket_down() {  # <line>
   local line
   line=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')

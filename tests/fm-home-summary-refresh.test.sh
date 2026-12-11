@@ -116,13 +116,12 @@ elif [ "$1 ${2:-}" = '-t fm-local-fixture' ] || [ "$1 ${2:-}" = '-t fm-local-she
   fi
   if [ -n "${FM_TEST_MATE_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_PS_MARK"; fi
   if [ -n "${FM_TEST_MATE_SPLIT_AFTER_PS_MARK:-}" ]; then touch "$FM_TEST_MATE_SPLIT_AFTER_PS_MARK"; fi
-  if { [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] || [ "${FM_TEST_MATE_RELAUNCH_DIRECT:-0}" = 1 ]; } \
-    && [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
+  if [ -f "${FM_TEST_MATE_RELAUNCH_META:-}" ]; then
     mv "$FM_TEST_MATE_RELAUNCH_META" "$FM_HOME/state/local-mate.meta" || exit 1
   fi
   pid=${FM_TEST_MATE_PID:-1001}
   if [ -n "${FM_TEST_MATE_HANDOFF_MARK:-}" ]; then
-    mark="$FM_TEST_MATE_HANDOFF_MARK${FM_CREW_STATE_META_OVERRIDE:+.crew}"
+    mark="$FM_TEST_MATE_HANDOFF_MARK"
     if [ -e "$mark" ]; then
       if [ -n "${FM_TEST_MATE_HANDOFF_EXEC:-}" ]; then
         printf '%s\n' "$FM_TEST_MATE_HANDOFF_EXEC" > "$FM_PROC_ROOT_OVERRIDE/$pid/comm"
@@ -381,12 +380,11 @@ local_parent_snapshot | jq -e '
       and .provenance.selected != "structured-home")
   ' >/dev/null || fail "fleet collection accepted an alias reserved for primary summary reads"
 
-FM_TEST_MATE_ENDPOINT_DEAD=1 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
-  || fail "parent refresh failed during contradictory observations"
-jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
-  and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "dead")' \
-  "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
-  || fail "a dead endpoint observation did not invalidate the ledger-backed row"
+FM_TEST_MATE_ENDPOINT_DEAD=1 local_parent_snapshot | jq -e '
+  any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
+    and .endpoint.exists == true and .endpoint.agent_alive == "dead"
+    and .current_state.detail == "backend target gone: fmtest:fm-local-mate (agent gone, pane shell remains)")
+' >/dev/null || fail "Fleet disagreed with its own dead endpoint observation"
 
 for partial_pid in 1000 1001; do
   mate_state=$(FM_TEST_MATE_PID="$partial_pid" FM_TEST_MATE_PARTIAL_PS=1 read_local_mate)
@@ -661,29 +659,26 @@ for damage in '.unresolved_blocker_ids = "broken"' '.id = null'; do
 done
 mv "$TMP_ROOT/valid-inventory-ledger.json" "$LOCAL_MATE/state/home-summary.json"
 
-for launch_epoch in "$EPOCH_TWO" "$EPOCH_ONE" "$((EPOCH_ONE - 1))"; do
-  record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=s$launch_epoch.1001.1"
-  mate_state=$(read_local_mate)
-  assert_contains "$mate_state" 'state: unknown · source: none' \
-    "direct read withholds a receipt without launch proof for $launch_epoch"
-  publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh after relaunch did not publish"
-  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
-    and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "alive")' \
-    "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "parent accepted a ledger without launch proof"
-  local_parent_snapshot | jq -e '
-    any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-      and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
-    and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
-  ' >/dev/null || fail "fleet accepted a ledger without launch proof or dropped landed history"
-done
 old_generation="s$((EPOCH_ONE - 1)).1001.1"
 new_generation="s$EPOCH_TWO.1001.1"
+record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
+mate_state=$(read_local_mate)
+assert_contains "$mate_state" 'state: unknown · source: none' \
+  "direct read withholds a receipt without launch proof"
+publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh after relaunch did not publish"
+jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
+  and any(.endpoints[]; .id == "local-mate" and .state == "unknown" and .endpoint.agent_alive == "alive")' \
+  "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "parent accepted a ledger without launch proof"
+local_parent_snapshot | jq -e '
+  any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
+    and .reconcile_inventory == null and .active_children == [] and .endpoints == [])
+  and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
+' >/dev/null || fail "fleet accepted a ledger without launch proof or dropped landed history"
 resampled_meta="$TMP_ROOT/relaunched-mate.meta"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$new_generation"
 mv "$LOCAL_PARENT/state/local-mate.meta" "$resampled_meta"
 record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$old_generation"
-mate_state=$(FM_TEST_MATE_PID=1000 FM_TEST_MATE_RELAUNCH_DIRECT=1 \
-  FM_TEST_MATE_RELAUNCH_META="$resampled_meta" read_local_mate)
+mate_state=$(FM_TEST_MATE_PID=1000 FM_TEST_MATE_RELAUNCH_META="$resampled_meta" read_local_mate)
 [ ! -e "$resampled_meta" ] || fail "the mate did not relaunch during the direct endpoint probe"
 assert_contains "$mate_state" 'state: unknown · source: none · task generation changed during state read' \
   "direct read must discard the old shell-only endpoint observation after relaunch"
@@ -1160,7 +1155,7 @@ validator_tmp="$TMP_ROOT/validator-tmp"
 mkdir "$validator_tmp"
 cat > "$TMP_ROOT/stall-registry.bash" <<'SH'
 cd() {
-  if [ -n "${FM_CREW_STATE_META_OVERRIDE:-}" ] && [ "${1:-}" = "$FM_TEST_MATE_HOME/." ]; then
+  if [ -n "${FM_BACKEND_HERDR_ENDPOINT_META:-}" ] && [ "${1:-}" = "$FM_TEST_MATE_HOME/." ]; then
     touch "$FM_TEST_REGISTRY_STALL_MARKER"
     sleep 20
   fi
@@ -1172,10 +1167,11 @@ TMPDIR="$validator_tmp" BASH_ENV="$TMP_ROOT/stall-registry.bash" \
   local_parent_snapshot > "$TMP_ROOT/stalled-registry-snapshot.json" \
   || fail "the snapshot failed when resolving a registered home stalled"
 [ -f "$TMP_ROOT/registry-stalled" ] || fail "the snapshot did not reach the stalled registry resolver"
-jq -e 'any(.tasks[]; .id == "local-mate" and .endpoint.agent_alive == "alive"
-  and .current_state.state == "unknown" and .current_state.source == "none")' \
+jq -e 'any(.tasks[]; .id == "local-mate" and .endpoint.exists == true and .endpoint.agent_alive == "unknown"
+  and .current_state.state == "unknown" and .current_state.source == "none"
+  and .current_state.detail == "no current-state source available (endpoint present, agent unverified)")' \
   "$TMP_ROOT/stalled-registry-snapshot.json" >/dev/null \
-  || fail "the timed-out registry read did not leave the live mate state unknown"
+  || fail "the timed-out registry read lost confirmed endpoint presence or reported a live agent"
 if compgen -G "$validator_tmp/fm-secondmate-registry.*" >/dev/null; then
   fail "the timed-out registry read left a private registry copy"
 fi
@@ -1319,6 +1315,7 @@ case "$*" in
     printf '%s\n' '[{"id":7,"is_plugin":false,"tab_id":3}]' ;;
   '--session fixture-zellij action list-tabs --json')
     printf '[{"tab_id":3,"name":"%s"}]\n' "$FM_TEST_ZELLIJ_TAB" ;;
+  '--session fixture-zellij action dump-screen --pane-id 7') printf '%s\n' 'fixture pane' ;;
   *) exit 1 ;;
 esac
 SH
@@ -1462,6 +1459,13 @@ FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_DAEMON_DOWN=1 run_rendered_f
 jq -e '.active_children == [] and [.decisions_open[].key] == ["api","access","pipeline"]
   and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer ignored a confirmed outage for an attributed tmux run"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish the recovered tmux run"
+jq -e '.valid and [.decisions_open[].key] == ["api","access"]
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer retained the recovered socket blocker or lost unrelated keys"
+[ "$(tail -n 1 "$rendered_home/state/ledger-task.status")" = "$socket_event" ] \
+  || fail "the writer rewrote the open socket blocker"
 printf '%s\n' 'resolved [key=pipeline]: connectivity restored' >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
@@ -1547,6 +1551,56 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]}
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost passed checks for the matched head and PR"
 mv "$TMP_ROOT/before-cancelled-pr.status" "$rendered_home/state/ledger-task.status"
 "$ROOT/bin/fm-busy-event.sh" retire "$rendered_home/state" ledger-task --gen "$tmux_busy_gen"
+
+cat > "$FAKEBIN/orca" <<'SH'
+#!/usr/bin/env bash
+[ "$*" = 'terminal read --terminal fixture-terminal --limit 1 --json' ] || exit 1
+printf '%s\n' '{"result":{"terminal":{"tail":["fixture pane"]}}}'
+SH
+cat > "$FAKEBIN/cmux" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  'workspace list --json --id-format uuids')
+    printf '{"workspaces":[{"id":"fixture-workspace","title":"%s"}]}\n' "$FM_TEST_CMUX_TITLE" ;;
+  'list-panes --workspace fixture-workspace --json --id-format uuids')
+    printf '%s\n' '{"panes":[{"surface_ids":["fixture-surface"]}]}' ;;
+  'read-screen --workspace fixture-workspace --surface fixture-surface --scrollback --lines 200 --json')
+    printf '%s\n' '{"text":"fixture pane"}' ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$FAKEBIN/orca" "$FAKEBIN/cmux"
+fixture_hometag=$(FM_ROOT="$ROOT" FM_HOME="$rendered_home" bash -c '
+  . "$1/bin/fm-backend-hometag-lib.sh"
+  fm_backend_hometag
+' bash "$ROOT")
+retained_busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$rendered_home/state" ledger-task)
+"$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
+  --gen "$retained_busy_gen" --source claude-hook --event user-prompt-submit
+for backend in zellij orca cmux; do
+  case "$backend" in
+    zellij) endpoint_meta=window=fixture-zellij:7 ;;
+    orca) endpoint_meta=terminal=fixture-terminal ;;
+    cmux) endpoint_meta=window=fixture-workspace:fixture-surface ;;
+  esac
+  fm_write_meta "$rendered_home/state/ledger-task.meta" "$endpoint_meta" \
+    "backend=$backend" "harness=claude" "kind=ship" "project=firstmate" \
+    "worktree=$HOME_DIR/projects/task" "spawn_gen=fixture-launch" "busy_gen=$retained_busy_gen"
+  FM_TEST_ZELLIJ_TAB=fm-ledger-task FM_TEST_CMUX_TITLE="fm-$fixture_hometag-ledger-task" \
+    run_rendered_fixture "$WRITER" || fail "the writer did not publish the $backend observation"
+  jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+    and .active_children == [] and [.decisions_open[].key] == ["api","access"]
+    and any(.endpoints[]; .id == "ledger-task" and .state == "unknown"
+      and .source == "pane" and .endpoint.exists == true)' \
+    "$rendered_home/state/home-summary.json" >/dev/null || fail "a retained $backend hook supplied current work or hid open keys"
+  FM_TEST_ZELLIJ_TAB=fm-ledger-task FM_TEST_CMUX_TITLE="fm-$fixture_hometag-ledger-task" \
+    FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$WRITER" \
+    || fail "the writer did not publish the attributed $backend run"
+  jq -e '.valid and .invalidity == {kind:null,ids:[]} and [.decisions_open[].key] == ["api","access"]
+    and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
+    "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost attributed $backend work or open keys"
+done
+"$ROOT/bin/fm-busy-event.sh" retire "$rendered_home/state" ledger-task --gen "$retained_busy_gen"
 
 for harness in grok rovo; do
   case "$harness" in
