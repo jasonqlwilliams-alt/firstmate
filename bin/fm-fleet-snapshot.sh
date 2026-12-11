@@ -333,7 +333,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false run_branch= run_head= attributed_head= green_push_base= report_endpoint= remaining backend
+  local daemon_reachable=false run_branch= run_head= attributed_head= report_endpoint= remaining backend
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -352,7 +352,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   )
   case "$raw" in
     run-checkout$'\t'*$'\n'*)
-      IFS=$'\t' read -r _ run_branch run_head attributed_head green_push_base <<< "${raw%%$'\n'*}"
+      IFS=$'\t' read -r _ run_branch run_head attributed_head <<< "${raw%%$'\n'*}"
       raw=${raw#*$'\n'}
       ;;
   esac
@@ -401,10 +401,10 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
     --argjson daemon_reachable "$daemon_reachable" --arg branch "$run_branch" --arg head "$run_head" \
-    --arg attributed_head "$attributed_head" --arg green_push_base "$green_push_base" \
+    --arg attributed_head "$attributed_head" \
     --arg report_endpoint "$report_endpoint" \
     '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}
-     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head,attributed_head:$attributed_head,green_push_base:$green_push_base}} end
+     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head,attributed_head:$attributed_head}} end
      | if $report_endpoint == "" then . else . + {report_endpoint:$report_endpoint} end'
 }
 
@@ -2318,10 +2318,8 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
       (.metadata // {}) as $verified
       | [ $tasks[0][] | green_run_pr as $run_pr | select($run_pr != null)
           | $verified[.id] as $registration | select($registration.state == "current")
-          | select($registration.pr == "" or $registration.pr == $run_pr)
-          | .current_state.run_checkout as $run
-          | select(($registration.pr == $run_pr and $registration.prHead != "" and $registration.prHead == $run.attributed_head)
-                or ($run.green_push_base != "" and $registration.prHead == (if $run.green_push_base == "none" then "" else $run.green_push_base end)))
+          | select($registration.pr == $run_pr and $registration.prHead != ""
+              and $registration.prHead == .current_state.run_checkout.attributed_head)
           | .id ]
     ' "$accepted" > "$green_runs" || return 1
   fi

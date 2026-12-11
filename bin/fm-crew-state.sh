@@ -450,18 +450,6 @@ nm_steps_rows() {
   '
 }
 
-nm_run_published_pr() {
-  nm_steps_rows | awk -F, '
-    { gsub(/[[:space:]"]/, "", $1); gsub(/[[:space:]"]/, "", $2) }
-    $1 == "push" || $1 == "pr" {
-      count[$1]++
-      if ($2 == "completed") completed[$1]++
-    }
-    END { exit !(count["push"] == 1 && completed["push"] == 1 &&
-                 count["pr"] == 1 && completed["pr"] == 1) }
-  '
-}
-
 # 0 when the pipeline itself reports RECENT activity on an actively running or
 # fixing step. The client prefixes a step's `last_activity` with `quiet` once no
 # step log or native-agent lifecycle event has arrived for longer than its
@@ -661,6 +649,23 @@ nm_run_head_matches_worktree() {
   fm_nm_head_matches_worktree "$WT" "$run_head" "$CREW_HEAD"
 }
 
+nm_attributed_full_head() {
+  local head full
+  head=$(strip_quotes "$(nm_field head)")
+  full=$(strip_quotes "$(nm_field head_sha)")
+  [[ -z "$head" || "$head" =~ ^[0-9a-f]{4,64}$ ]] || return 1
+  if [ -z "$full" ]; then
+    case "${#head}" in
+      0) return 1 ;;
+      40|64) full=$head ;;
+      *) full=$(GIT_NO_LAZY_FETCH=1 fm_nm_resolve_commit "$WT" "$head") ;;
+    esac
+  fi
+  [[ "$full" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$full" == "$head"* ]] || return 1
+  case "${#head}" in 40|64) [ "$head" = "$full" ] || return 1 ;; esac
+  printf '%s' "$full"
+}
+
 emit_attributed_run() {
   local checkout_current=true accepted now acceptance_timeout
   if [ "$STATE_PURPOSE" != action ]; then
@@ -685,7 +690,7 @@ emit_attributed_run() {
     fi
     if [ "$checkout_current" = true ]; then
       if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-        printf 'run-checkout\t%s\t%s\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD" "${5:-}" "${6:-}"
+        printf 'run-checkout\t%s\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD" "${5:-}"
       fi
     elif [ "$1:$2" != blocked:status-log ]; then
       emit unknown none "worktree changed during run state read" "${4:-}"
@@ -923,39 +928,20 @@ if [ "$HAVE_RUN" = 1 ]; then
       ;;
   esac
 
-  green_head= green_push_base=
+  green_head=
   if [ "$RUN_STATE" = "done" ] && [ "$RUN_SOURCE" = full ]; then
     case "$RUN_DETAIL" in
       checks\ green:*)
         if [ -n "$RUN_PR" ]; then
           RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
           if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-            green_head=$(strip_quotes "$(nm_field head)")
-            case "$green_head" in
-              ''|*[!0-9a-f]*) green_head= ;;
-              *)
-                if [ "${#green_head}" -ne 40 ] && [ "${#green_head}" -ne 64 ]; then
-                  green_head=$(fm_nm_resolve_commit "$WT" "$green_head")
-                fi ;;
-            esac
-            if [ -n "$green_head" ] && nm_run_published_pr; then
-              registered_pr=$(fm_meta_get "$META" pr)
-              registered_head=$(fm_meta_get "$META" pr_head)
-              if [ -z "$registered_pr" ] || [ "$registered_pr" = "$RUN_PR" ]; then
-                if [ -z "$registered_head" ]; then
-                  green_push_base=none
-                elif [[ "$registered_head" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
-                  && GIT_NO_LAZY_FETCH=1 git -C "$WT" merge-base --is-ancestor "$registered_head" "$green_head" 2>/dev/null; then
-                  green_push_base=$registered_head
-                fi
-              fi
-            fi
+            green_head=$(nm_attributed_full_head) || green_head=
           fi
         fi
         ;;
     esac
   fi
-  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION" "$green_head" "$green_push_base"
+  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION" "$green_head"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------

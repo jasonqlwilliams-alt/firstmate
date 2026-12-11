@@ -430,22 +430,41 @@ fm_backend_zellij_endpoint_state() {  # <target> <expected-label>
   fi
 }
 
-fm_backend_zellij_report_endpoint_state() {  # <target> <expected-label>
-  local target=$1 expected_label=$2 sessions status=0
-  if ! fm_backend_zellij_parse_target "$target" \
-    || ! sessions=$(zellij list-sessions --short --no-formatting 2>/dev/null); then
+fm_backend_zellij_report_session_state() {  # <session>
+  local sessions status=0
+  if ! sessions=$(zellij list-sessions --short --no-formatting 2>/dev/null); then
     printf 'unreadable'
     return 0
   fi
-  if ! grep -qxF -- "$FM_BACKEND_ZELLIJ_SESSION" <<< "$sessions"; then
-    printf 'missing'
+  grep -qxF -- "$1" <<< "$sessions" || status=$?
+  case "$status" in
+    0) printf 'present' ;;
+    1) printf 'missing' ;;
+    *) printf 'unreadable' ;;
+  esac
+}
+
+fm_backend_zellij_report_endpoint_state() {  # <target> <expected-label>
+  local target=$1 expected_label=$2 session_state status=0
+  if ! fm_backend_zellij_parse_target "$target"; then
+    printf 'unreadable'
+    return 0
+  fi
+  session_state=$(fm_backend_zellij_report_session_state "$FM_BACKEND_ZELLIJ_SESSION")
+  if [ "$session_state" != present ]; then
+    printf '%s' "$session_state"
     return 0
   fi
   fm_backend_zellij_endpoint_label_match "$target" "$expected_label" >/dev/null || status=$?
   case "$status" in
     0) printf 'present' ;;
     1) printf 'missing' ;;
-    *) printf 'unreadable' ;;
+    *)
+      if [ "$(fm_backend_zellij_report_session_state "$FM_BACKEND_ZELLIJ_SESSION")" = missing ]; then
+        printf 'missing'
+      else
+        printf 'unreadable'
+      fi ;;
   esac
 }
 
