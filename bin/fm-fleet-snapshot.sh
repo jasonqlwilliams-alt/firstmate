@@ -822,8 +822,9 @@ task_json_one() {  # <captured-meta>
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
   if [ -f "$meta.refused" ]; then
-    jq -n --arg id "$id" --arg path "$original_meta" --arg observed "$SNAPSHOT_NOW" '
-      {id:$id,kind:null,backend:"unknown",paths:{meta:{path:$path,present:true}},
+    event_json=$(status_event_json "" "$STATE/$id.status") || return 1
+    jq -n --arg id "$id" --arg path "$original_meta" --arg observed "$SNAPSHOT_NOW" --argjson event "$event_json" '
+      {id:$id,kind:null,backend:"unknown",paths:{meta:{path:$path,present:true},status_log:$event},
        current_state:{state:"unknown",source:"none",detail:"task metadata is not a regular file",
                       raw:"",observed_at:$observed,freshness:"fresh"},
        endpoint:{target:null,exists:null,agent_alive:"unknown",status:"unknown",
@@ -1687,9 +1688,9 @@ snapshot_cleanup() {
 }
 trap snapshot_cleanup EXIT
 
-bounded_parent_activities_json() {  # <status-file>
+bounded_parent_activities_json() {  # <status-file> <available>
   local f=$1 out rc reason script
-  if [ -n "$f" ] && [ -f "$f.unavailable" ]; then
+  if [ "$2" = false ]; then
     jq -n '{records:[],available:false,input_truncated:false,retained_truncated:false,reasons:["read_failed"],lines_in_window:0,records_in_window:0}'
     return
   fi
@@ -1967,7 +1968,7 @@ FM_HOME_SUMMARY_INVALID_REASON_JQ='
 
 secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   local tasks_file=$1 output_file=$2 registry_file union_file records_file rows total_registered total shown truncated
-  local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file event_raw event_note event_epoch event_age
+  local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file status_available event_raw event_note event_epoch event_age
   local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity summary_readable terminal terminal_contradiction contradiction
   local summary_source summary_age summary_observed summary_freshness cache_path collection_status collection_slot summary_index=0
   local summary_historical terminal_skip_reason
@@ -2018,9 +2019,10 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     status_file=$(printf '%s' "$task" | jq -r '.paths.status_log.path // ""')
     status_observation_file=
     if [ -n "$status_file" ]; then status_observation_file="$SNAPSHOT_TASK_DIR/$id.status"; fi
+    status_available=$(printf '%s' "$task" | jq -r '.paths.status_log.available != false')
     event_raw=$(printf '%s' "$task" | jq -r '.paths.status_log.last_event.raw // ""')
     event_note=$(printf '%s' "$task" | jq -r '.paths.status_log.last_event.note // ""')
-    activity_scan=$(bounded_parent_activities_json "$status_observation_file")
+    activity_scan=$(bounded_parent_activities_json "$status_observation_file" "$status_available")
     activities=$(printf '%s' "$activity_scan" | jq -c '.records')
     decisions=$(printf '%s' "$task" | jq -c '.hints.open_decisions // []')
     event_epoch=$(file_mtime_epoch "$status_observation_file")
@@ -2237,7 +2239,7 @@ snapshot_revalidate_secondmates() {  # <tasks-file> [secondmate-current-file]
       else . end)
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
-  no_activities=$(bounded_parent_activities_json "") || return 1
+  no_activities=$(bounded_parent_activities_json "" false) || return 1
   jq --rawfile unverified "$UNVERIFIED_SECONDMATE_IDS_FILE" --slurpfile tasks "$tasks_file" \
     --argjson no_activities "$no_activities" \
     "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS"'

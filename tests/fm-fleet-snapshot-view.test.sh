@@ -1553,7 +1553,7 @@ MD
     # remove metadata, close backlog rows, then retire their pending receipts.
     cat > "$fakebin/cp" <<'SH'
 #!/usr/bin/env bash
-if [ "${2:-}" = "$FM_HOME/state/first.meta" ]; then
+if [ "$#" -ge 2 ] && [ "${@: -2:1}" = "$FM_HOME/state/first.meta" ]; then
   rm "$FM_HOME/state/first.meta" "$FM_HOME/state/second.meta"
   "$FM_TEST_REAL_CP" "$FM_HOME/closed.md" "$FM_HOME/data/backlog.md"
   rm "$FM_HOME/state/first.backlog-close" "$FM_HOME/state/second.backlog-close"

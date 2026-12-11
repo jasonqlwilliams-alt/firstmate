@@ -661,8 +661,9 @@ for prior_generation in absent "$old_generation"; do
         and .reconcile_inventory == null and .active_children == [] and .endpoints == []
         and .parent_event.raw == "" and .parent_event.note == "" and .parent_event.age_seconds == null
         and .parent_event.open_activities == [] and .parent_event.open_decisions == []
-        and (.parent_event.activity_scan | .input_truncated == false and .retained_truncated == false
-          and .reasons == [] and .records == [] and .lines_in_window == 0 and .records_in_window == 0)
+        and (.parent_event.activity_scan | .available == false and .input_truncated == false
+          and .retained_truncated == false and .reasons == ["read_failed"]
+          and .records == [] and .lines_in_window == 0 and .records_in_window == 0)
         and any(.decisions_open[]; .id == "mate-hold" and .source == "backlog")
         and any(.holds[]; .id == "mate-hold" and .source == "backlog")
         and any(.queued[]; .id == "mate-queued") and .counts.queued == 2)
@@ -713,9 +714,11 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
 FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .kind == null and .endpoint.target == null
       and .endpoint.exists == null and .current_state.state == "unknown"
+      and .paths.status_log.available == false
       and .current_state.detail == "task metadata is not a regular file")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .current.reason == "task metadata is not a regular file" and .active_children == [] and .endpoints == []
+      and .parent_event.activity_scan.available == false
       and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason)
     and .main_inventory.valid and .main_inventory.unowned_current == []
     and .main_inventory.refused_metadata == []
@@ -752,8 +755,10 @@ cat > "$LOCAL_PARENT/data/backlog.md" <<'MD'
 ## Done
 MD
 ln -s "$TMP_ROOT/missing-refused-worker.meta" "$LOCAL_PARENT/state/refused-worker.meta"
+printf '%s\n' 'needs-decision [key=release]: choose a release date' > "$LOCAL_PARENT/state/refused-worker.status"
 local_parent_snapshot | jq -e '
-  any(.tasks[]; .id == "refused-worker" and .kind == null and .current_state.state == "unknown")
+  any(.tasks[]; .id == "refused-worker" and .kind == null and .current_state.state == "unknown"
+    and .paths.status_log.available == false and .paths.status_log.last_event.raw == "")
   and (.main_inventory.valid | not)
   and .main_inventory.orphan_in_flight == ["refused-worker"]
   and .main_inventory.refused_metadata == []
@@ -767,6 +772,8 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
   ' >/dev/null || fail "Bearings missed the refused worker inventory gap or endpoint diagnostic"
 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "refused worker metadata prevented summary publication"
 jq -e '(.valid | not) and .invalidity == {kind:"orphan_in_flight",ids:["refused-worker"]}
+  and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
+  and all(.decisions_open[]; .id != "refused-worker")
   and any(.endpoints[]; .id == "refused-worker" and .state == "unknown" and .endpoint.exists == null)' \
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the writer treated refused worker metadata as usable"
 sed '/^- \[ \] refused-worker /d' "$LOCAL_PARENT/data/backlog.md" > "$TMP_ROOT/no-refused-worker-backlog"
@@ -786,6 +793,7 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_M
     and any(.unhealthy_endpoints[]; .id == "refused-worker" and .exists == null and .agent == "unknown"
       and .reason == "task metadata is not a regular file")
     and any(.gates[]; .id == "(main-inventory)" and (.title | contains("refused-worker")))
+    and any(.omitted[]; .surface == "main status decision history unavailable")
   ' >/dev/null || fail "Bearings hid the unresolved metadata diagnostic or invented a live worker"
 refused_bearings=$(PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_MATE_MISSING=1 \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh")
@@ -796,9 +804,12 @@ assert_contains "$refused_bearings" 'refused-worker,unknown,"-",null,unknown,tas
 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "unowned refused metadata prevented summary publication"
 jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   and (.invalidity.ids | index("refused-worker") != null)
+  and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
+  and all(.decisions_open[]; .id != "refused-worker")
   and any(.endpoints[]; .id == "refused-worker" and .state == "unknown" and .endpoint.exists == null)' \
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the writer lost the refused child invalidity"
 unlink "$LOCAL_PARENT/state/refused-worker.meta"
+unlink "$LOCAL_PARENT/state/refused-worker.status"
 mv "$TMP_ROOT/before-refused-worker-backlog" "$LOCAL_PARENT/data/backlog.md"
 
 mv "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/before-legacy-ledger-race.json"
@@ -2394,7 +2405,8 @@ remote_registry="$REMOTE_HOME/data/secondmates.md"
 remote_registry_bytes=$(LC_ALL=C wc -c < "$remote_registry")
 printf '# prose beyond the complete remote route\n' >> "$remote_registry"
 remote_summary="$TMP_ROOT/remote-ledger.json"
-jq -e 'select(.valid) | .home = "/remote/home"' \
+jq -e 'select(.valid) | .home = "/remote/home"
+  | .counts.decisions_open = null | .omitted += [{surface:"decisions_open",count:null}]' \
   "$TMP_ROOT/idle-home-ledger.json" > "$remote_summary" || fail "could not prepare a remote ledger fixture"
 cat > "$TMP_ROOT/sshbin/ledger-ssh" <<'SH'
 #!/usr/bin/env bash
@@ -2410,9 +2422,17 @@ for expected_source in remote-ledger remote-ledger-cache; do
       | jq -e --arg source "$expected_source" '
           (.secondmate_current.registry.reasons | index("byte_limit") != null)
           and any(.secondmate_current.records[]; .id == "rsm" and .remote
-            and .current.state == "no_active_work" and .provenance.summary_source == $source)
+            and .current.state == "no_active_work" and .provenance.summary_source == $source
+            and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null}))
         ' >/dev/null || fail "registry byte limit $registry_limit excluded the complete route from $expected_source"
   done
+  PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$REMOTE_HOME" \
+    FM_SSH_BIN="$TMP_ROOT/sshbin/ledger-ssh" FM_TEST_REMOTE_SUMMARY="$remote_summary" \
+    FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+    "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+      any(.secondmates[]; .id == "rsm" and .state == "no_active_work")
+      and any(.omitted[]; .surface == "secondmate rsm decisions_open inventory unavailable")
+    ' >/dev/null || fail "Bearings lost remote decision-history availability from $expected_source"
   if [ "$expected_source" = remote-ledger ]; then rm "$remote_summary"; fi
 done
 pass "a complete remote route retains collection and cache eligibility"
