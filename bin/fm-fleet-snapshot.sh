@@ -228,8 +228,6 @@ esac
 # shellcheck source=bin/fm-classify-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-classify-lib.sh"
-# shellcheck source=bin/fm-nm-run-lib.sh
-. "$SCRIPT_DIR/fm-nm-run-lib.sh"
 # shellcheck source=bin/fm-ff-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-ff-lib.sh"  # validate_secondmate_home: shared seeded-home boundary checks
@@ -387,7 +385,16 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
 }
 
 open_decision_rows_json() {
-  jq -R -s '[ splits("\n") | select(length > 0)
+  local decision
+  {
+    if [ "${1:-false}" = true ]; then
+      while IFS= read -r decision || [ -n "$decision" ]; do
+        status_daemon_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
+      done
+    else
+      cat
+    fi
+  } | jq -R -s '[ splits("\n") | select(length > 0)
     | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
     | select(. != null) ]'
 }
@@ -820,7 +827,7 @@ task_json_one() {  # <captured-meta>
   local remote_host remote_root current_file endpoint_file observation_line
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source pending_decision blocked_event report_present=0 pr_from_status
-  local open_decisions_tsv open_decisions_json outage_history=no daemon_reachable decision
+  local open_decisions_tsv open_decisions_json outage_history=no daemon_reachable
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -897,22 +904,17 @@ task_json_one() {  # <captured-meta>
   else
     open_decisions_tsv=$(status_open_decisions "$status_log")
   fi
-  if [ "$kind" != secondmate ]; then
-    if [ "$daemon_reachable" = true ]; then
-      open_decisions_tsv=$(
-        while IFS= read -r decision; do
-          status_daemon_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
-        done <<< "$open_decisions_tsv"
-      )
-    elif [ "$outage_history" = no ] && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \
+  if [ "$kind" = secondmate ]; then
+    daemon_reachable=false
+  elif [ "$daemon_reachable" != true ] && [ "$outage_history" = no ] \
+    && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \
       || ! status_requires_current_launch_evidence "$backend" "$spawn_gen"; }; then
-      case "$backend:$current_source:$current_state" in
-        herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
-        *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
-      esac
-    fi
+    case "$backend:$current_source:$current_state" in
+      herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
+      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
+    esac
   fi
-  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | open_decision_rows_json)
+  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | open_decision_rows_json "$daemon_reachable")
   pending_decision=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "needs-decision") then 1 else 0 end')
   blocked_event=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "blocked") then 1 else 0 end')
 
@@ -2221,7 +2223,7 @@ EOF
 }
 
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
-  local tasks_file=$1 current_file=${2:-} rows id branch head wt decisions no_status no_activities
+  local tasks_file=$1 current_file=${2:-} rows id branch head wt daemon_reachable decisions no_status no_activities
   local saw_checkout=false changed_checkouts="$JSON_TRANSPORT_DIR/changed-checkouts.jsonl"
   rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
     [ ($tasks[0][] | select(.kind != null and .remote == null)
@@ -2238,8 +2240,12 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
       printf '%s\n' "$id" >> "$UNVERIFIED_TASK_IDS_FILE" || return 1
     elif [ -n "$head" ]; then
       wt=$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)
-      if ! fm_nm_worktree_checkout_matches "$wt" "$branch" "$head"; then
-        decisions=$(status_open_decisions "$SNAPSHOT_TASK_DIR/$id.status" | open_decision_rows_json) || return 1
+      # shellcheck disable=SC2016
+      if ! fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" bash -c \
+        '. "$1"; fm_nm_worktree_checkout_matches "$2" "$3" "$4"' \
+        fm-checkout "$SCRIPT_DIR/fm-nm-run-lib.sh" "$wt" "$branch" "$head" >/dev/null 2>&1; then
+        daemon_reachable=$(jq -r '.daemon_reachable == true' "$SNAPSHOT_TASK_DIR/$id.json") || return 1
+        decisions=$(status_open_decisions "$SNAPSHOT_TASK_DIR/$id.status" | open_decision_rows_json "$daemon_reachable") || return 1
         jq -cn --arg id "$id" --argjson decisions "$decisions" \
           '{key:$id,value:$decisions}' >> "$changed_checkouts" || return 1
       fi
@@ -2262,7 +2268,7 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
                      scout_report_present:false,last_event_text:""}
       elif $decisions[.id] != null then
         $decisions[.id] as $open
-        | .current_state += {state:"unknown",source:"none",detail:"worktree changed during snapshot",raw:""}
+        | .current_state += {state:"unknown",source:"none",detail:"worktree checkout could not be revalidated",raw:""}
         | .hints += {open_decisions:$open,pending_decision:any($open[]; .verb == "needs-decision"),
                      blocked_event:any($open[]; .verb == "blocked")}
       else . end | del(.current_state.run_checkout))

@@ -167,6 +167,7 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
       if [ "${FM_TEST_RUN_RECENT:-0}" = 1 ]; then
         printf '  active_steps[1]{step,active_for,last_activity,agent_pid,round}:\n    review,1m,8s,44121,fixing\n'
       fi ;;
+    'runs --limit') printf '%s' "${FM_TEST_RUNS_LIST:-}" ;;
     'daemon status')
       if [ -n "${FM_TEST_DAEMON_NEXT_HEAD:-}" ]; then
         git update-ref HEAD "$FM_TEST_DAEMON_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
@@ -1037,6 +1038,9 @@ if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -n "${FM_TEST_CHECK_NEX
   && [ "$(git -C "$FM_TEST_CHECK_WORKTREE" rev-parse HEAD)" = "$FM_TEST_ACTIVE_RUN_HEAD" ]; then
   git -C "$FM_TEST_CHECK_WORKTREE" update-ref HEAD "$FM_TEST_CHECK_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
 fi
+if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -n "${FM_TEST_GIT_STALL_TRIGGER:-}" ]; then
+  : > "$FM_TEST_GIT_STALL_TRIGGER"
+fi
 exec "$FM_TEST_REAL_HASH" "$@"
 SH
 chmod +x "$late_probe_bin/${real_hash##*/}"
@@ -1581,27 +1585,54 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]}
 
 git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m next
 next_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
-printf '%s\n' "$socket_event" 'needs-decision [key=api]: choose an API shape' >> "$rendered_home/state/ledger-task.status"
-for phase in daemon-probe registered-check; do
+FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
+  FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed \
+  FM_TEST_RUNS_LIST="running fm/ledger-task ${next_head:0:7} 2026-07-30 22:05" \
+  run_rendered_fixture "$WRITER" || fail "the writer did not publish the newer ledger run"
+jq -e '.valid and .invalidity == {kind:null,ids:[]}
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
+    and .doing == "validating (background run)")' "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "the writer used the previous commit checks instead of the attributed ledger run"
+
+real_git=$(command -v git)
+cat > "$late_probe_bin/git" <<'SH'
+#!/usr/bin/env bash
+if [ "${FM_TEST_GIT_STALL_TRIGGER:-}" ] && [ -f "$FM_TEST_GIT_STALL_TRIGGER" ] \
+  && [ "${1:-}" = -C ] && [ "${2:-}" = "$FM_TEST_CHECK_WORKTREE" ] && [ "${3:-}" = symbolic-ref ]; then
+  : > "$FM_TEST_GIT_STALL_MARK"
+  sleep 30
+fi
+exec "$FM_TEST_REAL_GIT" "$@"
+SH
+chmod +x "$late_probe_bin/git"
+
+printf '%s\n' "$socket_event" 'needs-decision [key=api]: choose an API shape' "$vendor_event" \
+  >> "$rendered_home/state/ledger-task.status"
+cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.status"
+for phase in daemon-probe registered-check final-timeout; do
   git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
-  daemon_next_head= check_next_head=
-  if [ "$phase" = daemon-probe ]; then
-    daemon_next_head=$next_head
-  else
-    check_next_head=$next_head
-  fi
+  daemon_next_head= check_next_head= git_stall_trigger= expected_head=$next_head
+  case "$phase" in
+    daemon-probe) daemon_next_head=$next_head ;;
+    registered-check) check_next_head=$next_head ;;
+    final-timeout) git_stall_trigger="$TMP_ROOT/late-git-stall"; expected_head=$cancelled_head ;;
+  esac
   PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
+    FM_TEST_REAL_GIT="$real_git" FM_TEST_GIT_STALL_TRIGGER="$git_stall_trigger" FM_TEST_GIT_STALL_MARK="$TMP_ROOT/git-stalled" \
     FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_STATUS=completed \
     FM_TEST_RUN_OUTCOME=checks-passed FM_TEST_DAEMON_NEXT_HEAD="$daemon_next_head" \
     FM_TEST_CHECK_WORKTREE="$cancelled_worktree" FM_TEST_CHECK_NEXT_HEAD="$check_next_head" \
-    run_rendered_fixture "$WRITER" || fail "the writer did not publish after HEAD moved during $phase"
-  [ "$(git -C "$cancelled_worktree" rev-parse HEAD)" = "$next_head" ] \
-    || fail "the worker HEAD did not move during $phase"
+    FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 run_rendered_fixture "$WRITER" || fail "the writer did not publish during $phase"
+  [ "$(git -C "$cancelled_worktree" rev-parse HEAD)" = "$expected_head" ] \
+    || fail "the worker HEAD differed from the fixture checkout for $phase"
+  [ "$phase" != final-timeout ] || [ -f "$TMP_ROOT/git-stalled" ] || fail "the final checkout read did not stall"
   jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
-    and .active_children == [] and [.decisions_open[].key] == ["pipeline","api"]
+    and .active_children == [] and [.decisions_open[].key] == ["api","vendor"]
     and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "none"
       and .endpoint.exists == true)' "$rendered_home/state/home-summary.json" >/dev/null \
-    || fail "the writer kept stale green checks or lost endpoint or decisions after HEAD moved during $phase"
+    || fail "the writer kept stale checks, resurfaced recovered outage, or lost independent evidence during $phase"
+  cmp -s "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.status" \
+    || fail "revalidating the checkout rewrote the source status log"
 done
 mv "$TMP_ROOT/before-worker-check-backlog" "$rendered_home/data/backlog.md"
 mv "$TMP_ROOT/before-cancelled-pr.status" "$rendered_home/state/ledger-task.status"

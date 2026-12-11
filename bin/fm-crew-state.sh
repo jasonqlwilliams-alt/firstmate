@@ -636,7 +636,7 @@ nm_run_head_matches_worktree() {
 emit_attributed_run() {
   if [ "$STATE_PURPOSE" != action ]; then
     fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" \
-      || emit unknown none "worktree changed during run state read"
+      || emit unknown none "worktree changed during run state read" "${4:-}"
     if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
       printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
     fi
@@ -691,15 +691,17 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
       # `[ -n "$RUN_OUT" ]`: an empty/timed-out primary call means the CLI
       # itself did not respond, so retrying it immediately with a second
       # bounded call would just double the wait for no better answer.
-      COARSE_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)" "" "$CREW_HEAD")
+      ledger_run=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)" "" "$CREW_HEAD" with-head)
+      IFS=$'\t' read -r COARSE_STATUS ledger_head <<< "$ledger_run"
       if [ -n "$COARSE_STATUS" ]; then
         HAVE_RUN=1
-        # A branch-matching answer the strict rule rejected is this branch's
-        # own current run once the ledger proves the pipeline-owned
-        # continuation, so its axi TOON is the authoritative run detail
-        # (RUN_SOURCE stays full); only a foreign-branch answer leaves
-        # coarse status-word detail.
-        [ "$run_branch" = "$CREW_BRANCH" ] || RUN_SOURCE=coarse
+        RUN_SOURCE=coarse
+        if [ "$run_branch" = "$CREW_BRANCH" ] \
+          && { [ "$STATE_PURPOSE" = action ] \
+            || { [ "$COARSE_STATUS" = running ] && fm_nm_run_is_active "$RUN_OUT" \
+              && fm_nm_run_heads_agree "$(strip_quotes "$(nm_field head)")" "$ledger_head"; }; }; then
+          RUN_SOURCE=full
+        fi
       fi
     fi
   fi
