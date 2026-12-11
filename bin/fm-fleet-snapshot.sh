@@ -641,7 +641,7 @@ snapshot_mark_optional_present() {  # <source> <destination>
   : > "$destination"
 }
 
-snapshot_task_generation_is_current() {  # <captured-meta> <id>
+snapshot_task_generation_is_current() {  # <captured-meta> <id> [current-capture]
   local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
   current_meta="$STATE/$id.meta"
   [ ! -f "$captured_meta.refused" ] || return 1
@@ -651,6 +651,10 @@ snapshot_task_generation_is_current() {  # <captured-meta> <id>
     return
   fi
   [ -f "$captured_meta" ] && [ -f "$current_meta" ] || return 1
+  if [ -n "${3:-}" ]; then
+    cp -P -- "$current_meta" "$3" 2>/dev/null && [ ! -L "$3" ] && [ -f "$3" ] || return 1
+    current_meta=$3
+  fi
   captured_gen=$(meta_value "$captured_meta" spawn_gen)
   if [ -n "$captured_gen" ]; then
     current_gen=$(meta_value "$current_meta" spawn_gen)
@@ -911,7 +915,7 @@ task_json_one() {  # <captured-meta>
     && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \
       || ! status_requires_current_launch_evidence "$backend" "$spawn_gen"; }; then
     case "$backend:$current_source:$current_state" in
-      herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
+      *:run-step:unknown|herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
       *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_json='[]' ;;
     esac
   fi
@@ -1175,7 +1179,7 @@ FM_GREEN_RUN_PR_JQ='
      | split(" · run PR: ") | select(length == 2 and .[1] != "") | .[1]) // null;
 '
 
-secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json>
+secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json> <registered-prs>
   jq -n \
     --arg generated "$SNAPSHOT_NOW" \
     --argjson generated_epoch "$SNAPSHOT_EPOCH" \
@@ -1187,6 +1191,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
     --argjson checks "$3" \
+    --rawfile registered_prs "$4" \
     --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS$FM_BACKLOG_INVENTORY_JQ_DEFS$FM_GREEN_RUN_PR_JQ"'
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
@@ -1195,6 +1200,8 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
     def check_owned: .id as $id | $checks | index($id) != null;
     ($backlog[0]) as $backlog
     | ($tasks[0]) as $tasks
+    | ($registered_prs | split("\n") | map(select(length > 0) | split("\t")
+       | {key:.[0],value:(.[1:] | join("\t"))}) | from_entries) as $prs
     | def trunc($n):
       tostring | gsub("\\s+"; " ")
       | if length > $n then .[:$n] + "…" else . end;
@@ -1256,7 +1263,8 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
          | select(transitioning | not)
          | select(.id == $work.id and (.current_state.state == "done" or .current_state.state == "failed"))
          | select((green_run_pr as $run_pr
-                   | $run_pr != null and (.pr.source != "meta" or .pr.url == $run_pr)) | not)
+                   | ($prs[.id] // (if .pr.source == "meta" then .pr.url else "" end)) as $registered_pr
+                   | $run_pr != null and ($registered_pr == "" or $registered_pr == $run_pr)) | not)
          | {id,state:.current_state.state} ]) as $terminal_in_flight
     | ([if $backlog.present != true then
           {kind:"missing_backlog",ids:[],reason:"missing structured backlog"}
@@ -2230,64 +2238,67 @@ EOF
 snapshot_read_checkout() {
   local deadline=$1 now remaining
   shift
-  now=$(fm_monotonic_ms) || return 0
+  now=$(fm_monotonic_ms) || return 1
   remaining=$((deadline - now))
-  if [ "$remaining" -gt 0 ]; then
-    fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" \
-      node "$SCRIPT_DIR/fm-checkout-observation.mjs" "$@" 2>/dev/null || true
-  fi
+  [ "$remaining" -gt 0 ] || return 1
+  fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" \
+    node "$SCRIPT_DIR/fm-checkout-observation.mjs" "$@" 2>/dev/null
 }
 
 snapshot_read_checkouts() {
-  local mode=$1 rows=$2 deadline=$3 id branch head receipt now active=0 total=0 i batches batch_deadline
+  local mode=$1 rows=$2 deadline=$3 accepted=${4:-} id branch head receipt now total=0
+  local i=0 end batches batch_deadline batch="$JSON_TRANSPORT_DIR/checkout-batch"
   local concurrency=$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))
-  local -a ids=() branches=() heads=() pids=() args
+  local -a ids=() branches=() heads=() pids receipts
   while IFS=$'\t' read -r id _ branch head; do
     [ -n "$id" ] && [ -n "$head" ] || continue
-    if [ "$mode" = accept ] && [ ! -s "$JSON_TRANSPORT_DIR/$id.checkout.json" ]; then continue; fi
+    if [ "$mode" = confirm ] && [ ! -s "$JSON_TRANSPORT_DIR/$id.checkout.json" ]; then continue; fi
     ids+=("$id")
     branches+=("$branch")
     heads+=("$head")
     total=$((total + 1))
   done <<< "$rows"
-  for ((i=0; i<total; i++)); do
-    if [ "$active" -eq 0 ]; then
-      now=$(fm_monotonic_ms) || break
-      [ "$now" -lt "$deadline" ] || break
-      batches=$(( (total - i + concurrency - 1) / concurrency ))
-      batch_deadline=$((now + (deadline - now) / batches))
+  while [ "$i" -lt "$total" ]; do
+    if ! now=$(fm_monotonic_ms) || [ "$now" -ge "$deadline" ]; then
+      if [ "$mode" = confirm ]; then : > "$accepted" || return 1; fi
+      break
     fi
-    id=${ids[i]}
-    receipt="$JSON_TRANSPORT_DIR/$id.checkout.json"
+    batches=$(( (total - i + concurrency - 1) / concurrency ))
+    batch_deadline=$((now + (deadline - now) / batches))
+    end=$((i + concurrency))
+    pids=()
+    receipts=()
+    for ((; i<total && i<end; i++)); do
+      id=${ids[i]}
+      receipt="$JSON_TRANSPORT_DIR/$id.checkout.json"
+      if [ "$mode" = observe ]; then
+        (trap - EXIT
+         snapshot_read_checkout "$batch_deadline" observe "$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)" \
+           "${branches[i]}" "${heads[i]}" "$SCRIPT_DIR/fm-nm-run-lib.sh" || true) > "$receipt" &
+        pids+=("$!")
+      else
+        receipts+=("$receipt")
+      fi
+    done
     if [ "$mode" = observe ]; then
-      args=(observe "$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)" "${branches[i]}" "${heads[i]}" "$SCRIPT_DIR/fm-nm-run-lib.sh")
-    else
-      args=(accept "$receipt" "$id")
-      receipt="$JSON_TRANSPORT_DIR/$id.checkout-accepted"
-    fi
-    (trap - EXIT; snapshot_read_checkout "$batch_deadline" "${args[@]}") > "$receipt" &
-    pids[active]=$!
-    active=$((active + 1))
-    if [ "$active" -ge "$concurrency" ]; then
       snapshot_wait_current_reads "${pids[@]}" || return 1
-      pids=()
-      active=0
+    elif snapshot_read_checkout "$batch_deadline" confirm "${receipts[@]}" > "$batch"; then
+      cat -- "$batch" >> "$accepted" || return 1
+    else
+      : > "$accepted" || return 1
     fi
   done
-  if [ "$active" -gt 0 ]; then
-    snapshot_wait_current_reads "${pids[@]}" || return 1
-  fi
 }
 
-snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
-  local tasks_file=$1 current_file=${2:-} rows id green head no_status='{}' no_activities accepted_file pr pr_source
+snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file] [registered-prs]
+  local tasks_file=$1 current_file=${2:-} registered_prs=${3:-} rows id green head no_status='{}' no_activities
   local saw_checkout=false accepted="$JSON_TRANSPORT_DIR/accepted-checkouts" started accept_deadline
-  local registered_prs="$JSON_TRANSPORT_DIR/registered-green-run-prs"
-  local -a receipts=()
+  local current_capture
   local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) reserve_ms
-  rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" "$FM_GREEN_RUN_PR_JQ"'
+  rows=$(jq -nr --arg registered_prs "$registered_prs" \
+    --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" "$FM_GREEN_RUN_PR_JQ"'
     [ ($tasks[0][] | select(.kind != null and .remote == null)
-         | [.id, (.kind != "secondmate" and green_run_pr != null),
+         | [.id, ($registered_prs != "" and .kind != "secondmate" and green_run_pr != null),
             .current_state.run_checkout.branch, .current_state.run_checkout.head]),
       ($current[0].records[]? | select(.remote == false) | [.id,false]) ]
     | unique_by(.[0])[] | @tsv
@@ -2303,45 +2314,30 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
     fi
     break
   done <<< "$rows"
-  if [ -n "${accept_deadline:-}" ]; then
-    snapshot_read_checkouts accept "$rows" "$accept_deadline" || return 1
-    for accepted_file in "$JSON_TRANSPORT_DIR/"*.checkout-accepted; do
-      [ -s "$accepted_file" ] || continue
-      receipts+=("$accepted_file")
-    done
-    if [ -n "${receipts[0]:-}" ]; then
-      snapshot_read_checkout "$((accept_deadline + reserve_ms / 2))" confirm "${receipts[@]}" > "$accepted" || return 1
-    fi
-  fi
-
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
-  : > "$registered_prs" || return 1
+  if [ -n "$registered_prs" ]; then : > "$registered_prs" || return 1; fi
+  if [ -n "${accept_deadline:-}" ]; then
+    snapshot_read_checkouts confirm "$rows" "$((accept_deadline + reserve_ms / 2))" "$accepted" || return 1
+  fi
   while IFS=$'\t' read -r id green _; do
     [ -n "$id" ] || continue
-    if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
+    current_capture=''
+    if [ "$green" = true ]; then current_capture="$SNAPSHOT_TASK_DIR/$id.final-meta"; fi
+    if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id" "$current_capture"; then
       printf '%s\n' "$id" >> "$UNVERIFIED_TASK_IDS_FILE" || return 1
     elif [ "$green" = true ]; then
-      pr=$(meta_value "$STATE/$id.meta" pr)
-      pr_source=meta
-      if [ -z "$pr" ]; then
-        pr=$(first_pr_url_in_file "$SNAPSHOT_TASK_DIR/$id.status" || true)
-        pr_source=status_event
-        if [ -z "$pr" ]; then pr_source=absent; fi
-      fi
-      printf '%s\t%s\t%s\n' "$id" "$pr_source" "$pr" >> "$registered_prs" || return 1
+      printf '%s\t%s\n' "$id" "$(meta_value "$current_capture" pr)" >> "$registered_prs" || return 1
     fi
   done <<< "$rows"
-  [ "$saw_checkout" = true ] || [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || [ -s "$registered_prs" ] || return 0
+  [ "$saw_checkout" = true ] || [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
   if [ -s "$UNVERIFIED_TASK_IDS_FILE" ]; then
     no_status=$(status_event_json "") || return 1
   fi
 
   jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" \
-    --rawfile accepted "$accepted" --rawfile registered_prs "$registered_prs" '
+    --rawfile accepted "$accepted" '
     ($unverified | split("\n")) as $ids
     | ($accepted | split("\n") | map({key:.,value:true}) | from_entries) as $checkouts
-    | ($registered_prs | split("\n") | map(select(length > 0) | split("\t")
-       | {key:.[0],value:{source:.[1],url:(.[2:] | join("\t") | select(length > 0) // null)}}) | from_entries) as $prs
     | map(if .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
@@ -2356,7 +2352,6 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
           else .current_state += {state:"unknown",source:"none",detail:"worktree checkout could not be revalidated",raw:""} end
         | .hints += {open_decisions:$open,pending_decision:any($open[]; .verb == "needs-decision"),
                      blocked_event:any($open[]; .verb == "blocked")}
-      elif $prs[.id] != null then .pr = $prs[.id]
       else . end | del(.current_state.run_checkout))
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
@@ -2454,9 +2449,10 @@ REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
   || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
 
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
-  snapshot_revalidate_task_observations "$TASKS_JSON_FILE" \
+  REGISTERED_GREEN_RUN_PRS="$JSON_TRANSPORT_DIR/registered-green-run-prs"
+  snapshot_revalidate_task_observations "$TASKS_JSON_FILE" "" "$REGISTERED_GREEN_RUN_PRS" \
     || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
-  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" \
+  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$REGISTERED_GREEN_RUN_PRS" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0
 fi

@@ -168,8 +168,8 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
       if [ -n "${FM_TEST_STATUS_RELAUNCH_META:-}" ]; then
         mv "$FM_TEST_STATUS_RELAUNCH_META" "$FM_HOME/state/ledger-task.meta" || exit 1
       fi
-      printf 'run:\n  id: fixture-run\n  branch: fm/ledger-task\n  status: %s\n  head: "%s"\n' \
-        "${FM_TEST_RUN_STATUS:-running}" "$FM_TEST_ACTIVE_RUN_HEAD"
+      printf 'run:\n  id: fixture-run\n  branch: %s\n  status: %s\n  head: "%s"\n' \
+        "${FM_TEST_RUN_BRANCH:-fm/ledger-task}" "${FM_TEST_RUN_STATUS:-running}" "$FM_TEST_ACTIVE_RUN_HEAD"
       if [ -n "${FM_TEST_RUN_PR:-}" ]; then printf '  pr: "%s"\n' "$FM_TEST_RUN_PR"; fi
       if [ -n "${FM_TEST_RUN_OUTCOME:-}" ]; then printf '  outcome: %s\n' "$FM_TEST_RUN_OUTCOME"; fi
       if [ "${FM_TEST_RUN_RECENT:-0}" = 1 ]; then
@@ -1485,6 +1485,23 @@ FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$SNAPSHOT" --j
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
     and .paths.status_log.last_event.raw == $event and [.hints.open_decisions[].key] == ["api","access"])
 ' >/dev/null || fail "a previous green event overrode the attributed tmux run or cleared an open key"
+cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-unverified-run.meta"
+sed '/^spawn_gen=/d' "$TMP_ROOT/before-unverified-run.meta" > "$rendered_home/state/ledger-task.meta"
+unverified_ledger_row="failed fm/ledger-task ${tmux_worker_head:0:7} 2026-07-30 22:05"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_BRANCH=fm/other-worker FM_TEST_DAEMON_DOWN=1 \
+  FM_TEST_RUNS_LIST="$unverified_ledger_row" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+    any(.tasks[]; .id == "ledger-task" and .current_state.state == "unknown"
+      and .current_state.source == "run-step" and (.current_state.detail | endswith("failed - unverified"))
+      and [.hints.open_decisions[].key] == ["api","access"])
+' >/dev/null || fail "Fleet cleared independent decisions on an unverified run"
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_BRANCH=fm/other-worker FM_TEST_DAEMON_DOWN=1 \
+  FM_TEST_RUNS_LIST="$unverified_ledger_row" run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish the unverified run"
+jq -e '.invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+  and [.decisions_open[].key] == ["api","access"]
+  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer cleared independent decisions on an unverified run"
+mv "$TMP_ROOT/before-unverified-run.meta" "$rendered_home/state/ledger-task.meta"
 printf '%s\n' "$socket_event" >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_RECENT=1 FM_TEST_DAEMON_INCONCLUSIVE=1 \
   run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$socket_event" '
@@ -1681,41 +1698,47 @@ cp "$TMP_ROOT/checkout-workers.backlog" "$rendered_home/data/backlog.md"
 
 real_git=$(command -v git)
 real_checkout_node=$(command -v node)
+healthy_worktree="$rendered_home/projects/healthy-worker"
+healthy_git_dir=$(git -C "$healthy_worktree" rev-parse --absolute-git-dir)
 cat > "$TMP_ROOT/stalled-checkout-stat.cjs" <<'JS'
-const fs = require("node:fs");
+const { existsSync, writeFileSync } = require("node:fs");
+const fs = require("node:fs/promises");
+const { execFileSync } = require("node:child_process");
 const { syncBuiltinESMExports } = require("node:module");
-const stat = fs.statSync;
-fs.statSync = (path, ...args) => {
+const stat = fs.stat;
+const mark = process.env.FM_TEST_GIT_STALL_MARK;
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+fs.stat = async (path, ...args) => {
   if (path === `${process.env.FM_TEST_EARLY_WORKTREE}/.git`) {
-    fs.writeFileSync(`${process.env.FM_TEST_GIT_STALL_MARK}.acceptance`, "");
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
+    while (!existsSync(`${mark}.early`)) await delay(10);
+    const next = process.env.FM_TEST_PEER_NEXT_HEAD;
+    if (next) {
+      execFileSync(process.env.FM_TEST_REAL_GIT, [
+        "-C", process.env.FM_TEST_HEALTHY_WORKTREE, "update-ref", "HEAD", next, process.env.FM_TEST_ACTIVE_RUN_HEAD,
+      ]);
+      writeFileSync(`${mark}.advanced`, "");
+    }
+    writeFileSync(`${mark}.acceptance`, "");
+    await delay(30000);
   }
-  return stat(path, ...args);
+  try {
+    return await stat(path, ...args);
+  } finally {
+    if (path === `${process.env.FM_TEST_HEALTHY_GIT_DIR}/config.worktree`) {
+      setImmediate(() => writeFileSync(`${mark}.early`, ""));
+    }
+  }
 };
 syncBuiltinESMExports();
 JS
 cat > "$late_probe_bin/node" <<'SH'
 #!/usr/bin/env bash
-if [ "${1##*/}" = fm-checkout-observation.mjs ] && [ "${2:-}" = accept ]; then
-  if [ -f "$FM_TEST_ACCEPTANCE_META" ] && [ "${3##*/}" = ledger-task.checkout.json ]; then
-    mv "$FM_TEST_ACCEPTANCE_META" "$FM_HOME/state/ledger-task.meta" || exit 1
-  fi
-  if [ -n "$FM_TEST_PEER_NEXT_HEAD" ]; then
-    case "${3##*/}" in
-      ledger-task.checkout.json)
-        receipt=$("$FM_TEST_REAL_CHECKOUT_NODE" "$@") || exit 1
-        [ -n "$receipt" ] || exit 1
-        printf '%s\n' "$receipt"
-        : > "$FM_TEST_GIT_STALL_MARK.early"
-        exit 0
-        ;;
-      slow-peer.checkout.json)
-        while [ ! -f "$FM_TEST_GIT_STALL_MARK.early" ]; do sleep 0.02; done
-        "$FM_TEST_REAL_GIT" -C "$FM_TEST_EARLY_WORKTREE" update-ref HEAD "$FM_TEST_PEER_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
-        : > "$FM_TEST_GIT_STALL_MARK.advanced"
-        ;;
-    esac
-  fi
+if [ "${1##*/}" = fm-checkout-observation.mjs ] && [ "${2:-}" = confirm ]; then
+  for receipt in "${@:3}"; do
+    if [ -f "$FM_TEST_ACCEPTANCE_META" ] && [[ "${receipt##*/}" == ledger-task.checkout* ]]; then
+      mv "$FM_TEST_ACCEPTANCE_META" "$FM_HOME/state/ledger-task.meta" || exit 1
+    fi
+  done
   if [ -n "$FM_TEST_CHECKOUT_STALL_MODULE" ]; then
     exec "$FM_TEST_REAL_CHECKOUT_NODE" --require "$FM_TEST_CHECKOUT_STALL_MODULE" "$@"
   fi
@@ -1746,16 +1769,23 @@ fi
 exec "$FM_TEST_REAL_GIT" "$@"
 SH
 chmod +x "$late_probe_bin/git"
-for phase in final-relaunch pr-metadata pr-replacement-green acceptance-stall simultaneous-timeouts serial-budget peer-head-change; do
+for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall simultaneous-timeouts serial-budget peer-head-change; do
   for projection in fleet writer; do
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
     acceptance_meta= peer_next_head= stall_module= serial_budget=0 checkout_concurrency=3 daemon_down=0
     run_status=running run_outcome= run_pr=
-    if [ "$phase" = final-relaunch ]; then
+    verified_peer=healthy-worker peer_state=working ledger_state=unknown
+    if [ "$phase" = final-relaunch ] || [ "$phase" = pr-relaunch-green ]; then
       acceptance_meta="$checkout_mark.meta"
-      sed 's/^spawn_gen=.*/spawn_gen=final-checkout-relaunch/' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
-      daemon_down=1
+      if [ "$phase" = final-relaunch ]; then
+        daemon_down=1
+        sed 's/^spawn_gen=.*/spawn_gen=final-checkout-relaunch/' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
+      else
+        run_status=completed run_outcome=checks-passed run_pr=$fixture_pr peer_state=done
+        sed '/^pr=/d; /^pr_head=/d; s/^spawn_gen=.*/spawn_gen=final-checkout-relaunch/' \
+          "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
+      fi
       unavailable='["ledger-task"]'
       decisions='[]'
       endpoint_exists=null
@@ -1770,17 +1800,19 @@ for phase in final-relaunch pr-metadata pr-replacement-green acceptance-stall si
         if [ "$phase" = pr-replacement-green ]; then
           run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
         fi
-      elif [ "$phase" = acceptance-stall ]; then
+      elif [ "$phase" = acceptance-stall ] || [ "$phase" = peer-head-change ]; then
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
-        checkout_concurrency=2
-        unavailable='["ledger-task"]'
-      elif [ "$phase" = simultaneous-timeouts ] || [ "$phase" = serial-budget ]; then
+        checkout_concurrency=2 verified_peer=slow-peer
+        unavailable='["healthy-worker","ledger-task"]'
+        if [ "$phase" = peer-head-change ]; then
+          git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
+          checkout_concurrency=1 peer_next_head=$next_head daemon_down=1 ledger_state=blocked
+          decisions='["pipeline","api","vendor"]'
+          unavailable='["healthy-worker"]'
+        fi
+      else
         unavailable='["ledger-task","slow-peer"]'
         if [ "$phase" = serial-budget ]; then serial_budget=1; checkout_concurrency=1; fi
-      else
-        git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head"
-        peer_next_head=$next_head
-        unavailable='["ledger-task"]'
       fi
     fi
     if [ "$projection" = fleet ]; then
@@ -1793,6 +1825,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green acceptance-stall si
       FM_TEST_ACCEPTANCE_META="$acceptance_meta" FM_TEST_GIT_STALL_MARK="$checkout_mark" FM_TEST_FINAL_CHECKOUT_WORKERS=1 \
       FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_CHECKOUT_STALL_MODULE="$stall_module" \
       FM_TEST_EARLY_WORKTREE="$cancelled_worktree" FM_TEST_PEER_NEXT_HEAD="$peer_next_head" \
+      FM_TEST_HEALTHY_WORKTREE="$healthy_worktree" FM_TEST_HEALTHY_GIT_DIR="$healthy_git_dir" \
       FM_TEST_SERIAL_CHECKOUT_BUDGET="$serial_budget" FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_DAEMON_DOWN="$daemon_down" \
       FM_TEST_RUN_STATUS="$run_status" FM_TEST_RUN_OUTCOME="$run_outcome" FM_TEST_RUN_PR="$run_pr" \
       FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 FM_SNAPSHOT_LOCAL_READ_CONCURRENCY="$checkout_concurrency" \
@@ -1823,10 +1856,10 @@ for phase in final-relaunch pr-metadata pr-replacement-green acceptance-stall si
     elif [ "$phase" = pr-replacement-green ]; then
       if [ "$projection" = fleet ]; then
         jq -e --arg run_pr "$fixture_pr" 'any(.tasks[]; .id == "ledger-task"
-          and .pr == {source:"meta",url:"https://github.com/example/fixture/pull/52"}
+          and .pr == {source:"meta",url:$run_pr}
           and .current_state.state == "done" and .current_state.source == "run-step"
           and (.current_state.detail | endswith(" · run PR: " + $run_pr)))' \
-          "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet lost the current PR registration or its prior run evidence"
+          "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet changed the captured PR registration or lost its run evidence"
       else
         jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
           and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
@@ -1834,20 +1867,28 @@ for phase in final-relaunch pr-metadata pr-replacement-green acceptance-stall si
       fi
     elif [ "$projection" = fleet ]; then
       jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" \
-        --argjson exists "$endpoint_exists" --arg detail "$unavailable_detail" '
+        --argjson exists "$endpoint_exists" --arg detail "$unavailable_detail" \
+        --arg peer "$verified_peer" --arg peer_state "$peer_state" --arg ledger_state "$ledger_state" '
         [.tasks[] | select(.current_state.state == "unknown") | .id] == $unavailable
-        and any(.tasks[]; .id == "ledger-task" and .current_state.detail == $detail
+        and any(.tasks[]; .id == "ledger-task" and .current_state.state == $ledger_state
+          and (if $ledger_state == "blocked" then .current_state.source == "status-log"
+               and (.current_state.detail | endswith("daemon socket down"))
+               else .current_state.detail == $detail end)
           and .endpoint.exists == $exists and [.hints.open_decisions[].key] == $decisions)
-        and any(.tasks[]; .id == "healthy-worker" and .current_state.state == "working"
+        and any(.tasks[]; .id == $peer and .current_state.state == $peer_state
           and .current_state.source == "run-step" and .endpoint.exists == true)
       ' "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet mishandled final revalidation during $phase"
     else
-      jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" --argjson exists "$endpoint_exists" '
+      jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" --argjson exists "$endpoint_exists" \
+        --arg peer "$verified_peer" --arg peer_state "$peer_state" --arg ledger_state "$ledger_state" '
         .valid == false and .invalidity == {kind:"child_current_unavailable",ids:$unavailable}
         and [.decisions_open[].key] == $decisions
-        and all(.holds[]; .id != "ledger-task")
-        and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == $exists)
-        and any(.active_children[]; .id == "healthy-worker" and .state == "working" and .source == "run-step")
+        and any(.endpoints[]; .id == "ledger-task" and .state == $ledger_state and .endpoint.exists == $exists)
+        and (if $ledger_state == "blocked" then
+               any(.holds[]; .id == "ledger-task" and (.reason | endswith("daemon socket down")))
+             else all(.holds[]; .id != "ledger-task") end)
+        and (if $peer_state == "working" then any(.active_children[]; .id == $peer and .state == "working" and .source == "run-step")
+             else any(.endpoints[]; .id == $peer and .state == "done" and .source == "run-step") end)
       ' "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer mishandled final revalidation during $phase"
     fi
   done

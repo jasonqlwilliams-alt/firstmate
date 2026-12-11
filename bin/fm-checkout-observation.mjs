@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 
 function statStamp(stat) {
   if (!stat) return null;
@@ -20,17 +20,17 @@ function unchanged(witness) {
 
 async function confirm(file) {
   try {
-    const { id, witness } = JSON.parse(await readFile(file, "utf8"));
+    const witness = JSON.parse(await readFile(file, "utf8"));
     for (const [path, previous] of witness) {
       const current = await stat(path, { bigint: true }).catch((error) => {
         if (error.code === "ENOENT") return null;
         throw error;
       });
-      if (statStamp(current) !== previous) return;
+      if (statStamp(current) !== previous) return null;
     }
-    process.stdout.write(`${id}\n`);
+    return basename(file, ".checkout.json");
   } catch {
-    return;
+    return null;
   }
 }
 
@@ -62,12 +62,9 @@ try {
   if (mode === "observe") {
     const witness = observe(...args);
     if (witness) process.stdout.write(JSON.stringify(witness));
-  } else if (mode === "accept") {
-    const [file, id] = args;
-    const witness = JSON.parse(readFileSync(file, "utf8"));
-    if (unchanged(witness)) process.stdout.write(JSON.stringify({ id, witness }));
   } else if (mode === "confirm") {
-    await Promise.all(args.map(confirm));
+    const confirmed = (await Promise.all(args.map(confirm))).filter(id => id !== null);
+    if (confirmed.length > 0) process.stdout.write(`${confirmed.join("\n")}\n`);
   }
 } catch {
   process.exitCode = 1;
