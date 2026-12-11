@@ -122,6 +122,7 @@ function readMetadata(timeout, library, script, args) {
     (error, stdout) => {
       if (!error && stdout === "current\n") resolve({ state: "current" });
       else if (error?.code === 1) resolve({ state: "replaced" });
+      else if (error?.code === 3) resolve({ state: "refused" });
       else resolve(null);
     });
   });
@@ -192,8 +193,9 @@ async function confirmStandalone(deadline, worktree, branch, head, library, live
   const observations = await verifyMetadata([sample],
     1, deadline, dirname(library), `
     . "$1/fm-backend.sh"
+    [ ! -L "$2" ] || exit 3
     [ -n "$3" ] && fm_backend_metadata_parent_is_observable "$2" || exit 2
-    [ ! -L "$2" ] && [ -e "$2" ] || exit 1
+    [ -e "$2" ] || exit 1
     [ -f "$2" ] && [ -r "$2" ] || exit 2
     identity=$(fm_backend_endpoint_park_identity "$2") || exit 2
     [ "$identity" = "$3" ] && [ "$(fm_meta_get "$2" worktree)" = "$4" ] || exit 1
@@ -202,6 +204,7 @@ async function confirmStandalone(deadline, worktree, branch, head, library, live
   await drainChanges();
   const launch = observations.find(observation => !observation.invalid);
   if (!launch) return "generation-unverified";
+  if (launch.result.state === "refused") return "metadata-refused";
   if (launch.result.state === "replaced") return "generation-replaced";
   return checkout.complete && !checkout.invalid ? "current" : "checkout-unverified";
 }

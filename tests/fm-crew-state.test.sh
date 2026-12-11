@@ -609,17 +609,32 @@ test_daemon_claim_over_live_run_reads_run_alive() {
 # survive after the daemon exits.
 test_socket_refusal_over_stale_fixing_run_reports_blocked() {
   reset_fakes
-  local d out diagnostic
+  local d out mode diagnostic observed template
+  local -a brief_args
   d=$(new_case daemon-socket-refused)
   make_repo_on_branch "$d/wt" fm/feat-dq
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-dq.meta" "window=fm:fm-feat-dq" "worktree=$d/wt" "kind=ship"
   FM_FAKE_AXI_STATUS="$(run_fixing_active_quiet fm/feat-dq)"
-  for diagnostic in 'connection refused' 'socket is missing' 'daemon is not running'; do
-    printf 'blocked [key=pipeline]: no-mistakes daemon: %s\n' "$diagnostic" > "$d/state/feat-dq.status"
-    out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" run_crew_state "$d" feat-dq)
-    assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: $diagnostic" \
-      "a confirmed outage overrides a stale legacy run"
+  for mode in ship scout; do
+    if [ "$mode" = scout ]; then brief_args=(--scout); else brief_args=(--mode no-mistakes); fi
+    FM_HOME="$d" FM_DATA_OVERRIDE="$d/data" "$ROOT/bin/fm-brief.sh" "fixture-$mode" firstmate "${brief_args[@]}" >/dev/null \
+      || fail "the $mode brief could not be generated"
+    template=$(awk -F '`' '{for (i=2; i<=NF; i+=2) if (index($i, "{the daemon error}")) print $i}' \
+      "$d/data/fixture-$mode/brief.md")
+    for diagnostic in 'connection refused' 'socket is missing' 'daemon is not running'; do
+      if observed=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" "$d/fakebin/no-mistakes" daemon status 2>&1); then
+        fail "the daemon fixture did not produce an outage"
+      fi
+      : > "$d/state/feat-dq.status"
+      "$ROOT/bin/fm-status-append.sh" "$d/state/feat-dq.status" "${template//\{the daemon error\}/$observed}" \
+        || fail "the status writer rejected the $mode brief's outage event"
+      out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" run_crew_state "$d" feat-dq)
+      assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: $diagnostic" \
+        "a confirmed outage reported using the $mode brief overrides a stale run"
+    done
+    out=$(run_crew_state "$d" feat-dq action)
+    assert_contains "$out" "state: blocked · source: status-log" "watcher actions recognize the $mode brief's outage event"
   done
   out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC='status unavailable' run_crew_state "$d" feat-dq)
   assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run when confirmation fails"

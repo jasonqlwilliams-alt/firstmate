@@ -323,7 +323,7 @@ STATUS_PROTOCOL="   \`$STATUS_APPEND_BIN $STATUS_FILE \"{state}: {one short line
 IFS= read -r -d '' PIPELINE_DAEMON_RULE <<'EOF' || true
 7. Never stop, restart, or update the shared `no-mistakes` daemon. Only firstmate manages it because restarting it interrupts every lane's in-flight runs.
    Before you append `blocked:` about the pipeline, run bounded `no-mistakes daemon status` and `no-mistakes axi status` checks.
-   If the daemon status confirms an outage, append `blocked: {the daemon error}` and stop even if the persisted run record still says running or fixing.
+   If the daemon status confirms an outage, append `blocked: no-mistakes daemon: {the daemon error}` and stop even if the persisted run record still says running or fixing.
    A run record failed with a daemon error is also a real block.
    If the daemon answers and the run is still running or fixing, reattach and keep going.
    A drive timeout or generic unreachability alone cannot confirm a daemon outage because the fix round can continue after the waiting call ends.

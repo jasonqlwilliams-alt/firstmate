@@ -636,7 +636,12 @@ snapshot_mark_optional_present() {  # <source> <destination>
 }
 
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
-  fm_backend_metadata_generation_is_current "$1" "$STATE/$2.meta"
+  local status=0
+  fm_backend_metadata_generation_is_current "$1" "$STATE/$2.meta" || status=$?
+  if [ "$status" -eq 3 ]; then
+    : > "$1.refused" || return 2
+  fi
+  return "$status"
 }
 
 prefetch_task_observations() {  # <meta> <id>
@@ -654,6 +659,7 @@ prefetch_task_observations() {  # <meta> <id>
   report_capture="$SNAPSHOT_TASK_DIR/$id.report"
 
   snapshot_task_generation_is_current "$meta" "$id" || generation_status=$?
+  [ ! -f "$meta.refused" ] || return 0
   if [ "$generation_status" != 0 ] || ! status_capture_file "$status_log" "$status_capture"; then
     if [ -e "$status_capture" ] || [ -L "$status_capture" ]; then return 1; fi
     : > "$status_capture.unavailable" || current_rc=1
@@ -747,6 +753,7 @@ prefetch_task_observations() {  # <meta> <id>
   if [ "$generation_status" = 0 ]; then
     snapshot_task_generation_is_current "$meta" "$id" || generation_status=$?
   fi
+  [ ! -f "$meta.refused" ] || return 0
   if [ "$generation_status" != 0 ]; then
     rm -f -- "$report_capture"
     if [ "$generation_status" = 1 ]; then
@@ -823,6 +830,18 @@ prefetch_task_current_states() {
   fi
 }
 
+FM_REFUSED_METADATA_JQ='
+  def metadata_refused_reason: "task metadata is not a regular file";
+  def refused_task($status_event; $observed):
+    {id,kind:null,backend:"unknown",
+     paths:{meta:{path:.paths.meta.path,present:true},
+            status_log:($status_event + {path:.paths.status_log.path})},
+     current_state:{state:"unknown",source:"none",detail:metadata_refused_reason,
+                    raw:"",observed_at:$observed,freshness:"fresh"},
+     endpoint:{target:null,exists:null,agent_alive:"unknown",status:"unknown",
+               observed_at:$observed,freshness:"fresh"}};
+'
+
 task_json_one() {  # <captured-meta>
   local meta=$1 original_meta id kind harness mode yolo project worktree home projects spawn_gen backend target status_log report_path
   local remote_host remote_root current_file endpoint_file observation_line
@@ -834,12 +853,9 @@ task_json_one() {  # <captured-meta>
   original_meta="$STATE/$id.meta"
   if [ -f "$meta.refused" ]; then
     event_json=$(status_event_json "" "$STATE/$id.status") || return 1
-    jq -n --arg id "$id" --arg path "$original_meta" --arg observed "$SNAPSHOT_NOW" --argjson event "$event_json" '
-      {id:$id,kind:null,backend:"unknown",paths:{meta:{path:$path,present:true},status_log:$event},
-       current_state:{state:"unknown",source:"none",detail:"task metadata is not a regular file",
-                      raw:"",observed_at:$observed,freshness:"fresh"},
-       endpoint:{target:null,exists:null,agent_alive:"unknown",status:"unknown",
-                 observed_at:$observed,freshness:"fresh"}}
+    jq -n --arg id "$id" --arg path "$original_meta" --arg observed "$SNAPSHOT_NOW" --argjson event "$event_json" "$FM_REFUSED_METADATA_JQ"'
+      {id:$id,paths:{meta:{path:$path},status_log:$event}}
+      | refused_task($event; $observed)
     '
     return $?
   fi
@@ -2304,7 +2320,7 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
   fi
 
   jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" \
-    --slurpfile accepted "$accepted" '
+    --slurpfile accepted "$accepted" "$FM_REFUSED_METADATA_JQ"'
     ($unverified | split("\n")) as $ids
     | (($accepted[0].checkouts // []) | map({key:.,value:true}) | from_entries) as $checkouts
     | ($accepted[0].metadata // {}) as $metadata
@@ -2312,7 +2328,9 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
         .current_state.durable_decisions as $open
         | .hints += {open_decisions:$open,pending_decision:any($open[]; .verb == "needs-decision"),
                      blocked_event:any($open[]; .verb == "blocked")};
-    map(if .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
+    map(if $metadata[.id].state == "refused" then
+        refused_task($no_status; .current_state.observed_at)
+      elif .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
         | .paths.report.present = false
@@ -2337,15 +2355,18 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
   no_activities=$(bounded_parent_activities_json "" false) || return 1
   jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --slurpfile tasks "$tasks_file" --slurpfile accepted "$accepted" \
     --argjson no_activities "$no_activities" \
-    "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS"'
+    "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_REFUSED_METADATA_JQ"'
     ($unverified | split("\n")) as $ids
     | ($tasks[0] | map(select(.current_state.state == "unknown")
        | {key:.id,value:.current_state.detail}) | from_entries) as $reasons
     | ($accepted[0].metadata // {}) as $metadata
     | .records |= map(if .remote == false and (.id as $id | $ids | index($id) != null) then
-        ($metadata[.id].state == "replaced") as $replaced
+        $metadata[.id].state as $generation
+        | ($generation == "replaced" or $generation == "refused") as $replaced
         | .current = {state:"unknown",reason:($reasons[.id] //
-            (if $replaced then "task generation changed during snapshot" else "task generation could not be revalidated during snapshot" end))}
+            (if $generation == "refused" then metadata_refused_reason
+             elif $replaced then "task generation changed during snapshot"
+             else "task generation could not be revalidated during snapshot" end))}
         | if .provenance.summary_source == "local-ledger" and (durable_inventory_valid | not) then
             .provenance = {selected:"unknown",structured_home:.home,parent_event_role:"fallback-only-not-current"}
             | .freshness += {status:"unknown",age_seconds:null}

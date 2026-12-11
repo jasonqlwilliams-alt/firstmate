@@ -668,6 +668,7 @@ emit_attributed_run() {
       case "$accepted" in
         current) ;;
         checkout-unverified) checkout_current=false ;;
+        metadata-refused) emit unknown none "task metadata is not a regular file" ;;
         generation-replaced) emit unknown none "task generation changed during state read" ;;
         *) emit unknown none "task generation could not be revalidated" ;;
       esac

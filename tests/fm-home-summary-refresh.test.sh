@@ -321,8 +321,19 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   and any(.endpoints[]; .id == "ledger-task" and .state == "working" and .endpoint.exists == true)
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
   || fail "the writer lost the attributed worker or exposed its in-flight hold as queued"
-mv "$TMP_ROOT/worker-unheld.backlog" "$HOME_DIR/data/backlog.md"
 cp "$HOME_DIR/state/home-summary.json" "$TMP_ROOT/verified-worker-summary.json"
+cp "$HOME_DIR/state/ledger-task.meta" "$TMP_ROOT/retained-worker.meta"
+ln -s "$TMP_ROOT/retained-worker.meta" "$TMP_ROOT/refused-during-probe.meta"
+FM_TEST_STATUS_RELAUNCH_META="$TMP_ROOT/refused-during-probe.meta" FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" \
+  run_writer "$NOW_ONE" "$EPOCH_ONE" || fail "metadata refusal during the worker probe prevented publication"
+[ -L "$HOME_DIR/state/ledger-task.meta" ] || fail "the probe fixture did not replace the metadata with a symlink"
+jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+  and .active_children == []
+  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.target == null)' \
+  "$HOME_DIR/state/home-summary.json" >/dev/null || fail "the writer lost a held worker refused during its probe"
+unlink "$HOME_DIR/state/ledger-task.meta"
+mv "$TMP_ROOT/retained-worker.meta" "$HOME_DIR/state/ledger-task.meta"
+mv "$TMP_ROOT/worker-unheld.backlog" "$HOME_DIR/data/backlog.md"
 mv "$HOME_DIR/data/backlog.md" "$TMP_ROOT/worker-backlog.md"
 printf 'needs-decision [key=independent]: confirm the deployment window\n' > "$HOME_DIR/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_writer "$NOW_ONE" "$EPOCH_ONE" \
@@ -855,10 +866,10 @@ cp "$LOCAL_PARENT/state/local-mate.meta" "$archived_meta"
 ln -s "$archived_meta" "$resampled_meta"
 PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
   FM_TEST_MATE_LATE_LEDGER="$later_mate/state/home-summary.json" local_parent_snapshot | jq -e '
-    any(.tasks[]; .id == "local-mate" and .endpoint.exists == null and .endpoint.agent_alive == "unknown"
-      and .current_state.detail == "task generation changed during snapshot")
+    any(.tasks[]; .id == "local-mate" and .kind == null and .endpoint.target == null and .endpoint.exists == null
+      and .current_state.detail == "task metadata is not a regular file")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
-      and .current.reason == "task generation changed during snapshot" and .active_children == [] and .endpoints == []
+      and .current.reason == "task metadata is not a regular file" and .active_children == [] and .endpoints == []
       and .terminal_evidence.captured == false and .terminal_evidence.reason == .current.reason)
   ' >/dev/null || fail "Fleet retained an observation after the live record became a symlink"
 [ -L "$LOCAL_PARENT/state/local-mate.meta" ] || fail "the fixture did not replace the record with a symlink"
@@ -2151,19 +2162,28 @@ cmp -s "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race
   || fail "final checkout revalidation rewrote the source status log"
 
 git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
-for metadata_change in relaunch pr-only; do
-  for projection in fleet writer; do
+for metadata_change in relaunch pr-only symlink; do
+  for projection in fleet writer bearings; do
+    if [ "$projection" = bearings ] && [ "$metadata_change" != symlink ]; then continue; fi
     worker_meta="$rendered_home/state/ledger-task.meta"
     cp "$TMP_ROOT/before-final-checkout.meta" "$worker_meta"
     checkout_mark="$TMP_ROOT/backlog-$metadata_change-$projection"
-    if [ "$metadata_change" = relaunch ]; then
+    if [ "$metadata_change" = symlink ]; then
+      ln -s "$TMP_ROOT/before-final-checkout.meta" "$checkout_mark.meta"
+      sed '/^- \[ \] ledger-task - /s/$/ (hold: waiting on deployment) (hold-kind: external)/' \
+        "$TMP_ROOT/checkout-workers.backlog" > "$rendered_home/data/backlog.md"
+    elif [ "$metadata_change" = relaunch ]; then
       sed 's/^spawn_gen=.*/spawn_gen=trailing-backlog-relaunch/' "$worker_meta" > "$checkout_mark.meta"
     else
       sed '/^spawn_gen=/d' "$TMP_ROOT/before-final-checkout.meta" > "$worker_meta"
       sed -e 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' -e "s/^pr_head=.*/pr_head=$next_head/" \
         "$worker_meta" > "$checkout_mark.meta"
     fi
-    if [ "$projection" = fleet ]; then projection_args=("$SNAPSHOT" --json); else projection_args=("$WRITER"); fi
+    case "$projection" in
+      fleet) projection_args=("$SNAPSHOT" --json) ;;
+      writer) projection_args=("$WRITER") ;;
+      bearings) projection_args=("$ROOT/bin/fm-bearings-snapshot.sh" --json) ;;
+    esac
     PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
       FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_REAL_CHECKOUT_SED="$real_checkout_sed" FM_TEST_REAL_GIT="$real_git" \
       FM_TEST_READ_BACKLOG="$checkout_mark.reads" FM_TEST_BACKLOG_RELAUNCH_READ=3 \
@@ -2173,7 +2193,30 @@ for metadata_change in relaunch pr-only; do
       || fail "$projection did not publish after a $metadata_change edit during the final backlog read"
     [ ! -e "$checkout_mark.meta" ] && [ "$(<"$checkout_mark.reads")" = 3 ] \
       || fail "the metadata edit did not occur during the third backlog read"
-    if [ "$projection" = fleet ]; then
+    if [ "$metadata_change" = symlink ]; then
+      [ -L "$worker_meta" ] && [ ! -L "$checkout_mark.meta" ] \
+        || fail "the held worker did not become a symlink during final acceptance"
+      case "$projection" in
+        fleet)
+          jq -e '(.main_inventory.valid | not) and .main_inventory.refused_metadata == ["ledger-task"]
+            and any(.tasks[]; .id == "ledger-task" and .backlog.current_role == "held"
+              and .kind == null and .endpoint.target == null and .paths.status_log.available == false
+              and .current_state.detail == "task metadata is not a regular file")' \
+            "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet lost the held worker's late refusal" ;;
+        writer)
+          jq -e '.invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+            and all(.decisions_open[]; .id != "ledger-task")
+            and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.target == null)' \
+            "$rendered_home/state/home-summary.json" >/dev/null || fail "Home Summary lost the held worker's late refusal" ;;
+        bearings)
+          jq -e 'all(.in_flight[]; .id != "ledger-task")
+            and any(.unhealthy_endpoints[]; .id == "ledger-task" and .exists == null
+              and .reason == "task metadata is not a regular file")' \
+            "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "default Bearings hid the held worker's late refusal" ;;
+      esac
+      unlink "$worker_meta"
+      cp "$TMP_ROOT/checkout-workers.backlog" "$rendered_home/data/backlog.md"
+    elif [ "$projection" = fleet ]; then
       jq -e 'any(.tasks[]; .id == "healthy-worker" and .current_state.state == "working"
         and .current_state.source == "run-step" and .endpoint.exists == true)' \
         "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet lost the healthy peer during the final backlog read"
