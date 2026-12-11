@@ -428,7 +428,7 @@ jobs:
           bearings_output=$(/bin/bash tests/fm-bearings-snapshot.test.sh)
           printf '%s\n' "$bearings_output"
           bearings_count=$(printf '%s\n' "$bearings_output" | grep -c '^ok - ')
-          expected_bearings_count=64
+          expected_bearings_count=66
           [ "$bearings_count" -eq "$expected_bearings_count" ] || {
             echo "::error::expected $expected_bearings_count Bearings tests, got $bearings_count"
             exit 1

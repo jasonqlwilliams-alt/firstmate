@@ -483,11 +483,12 @@ MODEL=$(printf '%s' "$SNAP" | jq \
        | .id as $id
        | ($refused_metadata | index($id) != null) as $refused
        | select($refused or .endpoint.exists == false or .endpoint.agent_alive == "dead")
-       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive}
-         + (if $refused then {reason:.current_state.detail} else {} end) ]
+       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive,
+          reason:(if $refused then .current_state.detail else null end)} ]
      + [ (.secondmate_current.records // [])[] as $m | $m.endpoints[]?
          | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
-         | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),exists:.endpoint.exists,agent:.endpoint.agent_alive} ]) as $unhealthy_all
+         | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),
+            exists:.endpoint.exists,agent:.endpoint.agent_alive,reason:null} ]) as $unhealthy_all
   | ([ (.secondmate_current.records // [])[]
        | ([.decisions_open[]? | select(.source == "backlog" and .verb == "captain-hold"
             and live_captain_call)]) as $captain_holds
@@ -679,6 +680,8 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         ((($snap.main_inventory.unstructured_current_count // 0)) as $n
          | if $n > 0 then {surface:("main unstructured current backlog row(s): \($n)"), reveal:"inspect main data/backlog.md In flight and Queued free-form rows"} else empty end),
         (if $all_in_flight == 0 and ($in_flight_all | length) > $in_flight_n then {surface:("in_flight showing \($in_flight_n) of \($in_flight_all | length)"), reveal:"--all-in-flight"} else empty end),
+        (if any($snap.tasks[]; .paths.status_log.available == false) then
+           {surface:"main status decision history unavailable", reveal:"inspect the parent status logs"} else empty end),
         (($snap.secondmate_current.records // [])[] as $m
          | $m.omitted[]? as $gap
          | if $gap.count == null and ($gap.surface == "active_children" or $gap.surface == "endpoints"

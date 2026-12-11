@@ -242,6 +242,7 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   and .generated == $now
   and .generated_epoch == $epoch
   and .valid == true and .reason == null and .invalidity == {kind:null,ids:[]}
+  and .counts.decisions_open == 0 and all(.omitted[]; .surface != "decisions_open")
   and .state == "active_child_work"
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "pane")
   and any(.endpoints[]; .id == "ledger-task" and .state == "working" and .endpoint.exists == true)
@@ -776,14 +777,22 @@ local_parent_snapshot | jq -e '
   and .main_inventory.orphan_in_flight == [] and .main_inventory.unowned_current == []
   and any(.tasks[]; .id == "refused-worker" and .kind == null and .endpoint.exists == null)
 ' >/dev/null || fail "Fleet omitted refused metadata without an in-flight owner"
-PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_MATE_MISSING=1 \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
   "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
     all(.in_flight[]; .id != "refused-worker")
+    and .unhealthy_endpoints[0].id == "local-mate" and .unhealthy_endpoints[0].exists == false
+    and (.unhealthy_endpoints[0] | has("reason") and .reason == null)
     and any(.unhealthy_endpoints[]; .id == "refused-worker" and .exists == null and .agent == "unknown"
       and .reason == "task metadata is not a regular file")
     and any(.gates[]; .id == "(main-inventory)" and (.title | contains("refused-worker")))
   ' >/dev/null || fail "Bearings hid the unresolved metadata diagnostic or invented a live worker"
+refused_bearings=$(PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_MATE_MISSING=1 \
+  FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh")
+assert_contains "$refused_bearings" 'unhealthy_endpoints[2]{id,backend,target,exists,agent,reason}:' \
+  "default Bearings includes the reason column after an ordinary endpoint"
+assert_contains "$refused_bearings" 'refused-worker,unknown,"-",null,unknown,task metadata is not a regular file' \
+  "default Bearings preserves the refused endpoint reason"
 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "unowned refused metadata prevented summary publication"
 jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
   and (.invalidity.ids | index("refused-worker") != null)
@@ -1456,29 +1465,45 @@ ln -s "$TMP_ROOT/foreign-status" "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
     any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
       and (.paths.status_log.present | not) and .paths.status_log.last_event.raw == ""
+      and .paths.status_log.available == false
       and .hints.open_decisions == [])
   ' >/dev/null || fail "Fleet attributed a foreign status log to the task"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
   || fail "the writer failed when the status log was refused"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == [] and .decisions_open == []
+  and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "the writer published evidence from a foreign status log"
 unlink "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+    any(.tasks[]; .id == "ledger-task" and .paths.status_log.present == false and .paths.status_log.available == true)
+  ' >/dev/null || fail "Fleet reported an absent status log as a failed capture"
 
 no_status_capture_bin="$TMP_ROOT/no-status-capture-bin"
 mkdir "$no_status_capture_bin"
-printf '#!/bin/sh\nexit 127\n' > "$no_status_capture_bin/perl"
+real_status_perl=$(command -v perl)
+cat > "$no_status_capture_bin/perl" <<'SH'
+#!/usr/bin/env bash
+if [ "$#" -ge 2 ] && [ "${*: -2:1}" = "$FM_TEST_REFUSE_STATUS_SOURCE" ]; then
+  exit 127
+fi
+exec "$FM_TEST_REAL_STATUS_PERL" "$@"
+SH
 chmod +x "$no_status_capture_bin/perl"
-printf 'blocked [key=pipeline]: daemon is not running\n' > "$rendered_home/state/ledger-task.status"
+printf '%s\n' 'needs-decision [key=release]: choose a release date' \
+  'blocked [key=pipeline]: daemon is not running' > "$rendered_home/state/ledger-task.status"
 PATH="$no_status_capture_bin:$PATH" FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 \
+  FM_TEST_REFUSE_STATUS_SOURCE="$rendered_home/state/ledger-task.status" FM_TEST_REAL_STATUS_PERL="$real_status_perl" \
   run_rendered_fixture "$SNAPSHOT" --json | jq -e '
     any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
-      and (.paths.status_log.present | not) and .hints.open_decisions == [])
+      and (.paths.status_log.present | not) and .paths.status_log.available == false and .hints.open_decisions == [])
   ' >/dev/null || fail "an unavailable status capture masked the independently attributed run"
 PATH="$no_status_capture_bin:$PATH" FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 \
+  FM_TEST_REFUSE_STATUS_SOURCE="$rendered_home/state/ledger-task.status" FM_TEST_REAL_STATUS_PERL="$real_status_perl" \
   run_rendered_fixture "$WRITER" || fail "unavailable status capture prevented publication"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .decisions_open == [] and .holds == []
+  and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})
   and any(.active_children[]; .id == "ledger-task" and .source == "run-step")' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "publication lost independent evidence when status capture was unavailable"
@@ -1934,7 +1959,8 @@ pass "live watcher cadence bounds publication staleness without signals"
 
 run_writer "$NOW_TWO" "$EPOCH_TWO" || fail "could not settle the ledger before the consumer check"
 jq '.landed += [{id:"published-only",title:"Published ledger sentinel",kind:"ship",
-                 completion:{verb:"merged",date:"2026-08-28"}}] | .counts.landed += 1' \
+                 completion:{verb:"merged",date:"2026-08-28"}}] | .counts.landed += 1
+    | .counts.decisions_open = null | .omitted += [{surface:"decisions_open",count:null}]' \
   "$HOME_DIR/state/home-summary.json" > "$HOME_DIR/state/home-summary.with-landed-fixture"
 mv -f "$HOME_DIR/state/home-summary.with-landed-fixture" "$HOME_DIR/state/home-summary.json"
 mkdir -p "$PARENT_HOME/state" "$PARENT_HOME/data" "$PARENT_HOME/config" "$PARENT_HOME/projects"
@@ -1961,6 +1987,8 @@ jq -e '
   and .secondmate_current.records[0].reconcile_inventory == null
   and (.secondmate_current.records[0].active_children | length) == 0
   and (.secondmate_current.records[0].holds | length) == 0
+  and .secondmate_current.records[0].counts.decisions_open == null
+  and any(.secondmate_current.records[0].omitted[]; . == {surface:"decisions_open",count:null})
   and any(.secondmate_current.records[0].landed[]; .id == "published-only"
     and .title == "Published ledger sentinel" and .completion == {verb:"merged",date:"2026-08-28"})
   and any(.secondmate_landed.records[]; .home_id == "mate" and .id == "published-only")

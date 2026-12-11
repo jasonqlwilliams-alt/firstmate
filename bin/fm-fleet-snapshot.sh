@@ -379,8 +379,10 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
 }
 
 status_event_json() {  # <observed-status-log> [<contract-path>]
-  local log=$1 path=${2:-$1} present=0 raw='' verb='' note=''
-  if [ -f "$log" ]; then
+  local log=$1 path=${2:-$1} present=0 available=true raw='' verb='' note=''
+  if [ -z "$log" ] || [ -f "$log.unavailable" ]; then
+    available=false
+  elif [ -f "$log" ]; then
     present=1
     raw=$(last_nonempty_line "$log" || true)
     verb=$(status_line_verb "$raw")
@@ -391,8 +393,9 @@ status_event_json() {  # <observed-status-log> [<contract-path>]
     --arg raw "$raw" \
     --arg verb "$verb" \
     --arg note "$note" \
+    --argjson available "$available" \
     --argjson present "$(bool_json "$present")" \
-    '{path:$path,present:$present,kind:"event_history",last_event:{state:$verb,note:$note,raw:$raw}}'
+    '{path:$path,present:$present,available:$available,kind:"event_history",last_event:{state:$verb,note:$note,raw:$raw}}'
 }
 
 first_pr_url_in_file() {  # <file>
@@ -656,7 +659,10 @@ prefetch_task_observations() {  # <meta> <id>
 
   snapshot_task_generation_is_current "$meta" "$id" || generation_current=0
   if [ "$generation_current" = 1 ]; then
-    status_capture_file "$status_log" "$status_capture" || current_rc=1
+    if ! status_capture_file "$status_log" "$status_capture"; then
+      if [ -e "$status_capture" ] || [ -L "$status_capture" ]; then return 1; fi
+      : > "$status_capture.unavailable" || current_rc=1
+    fi
     snapshot_mark_optional_present "$report_path" "$report_capture" || current_rc=1
   fi
 
@@ -721,6 +727,7 @@ prefetch_task_observations() {  # <meta> <id>
   # the manifest. If teardown/relaunch raced any read, discard the whole sample.
   if ! snapshot_task_generation_is_current "$meta" "$id"; then
     rm -f -- "$status_capture" "$report_capture"
+    : > "$status_capture.unavailable" || current_rc=1
     jq -n '{state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}' \
       > "$current_file" || current_rc=1
     endpoint_exists=null
@@ -1271,6 +1278,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
     | ($captain_holds_all
        + ([ $tasks[] as $t | ($t.hints.open_decisions // [])[]
             | {id:$t.id,key,verb,summary:(.summary | trunc(160)),reason:null,source:"status"} ])) as $decisions_all
+    | any($tasks[]; .paths.status_log.available == false) as $decisions_unavailable
     | ([ $queued_all[]
          | select((.unresolved_blocker_ids | length) > 0 or (.hold_reason != null and .hold_kind != null))
          | {id:(.id | trunc(120)),title:(.title | trunc(90)),
@@ -1350,7 +1358,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
           endpoint:(.endpoint + {target:((.endpoint.target // null) | if . == null then null else trunc(240) end)})}][:$child_n]),
         counts:{
           active_children:($active_all | length),
-          decisions_open:($decisions_all | length),
+          decisions_open:(if $decisions_unavailable then null else ($decisions_all | length) end),
           holds:($holds_all | length),
           queued:($queued_all | length),
           landed:($landed_all | length),
@@ -1358,7 +1366,9 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
         },
         omitted:[
           (if ($active_all | length) > $child_n then {surface:"active_children",count:(($active_all | length) - $child_n)} else empty end),
-          (if ($decisions_all | length) > $decisions_n then {surface:"decisions_open",count:(($decisions_all | length) - $decisions_n)} else empty end),
+          (if $decisions_unavailable then {surface:"decisions_open",count:null}
+           elif ($decisions_all | length) > $decisions_n then {surface:"decisions_open",count:(($decisions_all | length) - $decisions_n)}
+           else empty end),
           (if ($queued_all | length) > $queued_n then {surface:"queued",count:(($queued_all | length) - $queued_n)} else empty end),
           (if ($tasks | length) > $child_n then {surface:"endpoints",count:(($tasks | length) - $child_n)} else empty end),
           (if $landed_n > 0 and ($landed_all | length) > $landed_n then {surface:"landed",count:(($landed_all | length) - $landed_n)} else empty end)
@@ -1679,6 +1689,10 @@ trap snapshot_cleanup EXIT
 
 bounded_parent_activities_json() {  # <status-file>
   local f=$1 out rc reason script
+  if [ -n "$f" ] && [ -f "$f.unavailable" ]; then
+    jq -n '{records:[],available:false,input_truncated:false,retained_truncated:false,reasons:["read_failed"],lines_in_window:0,records_in_window:0}'
+    return
+  fi
   if [ ! -f "$f" ]; then
     jq -n '{records:[],available:true,input_truncated:false,retained_truncated:false,reasons:[],lines_in_window:0,records_in_window:0}'
     return 0
@@ -1915,7 +1929,8 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
                              lines:0,bytes:0,event_note_seen:false,contradiction:false};
   def retain_durable_inventory($backlog_readable):
-    (inventory_gap("decisions_open")
+    any(.omitted[]; .surface == "decisions_open" and .count == null) as $decisions_unavailable
+    | (inventory_gap("decisions_open")
        + ([.decisions_open[] | select(.source == "backlog" and .verb == "captain-hold")] | length)) as $decisions_total
     | (inventory_gap("holds") + ([.holds[] | select(.source == "backlog")] | length)) as $holds_total
     | (inventory_gap("queued") + (.queued | length)) as $queued_total
@@ -1932,13 +1947,14 @@ FM_SECONDMATE_DURABLE_JQ_DEFS='
     | ($decisions_total - ($inventory.decisions_open | length)) as $decisions_gap
     | ($holds_total - ($inventory.holds | length)) as $holds_gap
     | ($queued_total - ($inventory.queued | length)) as $queued_gap
-    | .counts += {decisions_open:inventory_count($decisions_gap; $inventory.decisions_open),
+    | .counts += {decisions_open:(if $decisions_unavailable then null else inventory_count($decisions_gap; $inventory.decisions_open) end),
                   holds:inventory_count($holds_gap; $inventory.holds),
                   queued:inventory_count($queued_gap; $inventory.queued),
                   landed:($inventory.counts.landed // ($inventory.landed | length))}
     | .omitted |= (map(select(.surface == "landed"))
-        + [({surface:"queued",count:$queued_gap}, {surface:"holds",count:$holds_gap},
-            {surface:"decisions_open",count:$decisions_gap}) | select(.count > 0)])
+        + [({surface:"queued",count:$queued_gap}, {surface:"holds",count:$holds_gap}) | select(.count > 0)]
+        + [if $decisions_unavailable then {surface:"decisions_open",count:null}
+           elif $decisions_gap > 0 then {surface:"decisions_open",count:$decisions_gap} else empty end])
     | withhold_inventory(["active_children","endpoints"])
     | discard_current_evidence
     | .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}

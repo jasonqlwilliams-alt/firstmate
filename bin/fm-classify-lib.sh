@@ -594,16 +594,19 @@ status_open_decisions() {  # <status-file> [with-outage-history]
 
 status_capture_file() {  # <source> <private-destination>
   local source=$1 destination=$2
-  [ ! -L "$source" ] && [ -f "$source" ] && [ -r "$source" ] || return 0
-  command -v perl >/dev/null 2>&1 || return 0
+  [ -e "$source" ] || [ -L "$source" ] || return 0
+  [ ! -L "$source" ] && [ -f "$source" ] && [ -r "$source" ] || return 1
+  command -v perl >/dev/null 2>&1 || return 1
   perl -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK -MFile::Copy=copy -e '
     my ($source, $destination) = @ARGV;
-    sysopen(my $file, $source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 0;
-    my @facts = stat($file) or exit 0;
-    exit 0 unless -f _;
+    sysopen(my $file, $source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
+    my @facts = stat($file) or exit 1;
+    exit 1 unless -f _;
     copy($file, $destination) or exit 1;
     utime($facts[8], $facts[9], $destination) or exit 1;
-  ' "$source" "$destination" 2>/dev/null || rm -f -- "$destination"
+  ' "$source" "$destination" 2>/dev/null && return 0
+  rm -f -- "$destination"
+  return 1
 }
 
 # 0 when <key> has a record in a folded "<key>\t<verb>\t<note>" open set.
