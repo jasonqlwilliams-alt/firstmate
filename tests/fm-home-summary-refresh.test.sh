@@ -1392,6 +1392,10 @@ if [ "${FM_TEST_MATE_STALL_OBSERVATION:-}" = "$1 $2" ] && [ -z "${FM_CREW_STATE_
 fi
 case "$1 $2" in
   'pane get')
+    if [ "$3" = w1:p7 ] && [ "${FM_TEST_WORKER_HERDR_MISSING:-0}" = 1 ]; then
+      printf '{"error":{"code":"pane_not_found"}}\n'
+      exit 1
+    fi
     if [ "$*" = 'pane get w1:p1 --session fmtest' ] && [ "${FM_TEST_MATE_HERDR_MISSING:-0}" = 1 ]; then
       if [ -n "$FM_TEST_MATE_HERDR_ABSENCE_MARK" ] && [ -z "$FM_CREW_STATE_META_OVERRIDE" ]; then
         if [ -e "$FM_TEST_MATE_HERDR_ABSENCE_MARK" ]; then sleep 20; fi
@@ -1404,9 +1408,11 @@ case "$1 $2" in
       printf '{"error":{"code":"transport_unavailable"}}\n'
       exit 1
     fi
-    jq -cn --arg pane "$3" --arg cwd "${FM_TEST_MATE_PANE_CWD:-$FM_TEST_MATE_HOME}" \
+    terminal=fixture-terminal
+    [ "$3" != w1:p7 ] || terminal=${FM_TEST_WORKER_TERMINAL:-fixture-terminal}
+    jq -cn --arg pane "$3" --arg terminal "$terminal" --arg cwd "${FM_TEST_MATE_PANE_CWD:-$FM_TEST_MATE_HOME}" \
       --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
-      '{result:{pane:{pane_id:$pane,terminal_id:"fixture-terminal",cwd:$cwd,foreground_cwd:$current}}}' ;;
+      '{result:{pane:{pane_id:$pane,terminal_id:$terminal,cwd:$cwd,foreground_cwd:$current}}}' ;;
   'pane read')
     if [ -n "${FM_TEST_MATE_READ_MARK:-}" ]; then : > "$FM_TEST_MATE_READ_MARK"; fi
     printf 'fixture pane\n%s\n' "${FM_TEST_WORKER_FOOTER:-}" ;;
@@ -1427,6 +1433,7 @@ case "$1 $2" in
       "${FM_TEST_MATE_REGISTERED_HARNESS:-codex}" "${FM_TEST_MATE_AGENT_STATUS:-idle}" ;;
   'pane process-info')
     if [ -n "${FM_TEST_MATE_DETAILS_MARK:-}" ]; then touch "$FM_TEST_MATE_DETAILS_MARK"; fi
+    if [ "$4" = w1:p7 ] && [ -n "${FM_TEST_WORKER_PROCESS_MARK:-}" ]; then : > "$FM_TEST_WORKER_PROCESS_MARK"; fi
     jq -cn --arg pane "$4" --arg name "$FM_TEST_MATE_COMMAND" --argjson pid "${FM_TEST_MATE_PID:-1001}" '
       {result:{type:"pane_process_info",process_info:{pane_id:$pane,shell_pid:1000,
         foreground_processes:[{pid:$pid,name:$name,argv0:$name}]}}}' ;;
@@ -1708,7 +1715,7 @@ const stat = fs.stat;
 const mark = process.env.FM_TEST_GIT_STALL_MARK;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 fs.stat = async (path, ...args) => {
-  if (path === `${process.env.FM_TEST_EARLY_WORKTREE}/.git` && !process.env.FM_TEST_METADATA_HEAD) {
+  if (path === `${process.env.FM_TEST_EARLY_WORKTREE}/.git` && !process.env.FM_TEST_METADATA_PHASE) {
     while (!existsSync(`${mark}.early`)) await delay(10);
     const next = process.env.FM_TEST_PEER_NEXT_HEAD;
     if (next) {
@@ -1748,11 +1755,23 @@ chmod +x "$late_probe_bin/node"
 real_checkout_sed=$(command -v sed)
 cat > "$late_probe_bin/sed" <<'SH'
 #!/usr/bin/env bash
-if [ -n "$FM_TEST_METADATA_HEAD" ] && [ -f "$FM_TEST_GIT_STALL_MARK.early" ] \
-  && [ "${*: -1}" = "$FM_HOME/state/ledger-task.meta" ] && [ ! -e "$FM_TEST_GIT_STALL_MARK.advanced" ]; then
-  "$FM_TEST_REAL_GIT" -C "$FM_TEST_HEALTHY_WORKTREE" update-ref HEAD "$FM_TEST_METADATA_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" \
-    || exit 1
-  : > "$FM_TEST_GIT_STALL_MARK.advanced"
+if [ -f "$FM_TEST_GIT_STALL_MARK.early" ] && [ "${*: -1}" = "$FM_HOME/state/ledger-task.meta" ] \
+  && [ ! -e "$FM_TEST_GIT_STALL_MARK.metadata" ]; then
+  case "$FM_TEST_METADATA_PHASE" in
+    metadata-head-change)
+      "$FM_TEST_REAL_GIT" -C "$FM_TEST_HEALTHY_WORKTREE" update-ref HEAD "$FM_TEST_METADATA_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" \
+        || exit 1
+      : > "$FM_TEST_GIT_STALL_MARK.metadata" ;;
+    metadata-stall)
+      : > "$FM_TEST_GIT_STALL_MARK.metadata"
+      exec sleep 30 ;;
+    pr-metadata)
+      prior=$("$FM_TEST_REAL_CHECKOUT_SED" "$@") || exit 1
+      mv "$FM_TEST_METADATA_PR" "$FM_HOME/state/ledger-task.meta" || exit 1
+      : > "$FM_TEST_GIT_STALL_MARK.metadata"
+      printf '%s\n' "$prior"
+      exit 0 ;;
+  esac
 fi
 exec "$FM_TEST_REAL_CHECKOUT_SED" "$@"
 SH
@@ -1782,11 +1801,12 @@ SH
 chmod +x "$late_probe_bin/git"
 for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall \
     simultaneous-timeouts serial-budget peer-head-change peer-head-change-same-batch peer-head-change-later-batch \
-    metadata-head-change; do
+    metadata-head-change metadata-stall; do
   for projection in fleet writer; do
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
-    acceptance_meta= peer_next_head= metadata_head= stall_module= serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0
+    acceptance_meta= peer_next_head= metadata_head= metadata_phase= metadata_pr= stall_module=
+    serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0
     run_status=running run_outcome= run_pr=
     verified_peer=healthy-worker peer_state=working ledger_state=unknown
     if [ "$phase" = final-relaunch ] || [ "$phase" = pr-relaunch-green ]; then
@@ -1807,17 +1827,26 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
       decisions='["api","vendor"]'
       endpoint_exists=true
       unavailable_detail="worktree checkout could not be revalidated"
-      if [ "$phase" = pr-metadata ] || [ "$phase" = pr-replacement-green ]; then
-        acceptance_meta="$checkout_mark.meta"
-        sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
-        if [ "$phase" = pr-replacement-green ]; then
-          run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
-        fi
-      elif [ "$phase" = metadata-head-change ]; then
+      if [[ "$phase" == metadata-* || "$phase" == pr-metadata ]]; then
         sed '/^spawn_gen=/d' "$TMP_ROOT/before-final-checkout.meta" > "$rendered_home/state/ledger-task.meta"
         git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
-        metadata_head=$next_head stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
-        unavailable='["healthy-worker"]' ledger_state=working verified_peer=slow-peer
+        metadata_phase=$phase stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
+        case "$phase" in
+          metadata-head-change)
+            metadata_head=$next_head
+            unavailable='["healthy-worker"]' ledger_state=working verified_peer=slow-peer ;;
+          metadata-stall)
+            checkout_concurrency=1 unavailable='["ledger-task"]' verified_peer=slow-peer
+            endpoint_exists=null unavailable_detail="task generation could not be revalidated during snapshot" ;;
+          pr-metadata)
+            metadata_pr="$checkout_mark.meta"
+            sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' \
+              "$rendered_home/state/ledger-task.meta" > "$metadata_pr" ;;
+        esac
+      elif [ "$phase" = pr-replacement-green ]; then
+        acceptance_meta="$checkout_mark.meta"
+        sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
+        run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
       elif [[ "$phase" == acceptance-stall || "$phase" == peer-head-change* ]]; then
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
         checkout_concurrency=2
@@ -1848,6 +1877,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
       FM_TEST_ACCEPTANCE_META="$acceptance_meta" FM_TEST_GIT_STALL_MARK="$checkout_mark" FM_TEST_FINAL_CHECKOUT_WORKERS=1 \
       FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_CHECKOUT_STALL_MODULE="$stall_module" \
       FM_TEST_REAL_CHECKOUT_SED="$real_checkout_sed" FM_TEST_METADATA_HEAD="$metadata_head" \
+      FM_TEST_METADATA_PHASE="$metadata_phase" FM_TEST_METADATA_PR="$metadata_pr" \
       FM_TEST_EARLY_WORKTREE="$cancelled_worktree" FM_TEST_PEER_NEXT_HEAD="$peer_next_head" \
       FM_TEST_CHECKOUT_CAN_FINISH="$can_finish" \
       FM_TEST_HEALTHY_WORKTREE="$healthy_worktree" FM_TEST_HEALTHY_GIT_DIR="$healthy_git_dir" \
@@ -1858,6 +1888,8 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
       || fail "$projection did not publish during $phase"
     if [ -n "$acceptance_meta" ]; then
       [ ! -e "$acceptance_meta" ] || fail "the task metadata did not change during final acceptance"
+    elif [ -n "$metadata_phase" ]; then
+      [ -f "$checkout_mark.metadata" ] || fail "the $phase boundary was not reached"
     elif [ "$phase" = acceptance-stall ]; then
       [ -f "$checkout_mark.acceptance" ] || fail "the checkout did not stall during final acceptance"
     elif [ "$phase" = simultaneous-timeouts ]; then
@@ -1871,10 +1903,11 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
     if [ "$phase" = pr-metadata ]; then
       if [ "$projection" = fleet ]; then
         jq -e 'any(.tasks[]; .id == "ledger-task" and .current_state.state == "working"
-          and .current_state.source == "run-step" and .endpoint.exists == true)' \
+          and .current_state.source == "run-step" and .endpoint.exists == true
+          and [.hints.open_decisions[].key] == ["api","vendor"])' \
           "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet invalidated a run after a PR metadata edit"
       else
-        jq -e '.valid and .invalidity == {kind:null,ids:[]}
+        jq -e '.valid and .invalidity == {kind:null,ids:[]} and [.decisions_open[].key] == ["api","vendor"]
           and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
           "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer invalidated a run after a PR metadata edit"
       fi
@@ -2029,18 +2062,28 @@ fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
   "project=firstmate" "worktree=$HOME_DIR/projects/task" "spawn_gen=after-relaunch"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
   --gen "$replacement_busy_gen" --source claude-hook --event user-prompt-submit
-FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 FM_TEST_MATE_AGENT_STATUS=unregistered \
-  FM_TEST_MATE_READ_MARK="$TMP_ROOT/guarded-herdr-pane-read" \
-  run_rendered_fixture "$WRITER" \
-  || fail "the writer could not publish after a crash left a readable shell"
-[ ! -e "$TMP_ROOT/guarded-herdr-pane-read" ] || fail "the writer read scrollback for a guarded Herdr report"
-jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
-  and .active_children == []
-  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "none"
-    and .endpoint.exists == true and .endpoint.agent_alive == "dead")
-  and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]' \
-  "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "a retained busy hook record validated a crashed worker or erased the keyed blocker"
+for observation in unregistered recycled missing; do
+  registration=idle terminal=fixture-terminal absent=0 alive=unknown exists=true
+  case "$observation" in
+    unregistered) registration=unregistered ;;
+    recycled) terminal=replacement-terminal; exists=null ;;
+    missing) absent=1; exists=false; alive=dead ;;
+  esac
+  FM_TEST_MATE_COMMAND=claude FM_TEST_MATE_AGENT_STATUS="$registration" \
+    FM_TEST_WORKER_TERMINAL="$terminal" FM_TEST_WORKER_HERDR_MISSING="$absent" \
+    FM_TEST_WORKER_PROCESS_MARK="$TMP_ROOT/guarded-herdr-process-read" FM_TEST_MATE_READ_MARK="$TMP_ROOT/guarded-herdr-pane-read" \
+    run_rendered_fixture "$WRITER" || fail "the writer could not publish for a $observation Herdr worker"
+  [ ! -e "$TMP_ROOT/guarded-herdr-pane-read" ] && [ ! -e "$TMP_ROOT/guarded-herdr-process-read" ] \
+    || fail "a guarded report read terminal content or process arguments for a $observation Herdr worker"
+  jq -e --argjson exists "$exists" --arg alive "$alive" '
+    (.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+    and .active_children == []
+    and any(.endpoints[]; .id == "ledger-task" and .state == "unknown"
+      and .endpoint.exists == $exists and .endpoint.agent_alive == $alive)
+    and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]
+  ' "$rendered_home/state/home-summary.json" >/dev/null \
+    || fail "the writer misreported a $observation Herdr worker or erased the keyed blocker"
+done
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task idle \
   --gen "$replacement_busy_gen" --source claude-hook --event stop
 run_rendered_fixture "$SNAPSHOT" --json | jq -e '

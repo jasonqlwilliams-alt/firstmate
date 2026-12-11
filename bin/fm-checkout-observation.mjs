@@ -79,22 +79,21 @@ function remainingTime(deadline) {
   return deadline - Number(process.hrtime.bigint() / 1000000n);
 }
 
-async function confirmBatches(files, concurrency, deadline) {
+async function confirmBatches(samples, concurrency, deadline, verify) {
   const accepted = [];
-  for (let index = 0; index < files.length; index += concurrency) {
+  for (let index = 0; index < samples.length; index += concurrency) {
     const remaining = remainingTime(deadline);
     if (remaining <= 0) break;
-    const batches = Math.ceil((files.length - index) / concurrency);
-    const batch = files.slice(index, index + concurrency)
-      .map(file => ({ ...proof(), file }));
+    const budget = Math.floor(remaining / Math.ceil((samples.length - index) / concurrency));
+    const batch = samples.slice(index, index + concurrency);
     let timer;
     await Promise.race([
-      Promise.all(batch.map(sample => confirm(sample, async () => JSON.parse(await readFile(sample.file, "utf8"))))),
-      new Promise(resolve => { timer = setTimeout(resolve, Math.floor(remaining / batches)); }),
+      Promise.all(batch.map(sample => verify(sample, budget))),
+      new Promise(resolve => { timer = setTimeout(resolve, budget); }),
     ]);
     clearTimeout(timer);
     for (const sample of batch) {
-      if (sample.complete && !sample.invalid) accepted.push(sample);
+      if (sample.complete) accepted.push(sample);
       else discard(sample);
     }
   }
@@ -105,67 +104,82 @@ async function drainChanges() {
   await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
 }
 
-function watchMetadata(path) {
-  const sample = proof();
-  try {
-    watchWitness([[path]], sample);
-  } catch {
-    discard(sample);
-  }
-  return sample;
-}
-
-function readMetadata(deadline, script, args) {
-  const timeout = remainingTime(deadline);
-  if (timeout <= 0) return Promise.resolve("");
+function readMetadata(timeout, library, script, args) {
+  if (timeout <= 0) return Promise.resolve(null);
   return new Promise(resolve => {
-    execFile("bash", ["-c", script, "fm-report-metadata", ...args],
-      { timeout, killSignal: "SIGKILL" }, (_error, output) => resolve(output));
+    execFile("bash", ["-c", `
+      . "$1/fm-timeout-lib.sh"
+      seconds=$(fm_timeout_seconds "$2")
+      shift 2
+      fm_run_timed --kill "$seconds" bash -c "$@"
+    `, "fm-report-metadata", library, String(timeout), script, "fm-report-metadata", library, ...args],
+    (error, stdout) => {
+      if (!error) resolve({ state: "current", pr: stdout });
+      else if (error.code === 1) resolve({ state: "replaced" });
+      else resolve(null);
+    });
   });
 }
 
-async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, rowsFile, captured, state, files) {
-  const checkouts = await confirmBatches(files, concurrency, checkoutDeadline);
-  const rows = (await readFile(rowsFile, "utf8")).trimEnd().split("\n").filter(Boolean);
-  const metadata = new Map(rows.map(row => {
-    const id = row.split("\t", 1)[0];
-    return [id, watchMetadata(join(state, `${id}.meta`))];
-  }));
-  const verified = await readMetadata(metadataDeadline, `
-    . "$1/fm-backend.sh"
-    while IFS=$'\t' read -r id green _; do
-      [ -n "$id" ] || continue
-      sample=''
-      if [ "$green" = true ]; then sample="$3/$id.final-meta"; fi
-      if fm_backend_metadata_generation_is_current "$3/$id.meta" "$4/$id.meta" "$sample"; then
-        pr=''
-        if [ -n "$sample" ]; then pr=$(fm_meta_get "$sample" pr); fi
-        printf '%s\t%s\n' "$id" "$pr"
-      fi
-    done < "$2"
-  `, [dirname(process.argv[1]), rowsFile, captured, state]);
+async function verifyMetadata(samples, concurrency, deadline, library, script) {
+  const verify = async (sample, budget) => {
+    try {
+      watchWitness([[sample.path]], sample);
+    } catch {
+      discard(sample);
+      return;
+    }
+    sample.result = await readMetadata(Math.max(0, budget - 20), library, script, sample.args);
+    sample.complete = sample.result !== null;
+  };
+  const firstDeadline = deadline - Math.min(125, Math.floor(Math.max(0, remainingTime(deadline)) / 3));
+  const first = await confirmBatches(samples, concurrency, firstDeadline, verify);
   await drainChanges();
-  const registered = verified.split("\n").slice(0, -1).map(line => {
-    const tab = line.indexOf("\t");
-    return [line.slice(0, tab), line.slice(tab + 1)];
-  }).filter(([id]) => metadata.has(id) && !metadata.get(id).invalid);
+  const changed = first.filter(sample => sample.invalid);
+  const refreshed = await confirmBatches(changed.map(sample => {
+    discard(sample);
+    return { ...proof(), path: sample.path, id: sample.id, args: sample.args };
+  }), concurrency, deadline, verify);
+  await drainChanges();
+  return [...first, ...refreshed].filter(sample => !sample.invalid);
+}
+
+async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, rowsFile, captured, state, files) {
+  const checkouts = await confirmBatches(files.map(file => ({ ...proof(), file })), concurrency, checkoutDeadline,
+    sample => confirm(sample, async () => JSON.parse(await readFile(sample.file, "utf8"))));
+  const rows = (await readFile(rowsFile, "utf8")).trimEnd().split("\n").filter(Boolean);
+  const samples = rows.map(row => {
+    const [id, green] = row.split("\t");
+    const path = join(state, `${id}.meta`);
+    const copy = green === "true" ? join(captured, `${id}.final-meta`) : "";
+    return { ...proof(), path, id, args: [join(captured, `${id}.meta`), path, copy] };
+  });
+  const metadata = await verifyMetadata(samples, concurrency, metadataDeadline, dirname(process.argv[1]), `
+    . "$1/fm-backend.sh"
+    fm_backend_metadata_generation_is_current "$2" "$3" "$4" || exit "$?"
+    if [ -n "$4" ]; then fm_meta_get "$4" pr; fi
+  `);
   return {
     checkouts: checkouts.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json")),
-    metadata: Object.fromEntries(registered),
+    metadata: Object.fromEntries(metadata.map(sample => [sample.id, sample.result])),
   };
 }
 
 async function confirmStandalone(deadline, worktree, branch, head, library, live, endpoint) {
   const checkout = proof();
   await confirm(checkout, () => observe(worktree, branch, head, library));
-  const launch = watchMetadata(live);
-  const verified = await readMetadata(deadline, `
+  const sample = { ...proof(), path: live, args: [live, endpoint, worktree] };
+  const [launch] = await verifyMetadata([sample],
+    1, deadline, dirname(library), `
     . "$1/fm-backend.sh"
-    [ ! -L "$2" ] && [ -n "$3" ] && [ "$(fm_backend_endpoint_park_identity "$2")" = "$3" ] \
-      && [ "$(fm_meta_get "$2" worktree)" = "$4" ] && printf '%s\n' current
-  `, [dirname(library), live, endpoint, worktree]);
-  await drainChanges();
-  if (launch.invalid || verified !== "current\n") return "generation-unverified";
+    [ -n "$3" ] && [ -x "\${2%/*}" ] || exit 2
+    [ ! -L "$2" ] && [ -e "$2" ] || exit 1
+    [ -f "$2" ] && [ -r "$2" ] || exit 2
+    identity=$(fm_backend_endpoint_park_identity "$2") || exit 2
+    [ "$identity" = "$3" ] && [ "$(fm_meta_get "$2" worktree)" = "$4" ]
+  `);
+  if (!launch) return "generation-unverified";
+  if (launch.result.state === "replaced") return "generation-replaced";
   return checkout.complete && !checkout.invalid ? "current" : "checkout-unverified";
 }
 

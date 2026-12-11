@@ -147,7 +147,7 @@ emit() {  # <state> <source> [detail] [daemon-reachable]
   [ -n "${3:-}" ] && line="$line${SEP}$3"
   if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
     if [ "${4:-}" = daemon-reachable ]; then printf '%s\n' daemon-reachable; fi
-    if [ -n "${HERDR_ENDPOINT_LOSS:-}" ]; then printf 'herdr-endpoint-loss\t%s\n' "$HERDR_ENDPOINT_LOSS"; fi
+    if [ -n "${HERDR_REPORT_ENDPOINT:-}" ]; then printf 'herdr-report-endpoint\t%s\n' "$HERDR_REPORT_ENDPOINT"; fi
   fi
   printf '%s\n' "$line"
   exit 0
@@ -289,7 +289,7 @@ require_current_endpoint() {
 pane_readable() {  # <target>
   case "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" in
     tmux:*) fm_backend_target_exists tmux "$1" ;;
-    herdr:true|zellij:true|cmux:true) fm_backend_target_exists "$TASK_BACKEND" "$1" "$EXPECTED_LABEL" ;;
+    zellij:true|cmux:true) fm_backend_target_exists "$TASK_BACKEND" "$1" "$EXPECTED_LABEL" ;;
     *) fm_backend_capture "$TASK_BACKEND" "$1" 1 "$EXPECTED_LABEL" >/dev/null 2>&1 ;;
   esac
 }
@@ -664,7 +664,7 @@ emit_attributed_run() {
       case "$accepted" in
         current) ;;
         checkout-unverified) checkout_current=false ;;
-        generation-unverified) emit unknown none "task generation changed during state read" ;;
+        generation-replaced) emit unknown none "task generation changed during state read" ;;
         *) emit unknown none "task generation could not be revalidated" ;;
       esac
     fi
@@ -957,22 +957,24 @@ if [ "$KIND" = secondmate ]; then
   emit unknown none "no current-state source available"
 fi
 
-AGENT_STATE=''
 if [ "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" = herdr:true ]; then
-  AGENT_STATE=$(FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 fm_backend_agent_state herdr "$BACKEND_TARGET")
+  if fm_backend_source herdr; then
+    HERDR_REPORT_ENDPOINT=$(fm_backend_herdr_report_endpoint_state "$BACKEND_TARGET")
+  else
+    HERDR_REPORT_ENDPOINT=unverified
+  fi
   require_current_endpoint
-  case "$AGENT_STATE" in
+  case "$HERDR_REPORT_ENDPOINT" in
+    present) ;;
     dead)
-      HERDR_ENDPOINT_LOSS=dead
       emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)"
       ;;
     missing)
-      HERDR_ENDPOINT_LOSS=missing
       emit unknown none "backend target gone: $BACKEND_TARGET"
       ;;
+    *) emit unknown none "backend unreachable (herdr endpoint state unverified)" ;;
   esac
-fi
-if [ "$AGENT_STATE" != alive ] && ! pane_readable "$BACKEND_TARGET"; then
+elif ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
   # error or stall under load, and tmux can fail to be executed at all (a
   # trimmed PATH) or answer non-definitively, while the pane is alive - a busy
@@ -997,7 +999,7 @@ if [ "$AGENT_STATE" != alive ] && ! pane_readable "$BACKEND_TARGET"; then
   case "$TASK_BACKEND" in
     tmux|herdr)
       require_current_endpoint
-      if [ -z "$AGENT_STATE" ]; then AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET"); fi
+      AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET")
       ;;
     *) AGENT_STATE=none ;;
   esac

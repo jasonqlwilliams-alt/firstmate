@@ -362,24 +362,27 @@ fm_meta_get() {  # <meta-file> <key>
 
 fm_backend_metadata_generation_is_current() {  # <captured-meta> <live-meta> [current-capture]
   local captured_meta=$1 current_meta=$2 captured_gen current_gen captured_contents current_contents
-  [ ! -f "$captured_meta.refused" ] || return 1
-  [ ! -L "$captured_meta" ] && [ ! -L "$current_meta" ] || return 1
+  [ ! -f "$captured_meta.refused" ] || return 2
+  [ ! -L "$captured_meta" ] || return 2
+  [ ! -L "$current_meta" ] || return 1
+  [ -x "${current_meta%/*}" ] || return 2
   if [ ! -e "$captured_meta" ]; then
     [ ! -e "$current_meta" ]
     return
   fi
-  [ -f "$captured_meta" ] && [ -f "$current_meta" ] || return 1
+  [ -e "$current_meta" ] || return 1
+  [ -f "$captured_meta" ] && [ -f "$current_meta" ] || return 2
   if [ -n "${3:-}" ]; then
-    cp -P -- "$current_meta" "$3" 2>/dev/null && [ ! -L "$3" ] && [ -f "$3" ] || return 1
+    cp -P -- "$current_meta" "$3" 2>/dev/null && [ ! -L "$3" ] && [ -f "$3" ] || return 2
     current_meta=$3
   fi
   captured_gen=$(fm_meta_get "$captured_meta" spawn_gen)
   if [ -n "$captured_gen" ]; then
-    current_gen=$(fm_meta_get "$current_meta" spawn_gen)
-    [ "$current_gen" = "$captured_gen" ]
+    current_gen=$(sed -n '/^spawn_gen=/p' "$current_meta") || return 2
+    [ "${current_gen##*$'\n'}" = "spawn_gen=$captured_gen" ]
   else
-    captured_contents=$(sed '/^pr=/d; /^pr_head=/d' "$captured_meta") || return 1
-    current_contents=$(sed '/^pr=/d; /^pr_head=/d' "$current_meta") || return 1
+    captured_contents=$(sed '/^pr=/d; /^pr_head=/d' "$captured_meta") || return 2
+    current_contents=$(sed '/^pr=/d; /^pr_head=/d' "$current_meta") || return 2
     [ "$current_contents" = "$captured_contents" ]
   fi
 }

@@ -1723,30 +1723,27 @@ test_no_run_herdr_stale_working_record_is_never_busy() {
   pass "herdr stale working record never reports a shell-only pane busy"
 }
 
-# Decision follow-up (2026-09-05 review): a husk pane (pane present,
-# agent_not_found) is authoritative death evidence - it keeps the gone-class
-# text so the stale sweep may still reclaim it, never unknown/unreachable.
-test_no_run_herdr_husk_dead_still_reads_gone() {
+test_unregistered_herdr_worker_reports_unknown() {
   command -v jq >/dev/null 2>&1 || { pass "herdr husk test skipped without jq"; return; }
   reset_fakes
   local d; d=$(new_case herdr-husk-dead)
   make_repo_on_branch "$d/wt" fm/feat-herdr-husk
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr-husk.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
-    "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=claude"
+    "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=codex"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_MISSING=1
-  # The pane exists and answers pane get, but no agent is registered in it,
-  # and the scrollback read fails besides.
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_HUSK=1
+  local FM_FAKE_HERDR_PROCESS_NAME=codex
+  export FM_FAKE_HERDR_PROCESS_NAME
   local out; out=$(run_crew_state "$d" feat-herdr-husk)
-  assert_contains "$out" "state: unknown" "a husk pane has no live current state"
-  assert_contains "$out" "backend target gone" "a husk pane keeps its gone-class death evidence"
-  assert_contains "$out" "agent gone, pane shell remains" "the husk verdict names what actually died"
-  assert_not_contains "$out" "backend unreachable" "a husk pane is not an unreachable backend"
-  pass "a husk pane (agent gone) still reads gone for reclaim"
+  assert_contains "$out" "state: unknown · source: pane" "an unregistered worker has no verified current turn"
+  assert_not_contains "$out" "backend target gone" "registration absence cannot prove worker death"
+  out=$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" "$CREW_STATE" feat-herdr-husk action)
+  assert_contains "$out" "agent gone, pane shell remains" "action classification keeps its existing recovery verdict"
+  pass "unregistered Herdr worker has unknown report state"
 }
 
 # Regression (2026-07 herdr false-surface incident, now solved semantically):
@@ -2734,7 +2731,7 @@ test_no_run_herdr_rendered_work_stays_unknown
 test_no_run_codex_rejects_unattributed_herdr_registration
 test_no_run_herdr_cli_failure_reads_unreachable_not_gone
 test_no_run_herdr_alive_with_failed_read_stays_live
-test_no_run_herdr_husk_dead_still_reads_gone
+test_unregistered_herdr_worker_reports_unknown
 test_no_run_herdr_idle_agent_status_outranked_by_record
 test_herdr_idle_receipt_and_status_history_are_not_current_evidence
 test_no_run_idle_pane_uses_log
