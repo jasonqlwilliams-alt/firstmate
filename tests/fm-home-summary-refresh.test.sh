@@ -60,9 +60,14 @@ case "${1:-}" in
     {
       printf '@2 fmtest:fm-ledger-task\n'
       if [ -n "${FM_TEST_MATE_COMMAND:-}" ]; then printf '@1 fmtest:fm-local-mate\n'; fi
+      if [ "${FM_TEST_FINAL_CHECKOUT_WORKERS:-0}" = 1 ]; then
+        printf '@3 fmtest:fm-slow-peer\n@4 fmtest:fm-healthy-worker\n'
+      fi
     } | fm_fake_tmux_window_ids "$@" ;;
   list-panes)
     if [ "${3:-}" = @2 ]; then printf '%%8\n'; exit 0; fi
+    if [ "${3:-}" = @3 ]; then printf '%%9\n'; exit 0; fi
+    if [ "${3:-}" = @4 ]; then printf '%%10\n'; exit 0; fi
     if [ -n "${FM_TEST_MATE_PRESENCE_LOG:-}" ] && [ "${3:-}" = @1 ]; then
       printf 'probe\n' >> "$FM_TEST_MATE_PRESENCE_LOG"
     fi
@@ -84,7 +89,7 @@ case "${1:-}" in
         fi ;;
       '#{pane_current_path}') printf '%s\n' "${FM_TEST_MATE_CWD:-${FM_TEST_MATE_HOME:-}}" ;;
       '#{pane_tty}')
-        if [ "${4:-}" = %8 ]; then printf '/dev/fm-worker-fixture\n'; exit 0; fi
+        case "${4:-}" in %8|%9|%10) printf '/dev/fm-worker-fixture\n'; exit 0 ;; esac
         if [ -n "${FM_TEST_MATE_TTY_ERROR:-}" ]; then
           if [ -n "${FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK:-}" ]; then
             : > "$FM_TEST_MATE_TTY_CLOSE_WINDOW_MARK"
@@ -1038,8 +1043,8 @@ if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -n "${FM_TEST_CHECK_NEX
   && [ "$(git -C "$FM_TEST_CHECK_WORKTREE" rev-parse HEAD)" = "$FM_TEST_ACTIVE_RUN_HEAD" ]; then
   git -C "$FM_TEST_CHECK_WORKTREE" update-ref HEAD "$FM_TEST_CHECK_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
 fi
-if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -n "${FM_TEST_GIT_STALL_TRIGGER:-}" ]; then
-  : > "$FM_TEST_GIT_STALL_TRIGGER"
+if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -n "${FM_TEST_FINAL_CHECKOUT_TRIGGER:-}" ]; then
+  : > "$FM_TEST_FINAL_CHECKOUT_TRIGGER"
 fi
 exec "$FM_TEST_REAL_HASH" "$@"
 SH
@@ -1586,46 +1591,31 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]}
 git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m next
 next_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
 FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
-  FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed \
+  FM_TEST_RUN_STATUS=awaiting_approval \
   FM_TEST_RUNS_LIST="running fm/ledger-task ${next_head:0:7} 2026-07-30 22:05" \
   run_rendered_fixture "$WRITER" || fail "the writer did not publish the newer ledger run"
 jq -e '.valid and .invalidity == {kind:null,ids:[]}
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
     and .doing == "validating (background run)")' "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "the writer used the previous commit checks instead of the attributed ledger run"
-
-real_git=$(command -v git)
-cat > "$late_probe_bin/git" <<'SH'
-#!/usr/bin/env bash
-if [ "${FM_TEST_GIT_STALL_TRIGGER:-}" ] && [ -f "$FM_TEST_GIT_STALL_TRIGGER" ] \
-  && [ "${1:-}" = -C ] && [ "${2:-}" = "$FM_TEST_CHECK_WORKTREE" ] && [ "${3:-}" = symbolic-ref ]; then
-  : > "$FM_TEST_GIT_STALL_MARK"
-  sleep 30
-fi
-exec "$FM_TEST_REAL_GIT" "$@"
-SH
-chmod +x "$late_probe_bin/git"
+  || fail "the writer used the previous commit review gate instead of the attributed ledger run"
 
 printf '%s\n' "$socket_event" 'needs-decision [key=api]: choose an API shape' "$vendor_event" \
   >> "$rendered_home/state/ledger-task.status"
 cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.status"
-for phase in daemon-probe registered-check final-timeout; do
+for phase in daemon-probe registered-check; do
   git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
-  daemon_next_head= check_next_head= git_stall_trigger= expected_head=$next_head
+  daemon_next_head= check_next_head=
   case "$phase" in
     daemon-probe) daemon_next_head=$next_head ;;
     registered-check) check_next_head=$next_head ;;
-    final-timeout) git_stall_trigger="$TMP_ROOT/late-git-stall"; expected_head=$cancelled_head ;;
   esac
   PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
-    FM_TEST_REAL_GIT="$real_git" FM_TEST_GIT_STALL_TRIGGER="$git_stall_trigger" FM_TEST_GIT_STALL_MARK="$TMP_ROOT/git-stalled" \
     FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_STATUS=completed \
     FM_TEST_RUN_OUTCOME=checks-passed FM_TEST_DAEMON_NEXT_HEAD="$daemon_next_head" \
     FM_TEST_CHECK_WORKTREE="$cancelled_worktree" FM_TEST_CHECK_NEXT_HEAD="$check_next_head" \
     FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 run_rendered_fixture "$WRITER" || fail "the writer did not publish during $phase"
-  [ "$(git -C "$cancelled_worktree" rev-parse HEAD)" = "$expected_head" ] \
+  [ "$(git -C "$cancelled_worktree" rev-parse HEAD)" = "$next_head" ] \
     || fail "the worker HEAD differed from the fixture checkout for $phase"
-  [ "$phase" != final-timeout ] || [ -f "$TMP_ROOT/git-stalled" ] || fail "the final checkout read did not stall"
   jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
     and .active_children == [] and [.decisions_open[].key] == ["api","vendor"]
     and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "none"
@@ -1634,6 +1624,102 @@ for phase in daemon-probe registered-check final-timeout; do
   cmp -s "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.status" \
     || fail "revalidating the checkout rewrote the source status log"
 done
+
+git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
+cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-final-checkout.meta"
+for worker in slow-peer healthy-worker; do
+  git clone -q "$cancelled_worktree" "$rendered_home/projects/$worker"
+  fm_write_meta "$rendered_home/state/$worker.meta" "window=fmtest:fm-$worker" \
+    "backend=tmux" "harness=claude" "kind=ship" "project=firstmate" \
+    "worktree=$rendered_home/projects/$worker" "spawn_gen=final-checkout-fixture"
+done
+awk '/^## In flight$/ {
+  print
+  print "- [ ] slow-peer - Slow checkout peer (repo: firstmate) (kind: ship)"
+  print "- [ ] healthy-worker - Healthy checkout worker (repo: firstmate) (kind: ship)"
+  next
+} 1' "$rendered_home/data/backlog.md" > "$TMP_ROOT/checkout-workers.backlog"
+cp "$TMP_ROOT/checkout-workers.backlog" "$rendered_home/data/backlog.md"
+
+real_git=$(command -v git)
+cat > "$late_probe_bin/git" <<'SH'
+#!/usr/bin/env bash
+if [ -f "$FM_TEST_FINAL_CHECKOUT_TRIGGER" ] && [ "${1:-}" = -C ] && [ "${3:-}" = symbolic-ref ]; then
+  worker=${2##*/}
+  if [ -n "$FM_TEST_GIT_RELAUNCH_META" ]; then
+    if [ "$worker" = cancelled ]; then
+      mv "$FM_TEST_GIT_RELAUNCH_META" "$FM_HOME/state/ledger-task.meta" || exit 1
+    fi
+  elif [ "$worker" = cancelled ] || [ "$worker" = slow-peer ]; then
+    peer=cancelled
+    if [ "$worker" = cancelled ]; then peer=slow-peer; fi
+    printf '%s\n' "$$" > "$FM_TEST_GIT_STALL_MARK.$worker"
+    if [ -s "$FM_TEST_GIT_STALL_MARK.$peer" ] \
+      && kill -0 "$(cat "$FM_TEST_GIT_STALL_MARK.$peer")" 2>/dev/null; then
+      : > "$FM_TEST_GIT_STALL_MARK.overlap"
+    fi
+    sleep 30
+  fi
+fi
+exec "$FM_TEST_REAL_GIT" "$@"
+SH
+chmod +x "$late_probe_bin/git"
+for phase in final-relaunch simultaneous-timeouts; do
+  for projection in fleet writer; do
+    cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
+    checkout_mark="$TMP_ROOT/$phase-$projection"
+    relaunch_meta=
+    if [ "$phase" = final-relaunch ]; then
+      relaunch_meta="$checkout_mark.meta"
+      sed 's/^spawn_gen=.*/spawn_gen=final-checkout-relaunch/' "$TMP_ROOT/before-final-checkout.meta" > "$relaunch_meta"
+      unavailable='["ledger-task"]'
+      decisions='[]'
+      endpoint_exists=null
+      unavailable_detail="task generation changed during snapshot"
+    else
+      unavailable='["ledger-task","slow-peer"]'
+      decisions='["api","vendor"]'
+      endpoint_exists=true
+      unavailable_detail="worktree checkout could not be revalidated"
+    fi
+    if [ "$projection" = fleet ]; then
+      projection_args=("$SNAPSHOT" --json)
+    else
+      projection_args=("$WRITER")
+    fi
+    PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
+      FM_TEST_REAL_GIT="$real_git" FM_TEST_FINAL_CHECKOUT_TRIGGER="$checkout_mark.trigger" \
+      FM_TEST_GIT_RELAUNCH_META="$relaunch_meta" FM_TEST_GIT_STALL_MARK="$checkout_mark" FM_TEST_FINAL_CHECKOUT_WORKERS=1 \
+      FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 FM_SNAPSHOT_LOCAL_READ_CONCURRENCY=3 \
+      run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/checkout-projection.json" \
+      || fail "$projection did not publish during $phase"
+    if [ "$phase" = final-relaunch ]; then
+      [ ! -e "$relaunch_meta" ] || fail "the worker did not relaunch during the final Git read"
+    else
+      [ -f "$checkout_mark.overlap" ] || fail "the final Git reads did not stall concurrently"
+    fi
+    if [ "$projection" = fleet ]; then
+      jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" \
+        --argjson exists "$endpoint_exists" --arg detail "$unavailable_detail" '
+        [.tasks[] | select(.current_state.state == "unknown") | .id] == $unavailable
+        and any(.tasks[]; .id == "ledger-task" and .current_state.detail == $detail
+          and .endpoint.exists == $exists and [.hints.open_decisions[].key] == $decisions)
+        and any(.tasks[]; .id == "healthy-worker" and .current_state.state == "working"
+          and .current_state.source == "run-step" and .endpoint.exists == true)
+      ' "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet mishandled final revalidation during $phase"
+    else
+      jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" --argjson exists "$endpoint_exists" '
+        .valid == false and .invalidity == {kind:"child_current_unavailable",ids:$unavailable}
+        and [.decisions_open[].key] == $decisions
+        and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == $exists)
+        and any(.active_children[]; .id == "healthy-worker" and .state == "working" and .source == "run-step")
+      ' "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer mishandled final revalidation during $phase"
+    fi
+  done
+done
+cmp -s "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.status" \
+  || fail "final checkout revalidation rewrote the source status log"
+rm -f "$rendered_home/state/slow-peer.meta" "$rendered_home/state/healthy-worker.meta"
 mv "$TMP_ROOT/before-worker-check-backlog" "$rendered_home/data/backlog.md"
 mv "$TMP_ROOT/before-cancelled-pr.status" "$rendered_home/state/ledger-task.status"
 "$ROOT/bin/fm-busy-event.sh" retire "$rendered_home/state" ledger-task --gen "$tmux_busy_gen"

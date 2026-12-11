@@ -175,12 +175,21 @@ if [ "$KIND" != secondmate ] && [ -z "$REMOTE_HOST" ] && { [ -z "$WT" ] || [ ! -
   emit unknown none "worktree gone (torn down?)"
 fi
 
+REQUIRE_LAUNCH_EVIDENCE=false
+if [ -z "$REMOTE_HOST" ]; then
+  TASK_BACKEND=$(fm_backend_of_meta "$META")
+  if [ "$STATE_PURPOSE" != action ] && status_requires_current_launch_evidence "$TASK_BACKEND" "$(meta_value spawn_gen)"; then
+    REQUIRE_LAUNCH_EVIDENCE=true
+  fi
+fi
+
 # --- status log ------------------------------------------------------------
 
 if [ "$STATE_PURPOSE" != action ] && [ -z "${FM_CREW_STATE_STATUS_OVERRIDE:-}" ]; then
   STATUS_SOURCE=$LOG
   LOG=
   if { [ "$KIND" != secondmate ] || [ -n "$REMOTE_HOST" ]; } \
+    && [ "$KIND:$REQUIRE_LAUNCH_EVIDENCE" != scout:true ] \
     && [ ! -L "$STATUS_SOURCE" ] && [ -f "$STATUS_SOURCE" ] \
     && STATUS_CAPTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-crew-status.XXXXXX" 2>/dev/null); then
     trap 'rm -f -- "$STATUS_CAPTURE_DIR/status"; rmdir "$STATUS_CAPTURE_DIR"' EXIT
@@ -263,13 +272,8 @@ fi
 # state (e.g. done) instead of being masked as unknown. Backend-aware
 # (fm_backend_of_meta defaults absent backend= to tmux, the P1 contract): a
 # herdr task is read through fm_backend_capture instead of a bare tmux probe.
-TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
-REQUIRE_LAUNCH_EVIDENCE=false
-if [ "$STATE_PURPOSE" != action ] && status_requires_current_launch_evidence "$TASK_BACKEND" "$(meta_value spawn_gen)"; then
-  REQUIRE_LAUNCH_EVIDENCE=true
-fi
 require_current_endpoint() {
   local current
   [ ! -L "$LIVE_META" ] || emit unknown none "task metadata is not a regular file"

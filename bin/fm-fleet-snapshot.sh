@@ -2222,33 +2222,56 @@ EOF
     "$records_file" > "$output_file"
 }
 
+snapshot_revalidate_task_checkout() {
+  local id=$1 branch=$2 head=$3 wt daemon_reachable decisions
+  wt=$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)
+  # shellcheck disable=SC2016
+  if fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" bash -c \
+    '. "$1"; fm_nm_worktree_checkout_matches "$2" "$3" "$4"' \
+    fm-checkout "$SCRIPT_DIR/fm-nm-run-lib.sh" "$wt" "$branch" "$head" >/dev/null 2>&1; then
+    return 0
+  fi
+  daemon_reachable=$(jq -r '.daemon_reachable == true' "$SNAPSHOT_TASK_DIR/$id.json") || return 1
+  decisions=$(status_open_decisions "$SNAPSHOT_TASK_DIR/$id.status" | open_decision_rows_json "$daemon_reachable") || return 1
+  jq -cn --arg id "$id" --argjson decisions "$decisions" '{key:$id,value:$decisions}'
+}
+
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
-  local tasks_file=$1 current_file=${2:-} rows id branch head wt daemon_reachable decisions no_status no_activities
+  local tasks_file=$1 current_file=${2:-} rows id branch head no_status no_activities active=0
   local saw_checkout=false changed_checkouts="$JSON_TRANSPORT_DIR/changed-checkouts.jsonl"
+  local -a pids=()
   rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
     [ ($tasks[0][] | select(.kind != null and .remote == null)
          | [.id, .current_state.run_checkout.branch, .current_state.run_checkout.head]),
       ($current[0].records[]? | select(.remote == false) | [.id]) ]
     | unique_by(.[0])[] | @tsv
   ') || return 1
-  : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
   : > "$changed_checkouts" || return 1
   while IFS=$'\t' read -r id branch head; do
+    [ -n "$id" ] && [ -n "$head" ] || continue
+    saw_checkout=true
+    (trap - EXIT; snapshot_revalidate_task_checkout "$id" "$branch" "$head") \
+      > "$JSON_TRANSPORT_DIR/$id.checkout.json" &
+    pids[active]=$!
+    active=$((active + 1))
+    if [ "$active" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
+      snapshot_wait_current_reads "${pids[@]}" || return 1
+      pids=()
+      active=0
+    fi
+  done <<< "$rows"
+  if [ "$active" -gt 0 ]; then
+    snapshot_wait_current_reads "${pids[@]}" || return 1
+  fi
+  if [ "$saw_checkout" = true ]; then
+    cat -- "$JSON_TRANSPORT_DIR/"*.checkout.json > "$changed_checkouts" || return 1
+  fi
+
+  : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
+  while IFS=$'\t' read -r id _; do
     [ -n "$id" ] || continue
-    [ -z "$head" ] || saw_checkout=true
     if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
       printf '%s\n' "$id" >> "$UNVERIFIED_TASK_IDS_FILE" || return 1
-    elif [ -n "$head" ]; then
-      wt=$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)
-      # shellcheck disable=SC2016
-      if ! fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" bash -c \
-        '. "$1"; fm_nm_worktree_checkout_matches "$2" "$3" "$4"' \
-        fm-checkout "$SCRIPT_DIR/fm-nm-run-lib.sh" "$wt" "$branch" "$head" >/dev/null 2>&1; then
-        daemon_reachable=$(jq -r '.daemon_reachable == true' "$SNAPSHOT_TASK_DIR/$id.json") || return 1
-        decisions=$(status_open_decisions "$SNAPSHOT_TASK_DIR/$id.status" | open_decision_rows_json "$daemon_reachable") || return 1
-        jq -cn --arg id "$id" --argjson decisions "$decisions" \
-          '{key:$id,value:$decisions}' >> "$changed_checkouts" || return 1
-      fi
     fi
   done <<< "$rows"
   [ "$saw_checkout" = true ] || [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
