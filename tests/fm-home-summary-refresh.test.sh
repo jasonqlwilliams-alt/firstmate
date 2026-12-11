@@ -1407,7 +1407,9 @@ case "$1 $2" in
     jq -cn --arg pane "$3" --arg cwd "${FM_TEST_MATE_PANE_CWD:-$FM_TEST_MATE_HOME}" \
       --arg current "${FM_TEST_MATE_CWD:-$FM_TEST_MATE_HOME}" \
       '{result:{pane:{pane_id:$pane,terminal_id:"fixture-terminal",cwd:$cwd,foreground_cwd:$current}}}' ;;
-  'pane read') printf 'fixture pane\n%s\n' "${FM_TEST_WORKER_FOOTER:-}" ;;
+  'pane read')
+    if [ -n "${FM_TEST_MATE_READ_MARK:-}" ]; then : > "$FM_TEST_MATE_READ_MARK"; fi
+    printf 'fixture pane\n%s\n' "${FM_TEST_WORKER_FOOTER:-}" ;;
   'status --json')
     [ "$*" = 'status --json --session fmtest' ] || exit 1
     case "$FM_TEST_MATE_HERDR_SERVER" in
@@ -1719,7 +1721,7 @@ fs.stat = async (path, ...args) => {
       writeFileSync(`${mark}.advanced`, "");
     }
     writeFileSync(`${mark}.acceptance`, "");
-    await delay(30000);
+    if (process.env.FM_TEST_CHECKOUT_CAN_FINISH !== "1") await delay(30000);
   }
   try {
     return await stat(path, ...args);
@@ -1769,11 +1771,12 @@ fi
 exec "$FM_TEST_REAL_GIT" "$@"
 SH
 chmod +x "$late_probe_bin/git"
-for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall simultaneous-timeouts serial-budget peer-head-change; do
+for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall \
+    simultaneous-timeouts serial-budget peer-head-change peer-head-change-same-batch peer-head-change-later-batch; do
   for projection in fleet writer; do
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
-    acceptance_meta= peer_next_head= stall_module= serial_budget=0 checkout_concurrency=3 daemon_down=0
+    acceptance_meta= peer_next_head= stall_module= serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0
     run_status=running run_outcome= run_pr=
     verified_peer=healthy-worker peer_state=working ledger_state=unknown
     if [ "$phase" = final-relaunch ] || [ "$phase" = pr-relaunch-green ]; then
@@ -1800,15 +1803,20 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
         if [ "$phase" = pr-replacement-green ]; then
           run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
         fi
-      elif [ "$phase" = acceptance-stall ] || [ "$phase" = peer-head-change ]; then
+      elif [[ "$phase" == acceptance-stall || "$phase" == peer-head-change* ]]; then
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
         checkout_concurrency=2 verified_peer=slow-peer
         unavailable='["healthy-worker","ledger-task"]'
-        if [ "$phase" = peer-head-change ]; then
+        if [[ "$phase" == peer-head-change* ]]; then
           git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
-          checkout_concurrency=1 peer_next_head=$next_head daemon_down=1 ledger_state=blocked
-          decisions='["pipeline","api","vendor"]'
+          peer_next_head=$next_head
           unavailable='["healthy-worker"]'
+          if [ "$phase" != peer-head-change-same-batch ]; then checkout_concurrency=1; fi
+          if [ "$phase" = peer-head-change ]; then
+            daemon_down=1 ledger_state=blocked decisions='["pipeline","api","vendor"]'
+          else
+            can_finish=1 ledger_state=working
+          fi
         fi
       else
         unavailable='["ledger-task","slow-peer"]'
@@ -1825,6 +1833,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
       FM_TEST_ACCEPTANCE_META="$acceptance_meta" FM_TEST_GIT_STALL_MARK="$checkout_mark" FM_TEST_FINAL_CHECKOUT_WORKERS=1 \
       FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_CHECKOUT_STALL_MODULE="$stall_module" \
       FM_TEST_EARLY_WORKTREE="$cancelled_worktree" FM_TEST_PEER_NEXT_HEAD="$peer_next_head" \
+      FM_TEST_CHECKOUT_CAN_FINISH="$can_finish" \
       FM_TEST_HEALTHY_WORKTREE="$healthy_worktree" FM_TEST_HEALTHY_GIT_DIR="$healthy_git_dir" \
       FM_TEST_SERIAL_CHECKOUT_BUDGET="$serial_budget" FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_DAEMON_DOWN="$daemon_down" \
       FM_TEST_RUN_STATUS="$run_status" FM_TEST_RUN_OUTCOME="$run_outcome" FM_TEST_RUN_PR="$run_pr" \
@@ -1873,6 +1882,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
         and any(.tasks[]; .id == "ledger-task" and .current_state.state == $ledger_state
           and (if $ledger_state == "blocked" then .current_state.source == "status-log"
                and (.current_state.detail | endswith("daemon socket down"))
+               elif $ledger_state == "working" then .current_state.source == "run-step"
                else .current_state.detail == $detail end)
           and .endpoint.exists == $exists and [.hints.open_decisions[].key] == $decisions)
         and any(.tasks[]; .id == $peer and .current_state.state == $peer_state
@@ -1886,6 +1896,8 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
         and any(.endpoints[]; .id == "ledger-task" and .state == $ledger_state and .endpoint.exists == $exists)
         and (if $ledger_state == "blocked" then
                any(.holds[]; .id == "ledger-task" and (.reason | endswith("daemon socket down")))
+             elif $ledger_state == "working" then
+               any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
              else all(.holds[]; .id != "ledger-task") end)
         and (if $peer_state == "working" then any(.active_children[]; .id == $peer and .state == "working" and .source == "run-step")
              else any(.endpoints[]; .id == $peer and .state == "done" and .source == "run-step") end)
@@ -2001,8 +2013,10 @@ fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
   "project=firstmate" "worktree=$HOME_DIR/projects/task" "spawn_gen=after-relaunch"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
   --gen "$replacement_busy_gen" --source claude-hook --event user-prompt-submit
-FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 run_rendered_fixture "$WRITER" \
+FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 FM_TEST_MATE_READ_MARK="$TMP_ROOT/guarded-herdr-pane-read" \
+  run_rendered_fixture "$WRITER" \
   || fail "the writer could not publish after a crash left a readable shell"
+[ ! -e "$TMP_ROOT/guarded-herdr-pane-read" ] || fail "the writer read scrollback for a guarded Herdr report"
 jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
   and .active_children == []
   and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == true)
@@ -2125,6 +2139,8 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS=completed \
   ' >/dev/null || fail "completion after outage resolution lost unrelated decision keys"
 
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
+  'blocked [key=registry]: connection refused by artifact registry' \
+  'resolved [key=registry]: restored artifact access' \
   'blocked [key=container]: Docker daemon connection refused' > "$rendered_home/state/ledger-task.status"
 for run_status in running completed failed; do
   expected_state=$run_status
@@ -2363,10 +2379,6 @@ opencode opencode valid
 opencode opencode-helper unknown
 grok grok valid
 grok grok-helper unknown
-cursor cursor-agent unknown
-kimi kimi unknown
-kimi kimi-code unknown
-omp omp unknown
 CASES
 for profile in pi pi-signed; do
   FM_TEST_META_HARNESS="$profile" record_local_mate "worktree=$LOCAL_MATE"

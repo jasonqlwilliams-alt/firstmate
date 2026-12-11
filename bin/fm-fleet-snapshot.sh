@@ -2245,55 +2245,41 @@ snapshot_read_checkout() {
     node "$SCRIPT_DIR/fm-checkout-observation.mjs" "$@" 2>/dev/null
 }
 
-snapshot_read_checkouts() {
-  local mode=$1 rows=$2 deadline=$3 accepted=${4:-} id branch head receipt now total=0
-  local i=0 end batches batch_deadline batch="$JSON_TRANSPORT_DIR/checkout-batch"
+snapshot_observe_checkouts() {
+  local rows=$1 deadline=$2 id branch head receipt now total=0
+  local i=0 end batches batch_deadline
   local concurrency=$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))
-  local -a ids=() branches=() heads=() pids receipts
+  local -a ids=() branches=() heads=() pids
   while IFS=$'\t' read -r id _ branch head; do
     [ -n "$id" ] && [ -n "$head" ] || continue
-    if [ "$mode" = confirm ] && [ ! -s "$JSON_TRANSPORT_DIR/$id.checkout.json" ]; then continue; fi
     ids+=("$id")
     branches+=("$branch")
     heads+=("$head")
     total=$((total + 1))
   done <<< "$rows"
   while [ "$i" -lt "$total" ]; do
-    if ! now=$(fm_monotonic_ms) || [ "$now" -ge "$deadline" ]; then
-      if [ "$mode" = confirm ]; then : > "$accepted" || return 1; fi
-      break
-    fi
+    now=$(fm_monotonic_ms) && [ "$now" -lt "$deadline" ] || break
     batches=$(( (total - i + concurrency - 1) / concurrency ))
     batch_deadline=$((now + (deadline - now) / batches))
     end=$((i + concurrency))
     pids=()
-    receipts=()
     for ((; i<total && i<end; i++)); do
       id=${ids[i]}
       receipt="$JSON_TRANSPORT_DIR/$id.checkout.json"
-      if [ "$mode" = observe ]; then
-        (trap - EXIT
-         snapshot_read_checkout "$batch_deadline" observe "$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)" \
-           "${branches[i]}" "${heads[i]}" "$SCRIPT_DIR/fm-nm-run-lib.sh" || true) > "$receipt" &
-        pids+=("$!")
-      else
-        receipts+=("$receipt")
-      fi
+      (trap - EXIT
+       snapshot_read_checkout "$batch_deadline" observe "$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)" \
+         "${branches[i]}" "${heads[i]}" "$SCRIPT_DIR/fm-nm-run-lib.sh" || true) > "$receipt" &
+      pids+=("$!")
     done
-    if [ "$mode" = observe ]; then
-      snapshot_wait_current_reads "${pids[@]}" || return 1
-    elif snapshot_read_checkout "$batch_deadline" confirm "${receipts[@]}" > "$batch"; then
-      cat -- "$batch" >> "$accepted" || return 1
-    else
-      : > "$accepted" || return 1
-    fi
+    snapshot_wait_current_reads "${pids[@]}" || return 1
   done
 }
 
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file] [registered-prs]
   local tasks_file=$1 current_file=${2:-} registered_prs=${3:-} rows id green head no_status='{}' no_activities
-  local saw_checkout=false accepted="$JSON_TRANSPORT_DIR/accepted-checkouts" started accept_deadline
-  local current_capture
+  local saw_checkout=false accepted="$JSON_TRANSPORT_DIR/accepted-checkouts" started confirm_deadline
+  local current_capture receipt
+  local -a receipts=()
   local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) reserve_ms
   rows=$(jq -nr --arg registered_prs "$registered_prs" \
     --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" "$FM_GREEN_RUN_PR_JQ"'
@@ -2309,15 +2295,21 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
     saw_checkout=true
     if started=$(fm_monotonic_ms); then
       reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
-      accept_deadline=$((started + budget_ms - reserve_ms))
-      snapshot_read_checkouts observe "$rows" "$((accept_deadline - reserve_ms))" || return 1
+      confirm_deadline=$((started + budget_ms - reserve_ms / 2))
+      snapshot_observe_checkouts "$rows" "$((started + budget_ms - 2 * reserve_ms))" || return 1
     fi
     break
   done <<< "$rows"
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
   if [ -n "$registered_prs" ]; then : > "$registered_prs" || return 1; fi
-  if [ -n "${accept_deadline:-}" ]; then
-    snapshot_read_checkouts confirm "$rows" "$((accept_deadline + reserve_ms / 2))" "$accepted" || return 1
+  if [ -n "${confirm_deadline:-}" ]; then
+    for receipt in "$JSON_TRANSPORT_DIR/"*.checkout.json; do
+      [ ! -s "$receipt" ] || receipts+=("$receipt")
+    done
+    if [ -n "${receipts[0]:-}" ]; then
+      snapshot_read_checkout "$confirm_deadline" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
+        "$((confirm_deadline - reserve_ms / 4))" "${receipts[@]}" > "$accepted" || : > "$accepted" || return 1
+    fi
   fi
   while IFS=$'\t' read -r id green _; do
     [ -n "$id" ] || continue

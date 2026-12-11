@@ -180,9 +180,12 @@ status_reports_daemon_socket_down() {  # <line> [daemon-status]
   return 1
 }
 
-status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [include-unqualified|qualified-only]
-  local fields=${1#*$'\t'} note lowered
+status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [history|qualified-only]
+  local fields=${1#*$'\t'} key=${1%%$'\t'*} note lowered
   [ "${fields%%$'\t'*}" = blocked ] || return 1
+  if [ "${2:-}" = history ]; then
+    case "$key" in pipeline|default) ;; *) return 1 ;; esac
+  fi
   note=${fields#*$'\t'}
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
@@ -191,8 +194,9 @@ status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [include-unqual
       lowered=${lowered#'no-mistakes daemon:'}
       lowered=${lowered#"${lowered%%[![:space:]]*}"} ;;
     *)
-      case "${2:-}:${1%%$'\t'*}:$lowered" in
-        include-unqualified:*|':pipeline:daemon is not running'|':pipeline:daemon not running') ;;
+      case "${2:-}:$key:$lowered" in
+        history:*:'daemon is not running'|history:*:'daemon not running'|\
+        ':pipeline:daemon is not running'|':pipeline:daemon not running') ;;
         *) return 1 ;;
       esac ;;
   esac
@@ -596,7 +600,7 @@ status_open_decisions() {  # <status-file> [with-outage-history]
       open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held")
       if [ "$mode:$outage_history" = with-outage-history:no ]; then
         opening=${open%$'\n'}
-        if status_daemon_socket_blocker_note "${opening##*$'\n'}" include-unqualified >/dev/null; then
+        if status_daemon_socket_blocker_note "${opening##*$'\n'}" history >/dev/null; then
           outage_history=yes
         fi
       fi

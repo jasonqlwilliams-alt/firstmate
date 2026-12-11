@@ -158,6 +158,7 @@ case "${1:-}" in
   pane)
     case "${2:-}" in
       read)
+        if [ -n "${FM_FAKE_HERDR_READ_MARK:-}" ]; then : > "$FM_FAKE_HERDR_READ_MARK"; fi
         [ "${FM_FAKE_HERDR_MISSING:-0}" = 1 ] && exit 1
         [ "${FM_FAKE_HERDR_READ_FAIL:-0}" = 1 ] && exit 1
         if [ "${FM_FAKE_HERDR_BUSY:-0}" = 1 ]; then printf 'work in progress\n%s\n' "${FM_FAKE_BUSY_TEXT:-esc to interrupt}"
@@ -217,7 +218,7 @@ make_no_timeout_toolbin() {  # <dir> -> echoes toolbin path
 # Run the helper for one case dir. FM_FAKE_* env (run output, busy flag) are read
 # from the caller's environment by the fakes above.
 run_crew_state() {  # <case-dir> <id>
-  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "$2"
+  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "${@:2}"
 }
 
 new_case() {  # <name> -> echoes case dir with an empty state/
@@ -1599,9 +1600,11 @@ function . {
   esac
 }
 SH
-  out=$(BASH_ENV="$d/codex-capability.bash" FM_PROC_ROOT_OVERRIDE="$d/proc" run_crew_state "$d" feat-codex)
+  out=$(BASH_ENV="$d/codex-capability.bash" FM_PROC_ROOT_OVERRIDE="$d/proc" \
+    FM_FAKE_HERDR_READ_MARK="$d/pane-read" run_crew_state "$d" feat-codex)
   [ "$out" = "state: unknown · source: pane · harness state unavailable (unknown missing)" ] \
     || fail "the replacement Codex cannot inherit the previous turn on the same terminal, got '$out'"
+  [ ! -e "$d/pane-read" ] || fail "the guarded Codex report read Herdr scrollback"
   pass "a retained native Codex registration cannot prove current work across process replacement"
 }
 
@@ -1691,7 +1694,7 @@ test_no_run_herdr_stale_registration_over_shell_reads_agent_gone() {
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_AGENT_STATUS=idle
   FM_FAKE_HERDR_PROCESS=shell
-  local out; out=$(run_crew_state "$d" feat-herdr-stale)
+  local out; out=$(run_crew_state "$d" feat-herdr-stale action)
   assert_contains "$out" "state: unknown" "a stale registration over a shell-only pane is not a live state"
   assert_contains "$out" "backend target gone" "a stale registration over a shell-only pane must read as positive agent-gone evidence"
   assert_contains "$out" "agent gone, pane shell remains" "the agent-gone reason must name the remaining shell"
@@ -1738,7 +1741,7 @@ test_no_run_herdr_husk_dead_still_reads_gone() {
   # and the scrollback read fails besides.
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_HUSK=1
-  local out; out=$(run_crew_state "$d" feat-herdr-husk)
+  local out; out=$(run_crew_state "$d" feat-herdr-husk action)
   assert_contains "$out" "state: unknown" "a husk pane has no live current state"
   assert_contains "$out" "backend target gone" "a husk pane keeps its gone-class death evidence"
   assert_contains "$out" "agent gone, pane shell remains" "the husk verdict names what actually died"

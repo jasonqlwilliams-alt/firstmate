@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { statSync, watch, writeSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 function statStamp(stat) {
   if (!stat) return null;
@@ -18,20 +18,81 @@ function unchanged(witness) {
   return witness.every(([path, previous]) => stamp(path) === previous);
 }
 
-async function confirm(file) {
+function watchWitness(witness, sample) {
+  const directories = new Map();
+  for (const [entry] of witness) {
+    for (let path = entry, parent; (parent = dirname(path)) !== path; path = parent) {
+      if (!directories.has(parent)) directories.set(parent, new Set());
+      const children = directories.get(parent);
+      const child = basename(path);
+      if (children.has(child)) break;
+      children.add(child);
+    }
+  }
+  for (const [directory, children] of [...directories].sort(([a], [b]) => a.length - b.length)) {
+    try {
+      const watcher = watch(directory, { persistent: false }, (_event, name) => {
+        if (!name || children.has(name)) sample.invalid = true;
+      });
+      watcher.on("error", () => { sample.invalid = true; });
+      sample.watchers.push(watcher);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+}
+
+function discard(sample) {
+  sample.invalid = true;
+  for (const watcher of sample.watchers) watcher.close();
+  sample.watchers.length = 0;
+}
+
+async function confirm(sample) {
   try {
-    const witness = JSON.parse(await readFile(file, "utf8"));
+    const witness = JSON.parse(await readFile(sample.file, "utf8"));
+    if (sample.invalid) return;
+    watchWitness(witness, sample);
     for (const [path, previous] of witness) {
+      if (sample.invalid) break;
       const current = await stat(path, { bigint: true }).catch((error) => {
         if (error.code === "ENOENT") return null;
         throw error;
       });
-      if (statStamp(current) !== previous) return null;
+      if (statStamp(current) !== previous) {
+        sample.invalid = true;
+        break;
+      }
     }
-    return basename(file, ".checkout.json");
   } catch {
-    return null;
+    sample.invalid = true;
   }
+  if (sample.invalid) discard(sample);
+}
+
+async function confirmBatches(files, concurrency, deadline) {
+  let accepted = [];
+  for (let index = 0; index < files.length; index += concurrency) {
+    const remaining = deadline - Number(process.hrtime.bigint() / 1000000n);
+    if (remaining <= 0) return [];
+    const batches = Math.ceil((files.length - index) / concurrency);
+    const batch = files.slice(index, index + concurrency)
+      .map(file => ({ file, invalid: false, watchers: [] }));
+    let timer;
+    const finished = await Promise.race([
+      Promise.all(batch.map(confirm)).then(() => true),
+      new Promise(resolve => { timer = setTimeout(() => resolve(false), Math.floor(remaining / batches)); }),
+    ]);
+    clearTimeout(timer);
+    if (finished) {
+      accepted.push(...batch);
+    } else {
+      for (const sample of [...accepted, ...batch]) discard(sample);
+      accepted = [];
+    }
+  }
+  await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
+  return accepted.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json"));
 }
 
 function observe(worktree, branch, head, library) {
@@ -63,8 +124,10 @@ try {
     const witness = observe(...args);
     if (witness) process.stdout.write(JSON.stringify(witness));
   } else if (mode === "confirm") {
-    const confirmed = (await Promise.all(args.map(confirm))).filter(id => id !== null);
-    if (confirmed.length > 0) process.stdout.write(`${confirmed.join("\n")}\n`);
+    const [concurrency, deadline, ...files] = args;
+    const confirmed = await confirmBatches(files, Number(concurrency), Number(deadline));
+    if (confirmed.length > 0) writeSync(1, `${confirmed.join("\n")}\n`);
+    process.exit(0);
   }
 } catch {
   process.exitCode = 1;
