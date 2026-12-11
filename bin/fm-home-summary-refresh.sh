@@ -8,6 +8,9 @@
 # Its schema remains `fm-secondmate-home-summary.v1`, declares the current hold
 # classifier contract, and includes both the existing generated timestamp and
 # generated_epoch for freshness arithmetic.
+# A successful refresh can publish valid:false when the snapshot reports
+# unavailable child state or an inventory contradiction. Check valid, reason,
+# and invalidity in the published ledger when diagnosing summary health.
 #
 # Publication is atomic: the producer writes and validates a unique mode-0600
 # temporary file on the state directory's filesystem, then renames it over the

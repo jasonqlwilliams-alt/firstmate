@@ -858,7 +858,9 @@ fm_busy_rovo_tail_busy() {
 # caller has already established as present. Prints "<verdict> <source>":
 # busy|idle|unknown plus the producing source (see header). <tail40> is optional
 # pre-captured output for the Grok and Rovo fallbacks. Action callers also use
-# Herdr's native busy observation when there is no worker record.
+# Herdr's native busy observation when there is no worker record. Native idle
+# cannot establish the end of a turn because it can appear during a foreground
+# tool call.
 fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [action]
   local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} purpose=${7-}
   local out rc r_state r_source log

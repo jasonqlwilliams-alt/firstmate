@@ -17,6 +17,10 @@
 #
 #   state: <state> · source: <run-step|pane|status-log|remote-endpoint|none> · <detail>
 #
+# Usage: fm-crew-state.sh <id> [action]
+# The default is for crew and fleet reports. Supervision and inactive-outcome
+# reconciliation use action mode for lifecycle decisions.
+#
 # Logic, in order:
 #   1. Resolve worktree + backend target + kind from state/<id>.meta. A meta
 #      recording remote_host= is a remote secondmate: its worktree and endpoint
@@ -30,28 +34,15 @@
 #      active or terminal (from `axi status`, or the coarse `no-mistakes runs`
 #      fallback)? Branch name alone is not enough: a historical run on a reused
 #      branch whose head was rewritten or diverged must not be attributed.
-#      A run matches when its head equals the worktree HEAD, or the worktree HEAD
-#      is an ancestor of the run head (pipeline fix commits advanced the run on
-#      the same line of history). Local work that advanced past the run head, or
-#      diverged from it, invalidates attribution. While the pipeline owns the
-#      branch (branch_sync.state=pipeline_owned), its own custody attribution
-#      binds an ACTIVE run without head equality (fm_nm_run_is_pipeline_owned_active
-#      in bin/fm-nm-run-lib.sh).
-#      A run head whose commit object the task copy never fetched (the pipeline
-#      committed its fix round in its own checkout) cannot be verified locally;
-#      that row is recognized only as a provable pipeline-owned continuation -
-#      the branch's ACTIVE newest ledger row, anchored by the row immediately
-#      before it having ended at exactly this worktree's head - so an active fix
-#      round never reads as an older failed run (rule owned by
-#      fm_nm_runs_status_for_worktree in bin/fm-nm-run-lib.sh).
-#      More than one recorded run can bind to this worktree at once, and
-#      bin/fm-nm-run-lib.sh also owns which of them wins: a LIVE run always
-#      outranks a terminal one, so a terminal answer here is provisional until
-#      the ledger has been asked whether a live sibling run exists.
+#      bin/fm-nm-run-lib.sh owns head matching, pipeline custody, and run
+#      precedence. Reports revalidate the worker checkout and metadata before
+#      accepting the attributed run observation.
 #      The run-step is AUTHORITATIVE: running/fixing -> working, ci -> working,
 #      awaiting_approval/fix_review -> parked (with gate findings), terminal
 #      passed/checks-passed -> done, failed/cancelled -> failed. The active CI
 #      step remains working in reports, with its log-tail result in the detail.
+#      Run-local CI detail carries no guarantee about the forge's current head
+#      or merge eligibility.
 #      Lifecycle actions still read green or no-checks monitoring as done.
 #      A terminal FAILED run
 #      whose only failure is the ci monitor step, after
@@ -61,19 +52,19 @@
 #      convert the absence of that decision into a failure verdict
 #      (nm_failed_run_is_green_held_ci; 2026-09-05 jr-voice incident). In the
 #      coarse runs-ledger fallback (no steps table, no ci log), a terminal
-#      FAILED record whose daemon an explicit probe proves down reads unknown,
-#      never failed: an instrument failure must not read as work failure
+#      FAILED record reads unknown when a bounded probe cannot confirm daemon
+#      reachability, so an instrument failure cannot read as work failure
 #      (nm_daemon_probe_down).
 #   3. Reconcile the status log: if its last line says needs-decision/blocked but
 #      the run-step shows the run moved on, the log is deterministically stale and
 #      is flagged superseded. A genuinely parked run plus a needs-decision log
-#      agree, and are reported as parked. A `blocked:` line that reports a
-#      refused or missing daemon socket remains blocked even if an attributed
-#      run record is stale or terminal. Other daemon, timeout, or unreachability
-#      claims are superseded BECAUSE THE RUN IS ALIVE when the run is
-#      running/fixing with recent reported activity: a killed or timed-out drive
-#      call is not daemon death, so that claim is answered by steering the crew
-#      to reattach, not by escalating.
+#      agree, and are reported as parked. In reports, an open socket blocker
+#      overrides the run verdict only when a bounded daemon probe confirms the
+#      outage. An inconclusive probe preserves the attributed verdict without
+#      asserting daemon health. Action mode can act directly on a recognized
+#      socket error in the latest blocked event. A drive call can time out
+#      while the run continues, so recent pipeline activity can support a
+#      reattach diagnosis where the status event is eligible for reconciliation.
 #   4. No run for this crew (pre-validation, or kind=scout): before probing the
 #      endpoint, a current retained-copy park mark for the selected worker
 #      incarnation returns unknown · none with detail "endpoint parked, copy
@@ -81,22 +72,21 @@
 #      with detail "task generation changed during state read". Local secondmate
 #      observation can confirm pane presence or agent liveness, but the home
 #      ledger does not establish current state without proof of its launch.
-#      For ordinary crew, exact busy reports working and exact idle permits
-#      status-log fallback. The last event supplies state only when its verb
-#      maps to a recognized run-state. Decision-only events such as `resolved`
-#      never become current state or detail.
+#      For ordinary crew, action mode accepts exact busy and may use a recognized
+#      status verb after exact idle. Reports require turn evidence bound to the
+#      current process or launch. An unbound busy or idle observation on a
+#      supported terminal backend yields unknown without using the status log
+#      as current state. Decision-only events such as `resolved` never supply
+#      current state or detail.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
-#      than trusting a stale status log. On tmux and herdr, which own a
-#      recovery-grade classifier, only its positive death evidence reads as gone
-#      (the endpoint is authoritatively absent, or its pane holds no agent); an
-#      endpoint that merely failed to answer reports unknown · none as
-#      unreachable, and an alive endpoint whose scrollback read failed is still
-#      classified by step 4. Backends with no classifier keep reading a failed
-#      capture as gone. The fallback's own comment owns the per-verdict rules.
+#      than trusting a stale status log. Herdr and Zellij reports use recorded
+#      endpoint presence checks, where an inconclusive read is distinct from
+#      confirmed loss. tmux and Herdr fallback paths that use the recovery
+#      classifier also distinguish failed reads from confirmed loss.
 #
-# Read-only and side-effect free. Always exits 0 on a successful read regardless
-# of state; exit 2 only on a usage error (no id).
+# Observes fleet state without changing durable records. Exits 0 on a successful
+# read regardless of state. A missing id is a usage error and exits 2.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -234,9 +224,8 @@ LOG_VERB=$(status_line_verb "$LOG_LINE")
 # A remote mate's recorded worktree and backend target live on its own host, so
 # the local worktree probe above and the local pane reads below would misreport
 # a healthy remote mate as gone or dead. Ask the remote host for the endpoint's
-# recovery-grade state over the same fm-on.sh transport fm-send uses, then read
-# current activity from the routed status log exactly as for a local
-# secondmate (an idle endpoint is healthy for a secondmate either way). An
+# recovery-grade state over the same fm-on.sh transport fm-send uses. This
+# direct remote read may use a routed status event after an alive verdict. An
 # unreachable host or unreadable endpoint is reported as unknown-remote -
 # explicitly NOT proof of death - so a transport blip never reads as a torn
 # down or dead mate; only the remote host's own dead/missing verdict may say
@@ -897,12 +886,8 @@ if [ "$HAVE_RUN" = 1 ]; then
   # has moved past (anything but a genuinely parked run) is deterministically
   # stale: the gate resolved and the run resumed or finished.
   #
-  # A refused or missing daemon socket is positive daemon-down evidence and
-  # outranks any attributed run record, including a terminal one left behind
-  # after the daemon stopped. Other blocked claims caused by a timed-out drive
-  # call are contradicted only when the run reports recent
-  # activity; the answer is then to steer the crew to reattach without touching
-  # the shared daemon.
+  # The report's current socket probe ran above. This branch preserves the
+  # status-event override for action callers and supplies reattach detail.
   case "$LOG_VERB" in
     needs-decision|blocked)
       if [ "$STATE_PURPOSE" = action ] && [ "$LOG_VERB" = blocked ] \

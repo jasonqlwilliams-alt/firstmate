@@ -236,6 +236,7 @@ Deterministic entry points:
 tests/fm-busy-state.test.sh
 tests/fm-busy-adapter-wiring.test.sh
 tests/fm-crew-state.test.sh
+tests/fm-home-summary-refresh.test.sh
 ```
 
 ## Turn-end guard

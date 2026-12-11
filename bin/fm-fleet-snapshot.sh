@@ -47,28 +47,32 @@
 #     omitted[]; --all-decisions reveals every captain hold available within the
 #     bounded snapshot.
 #   tasks[]: one row per task metadata record captured at snapshot start, sorted
-#     by id. A record removed before capture is omitted. If a captured task's
-#     generation changes while observations run, its selected metadata remains
-#     but mutable current-state, status, report, and endpoint evidence is discarded
-#     rather than attributed to the replacement generation.
+#     by id. A record removed before capture is omitted. Present nonregular
+#     metadata, including symlinks, is refused at capture and acceptance and
+#     represented by an id and diagnostic with no task kind. A replaced
+#     generation loses its sampled current state, status, report, and endpoint
+#     evidence. An inconclusive generation check can retain durable decisions.
 #     Local current_state is parsed from bin/fm-crew-state.sh <id> and preserves
 #     state, source, detail, and raw line separately. Remote secondmate rows use
 #     an explicit unknown value because their endpoint liveness belongs to
 #     supervision rather than this snapshot path.
-#     paths.status_log.last_event is historical wake-event data only, never
-#     current state.
+#     paths.status_log.last_event is historical wake-event data. The available
+#     flag distinguishes an empty history from a failed safe capture.
 #     hints.open_decisions is the keyed open-decision set returned by
 #     fm-classify-lib.sh's authoritative status_open_decisions fold and reconciled
 #     against current_state; hints.pending_decision and hints.blocked_event are
-#     booleans derived from that set.
+#     booleans derived from that set. A confirmed reachable daemon can remove a
+#     recovered socket blocker from the projection while leaving unrelated keys
+#     and the source history intact.
 #     endpoint.exists reflects the local backend presence read. A foreign
 #     Herdr pane is absent for the task. An unreadable Herdr binding yields
 #     null. A current retained-copy park mark skips the probe and yields
 #     endpoint.exists=null and endpoint.status="unknown" in both the task row
 #     and the home summary.
-#     endpoint.agent_alive is populated for local secondmates only, where it is
-#     useful return-channel supervision data; remote secondmates use "unknown"
-#     without a probe, and other tasks use "not_checked".
+#     endpoint.agent_alive can carry verified agent liveness for local
+#     secondmates. Presence alone leaves liveness unknown. A confirmed missing
+#     Herdr pane can record agent death even for ordinary workers. Remote
+#     secondmates use "unknown" without a probe.
 #   scout_reports[]: present data/<id>/report.md pointers.
 #   main_inventory: {valid,reason,orphan_in_flight[],unowned_current[],refused_metadata[],unstructured_current_count} -
 #     main-home current-inventory checks shared with secondmate_home_summary_json
@@ -91,7 +95,9 @@
 #     come from the selected summary's generation. A sampled ledger can supply
 #     reconcile_inventory independently of projection trust. The field is null
 #     when a local ledger lacks a receipt bound to the current launch or the
-#     local task generation changes during the snapshot.
+#     local task generation changes during the snapshot. In these cases, an
+#     eligible local ledger can retain independently supported inventory, with
+#     null counts and omissions for unavailable surfaces.
 #     Actionable captain holds appear in decisions_open; every captain hold remains
 #     in the bounded queued inventory with its structured classification metadata.
 #     Before that queued bound is applied, non-captain-actionable rows are selected
@@ -101,10 +107,10 @@
 #     Structured-home input must declare the current home-summary and hold-classifier
 #     schemas; a live ledger or cached copy missing either declaration or declaring
 #     an unsupported version is unavailable even when it contains no captain holds.
-#     These schemas also accept v1 summaries from older producers.
-#     Terminal in-flight children remain contradictions unless the task
-#     has both a hold reason and hold kind. Held children stay visible but do
-#     not invalidate the home for terminal, unowned, or unknown child state.
+#     A terminal Crew State verdict (done or failed) is a contradiction for
+#     an in-flight child unless the task has both a hold reason and hold kind.
+#     Held children stay visible but do not invalidate the home for terminal,
+#     unowned, or unknown child state.
 #     A validated pending-close receipt is instead disclosed as unavailable for
 #     its task generation, not as an orphan or contradiction.
 #   secondmate_landed: {records[],truncated[],unreadable[],partial[]} - the
