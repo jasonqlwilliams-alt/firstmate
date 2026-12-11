@@ -1457,7 +1457,7 @@ test_held_children_and_registered_watch_inventory() {
         "project=alpha" "harness=claude" "kind=ship" "mode=ship"
       [ "$state" = unknown ] || {
         outcome=$state
-        [ "$state" != done ] || outcome=passed
+        [ "$state" != 'done' ] || outcome=passed
         fm_fixture_run_status "$home/projects/held" completed "$outcome"
       }
       out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)

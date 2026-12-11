@@ -532,6 +532,7 @@ nm_observe_socket_blocker() {
   local probe_budget
   [ -s "$LOG" ] || return 1
   probe_budget=$(nm_report_probe_budget 2) || return 1
+  # shellcheck disable=SC2016 # The child Bash expands the probe arguments, variables, and status.
   fm_run_timed "$probe_budget" bash -c '
     . "$1/fm-classify-lib.sh"
     decisions=$(status_open_decisions "$2") || exit 1
@@ -785,7 +786,7 @@ if [ "$HAVE_RUN" = 1 ]; then
       case "$outcome" in
         passed)        RUN_STATE="done"; RUN_DETAIL="run passed: PR merged/closed" ;;
         checks-passed)
-          RUN_STATE=done
+          RUN_STATE="done"
           if [ "$STATE_PURPOSE" = action ]; then
             RUN_DETAIL="checks green: PR ready for review"
           else
@@ -834,7 +835,7 @@ if [ "$HAVE_RUN" = 1 ]; then
             case "$CI_LOG_STATE" in
               green)
                 if [ "$STATE_PURPOSE" = action ]; then
-                  RUN_STATE=done
+                  RUN_STATE="done"
                   RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
                 else
                   RUN_DETAIL="checks green in attributed run (CI monitor running)"
@@ -842,7 +843,7 @@ if [ "$HAVE_RUN" = 1 ]; then
                 ;;
               no-checks)
                 if [ "$STATE_PURPOSE" = action ]; then
-                  RUN_STATE=done
+                  RUN_STATE="done"
                   RUN_DETAIL="no CI checks reported: PR awaiting merge"
                 else
                   RUN_DETAIL="no CI checks reported (CI monitor running)"
@@ -945,6 +946,7 @@ if [ "$KIND" = secondmate ]; then
     MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
     # shellcheck source=bin/fm-timeout-lib.sh
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
+    # shellcheck disable=SC2016 # The child Bash expands the backend path and forwarded arguments.
     MATE_AGENT=$(FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
       . "$1/fm-backend.sh"
       shift

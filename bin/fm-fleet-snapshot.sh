@@ -333,7 +333,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status> [endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false run_branch= run_head=
+  local daemon_reachable=false run_branch='' run_head=''
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -720,6 +720,7 @@ prefetch_task_observations() {  # <meta> <id>
         && snapshot_task_generation_is_current "$meta" "$id"; then
         if [ "$kind" = secondmate ]; then
           agent_alive=unknown
+          # shellcheck disable=SC2016 # The child Bash expands the endpoint metadata variable and positional arguments.
           endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
             env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
               . "$1/fm-backend.sh"
@@ -836,6 +837,7 @@ prefetch_task_current_states() {
   fi
 }
 
+# shellcheck disable=SC2016 # jq binds the status event and observation time as function parameters.
 FM_REFUSED_METADATA_JQ='
   def metadata_refused_reason: "task metadata is not a regular file";
   def refused_task($status_event; $observed):
@@ -1179,6 +1181,7 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-che
 
 # Project one home's canonical structured inventory into the bounded shape a
 # validated parent read needs. It does not collect nested inventory.
+# shellcheck disable=SC2016 # jq binds the inventory parameters and reduction variables.
 FM_BACKLOG_INVENTORY_JQ_DEFS='
   def mark_inventory_unavailable($surfaces):
     .omitted |= map(select(.surface as $surface | $surfaces | index($surface) == null))
@@ -1938,6 +1941,7 @@ parent_evidence_reconciliation_json() {  # <summary-json-file> <activities-json>
        inconclusive:any(($activity_results + $decision_results)[]; .verdict == "inconclusive")}'
 }
 
+# shellcheck disable=SC2016 # jq binds the appended definitions' parameters and filter variables.
 FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
   def inventory_gap($surface):
     [0, ((.counts[$surface] // 0) - (.[$surface] | length)),

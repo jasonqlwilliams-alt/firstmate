@@ -433,7 +433,7 @@ fm_backend_zellij_endpoint_state() {  # <target> <expected-label>
 fm_backend_zellij_report_session_state() {  # <session>
   local sessions status=0 row verdict=missing
   local row_pattern='^(.+) \[Created .+ ago\]( \((current|EXITED - attach to resurrect)\))? *$'
-  sessions=$(ZELLIJ_SESSION_NAME= zellij list-sessions --no-formatting 2>&1) || status=$?
+  sessions=$(ZELLIJ_SESSION_NAME='' zellij list-sessions --no-formatting 2>&1) || status=$?
   if [ "$status" -ne 0 ]; then
     if [ "$status" -eq 1 ] && [ "$sessions" = 'No active zellij sessions found.' ]; then
       printf 'missing'

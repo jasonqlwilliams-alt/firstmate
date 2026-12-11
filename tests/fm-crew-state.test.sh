@@ -1791,7 +1791,7 @@ test_herdr_idle_receipt_and_status_history_are_not_current_evidence() {
   local gen; gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-stopped)
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-stopped idle --gen "$gen" \
     --source claude-hook --event stop
-  for event in working done failed paused; do
+  for event in working 'done' failed paused; do
     printf '%s: previous launch\n' "$event" > "$d/state/feat-herdr-stopped.status"
     out=$(run_crew_state "$d" feat-herdr-stopped)
     [ "$out" = 'state: unknown · source: pane · harness turn evidence is not bound to the current launch' ] \

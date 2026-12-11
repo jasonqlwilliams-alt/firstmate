@@ -1322,7 +1322,7 @@ BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_
       and .current_state.state == "unknown" and .current_state.detail == "backend target gone: fmtest:fm-local-mate")
   ' >/dev/null || fail "the fleet read lost exact absence when a registry route would stall"
 [ ! -e "$TMP_ROOT/missing-mate-registry-stalled" ] || fail "an absent endpoint triggered registry resolution"
-FM_TEST_META_HARNESS=exec record_local_mate "worktree=$LOCAL_MATE"
+FM_TEST_META_HARNESS='exec' record_local_mate "worktree=$LOCAL_MATE"
 mate_state=$(BASH_ENV="$TMP_ROOT/stall-unrelated-registry.bash" FM_TEST_STALLED_HOME="$later_mate" \
   FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/raw-mate-registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
   FM_TEST_MATE_PS_MARK="$TMP_ROOT/raw-mate-registry-process" read_local_mate)
@@ -1473,7 +1473,7 @@ for observation in matching foreign query-failed session-absent session-exited i
       expected_exists=null
       expected_detail='backend unreachable (zellij endpoint state unverified)' ;;
     closed-during-tabs|vanished-tab)
-      if [ "$observation" = closed-during-tabs ]; then closing=tabs; else closing=vanished-tab; fi
+      if [ "$observation" = closed-during-tabs ]; then closing='tabs'; else closing=vanished-tab; fi
       expected_exists=false
       expected_detail='backend target gone: fixture-zellij:7' ;;
   esac
@@ -1828,7 +1828,7 @@ cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.sta
 cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-checkout-race.meta"
 for phase in daemon-probe daemon-outage registered-check herdr-daemon-probe; do
   git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
-  daemon_next_head= check_next_head= pane_mark= daemon_down=0
+  daemon_next_head='' check_next_head='' pane_mark='' daemon_down=0
   case "$phase" in
     daemon-probe) daemon_next_head=$next_head ;;
     daemon-outage) daemon_next_head=$next_head; daemon_down=1 ;;
@@ -2024,8 +2024,8 @@ for phase in final-relaunch pr-metadata acceptance-stall \
   for projection in fleet writer; do
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
-    acceptance_meta= peer_next_head= metadata_head= metadata_phase= metadata_pr= stall_module=
-    serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0 backlog_reads= backlog_delay=
+    acceptance_meta='' peer_next_head='' metadata_head='' metadata_phase='' metadata_pr='' stall_module=''
+    serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0 backlog_reads='' backlog_delay=''
     verified_peer=healthy-worker ledger_state=unknown
     if [ "$phase" = final-relaunch ]; then
       acceptance_meta="$checkout_mark.meta"
@@ -2418,7 +2418,7 @@ for observation in registered unregistered recycled missing stopped; do
   pane_mark="$TMP_ROOT/guarded-herdr-pane-$observation"
   case "$observation" in
     unregistered) registration=unregistered ;;
-    recycled) terminal=replacement-terminal; exists=null ;;
+    recycled) terminal='replacement-terminal'; exists=null ;;
     missing) absent=1; exists=false; alive=dead ;;
     stopped) stopped=1; exists=false; alive=dead ;;
   esac
@@ -2448,7 +2448,7 @@ run_rendered_fixture "$SNAPSHOT" --json | jq -e '
     and .paths.status_log.last_event.state == "working"
     and [.hints.open_decisions[] | [.key,.verb]] == [["access","blocked"]])
 ' >/dev/null || fail "Fleet revived work from the previous launch or lost the keyed blocker"
-for event in done failed paused; do
+for event in 'done' failed paused; do
   printf '%s: previous launch\n' "$event" >> "$rendered_home/state/ledger-task.status"
   run_rendered_fixture "$WRITER" || fail "the writer could not publish after retained $event evidence"
   jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
@@ -2565,7 +2565,7 @@ for run_status in running completed failed; do
   expected_state=$run_status
   case "$run_status" in
     running) expected_state=working ;;
-    completed) expected_state=done ;;
+    completed) expected_state='done' ;;
   esac
   FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_STATUS="$run_status" \
     run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg state "$expected_state" '
@@ -2777,7 +2777,7 @@ printf '%s\0' /fixture/codex-aarch64-apple-darwin-helper > "$LOCAL_PROC/1008/cmd
 FM_TEST_MATE_PID=1008 publish_local_parent codex-aarch64-a "$NOW_TWO" "$EPOCH_TWO" \
   || fail "tmux parent refresh with a similarly named process did not publish"
 assert_local_parent_unverified "tmux process with truncated Codex name and unrelated argv0"
-FM_TEST_META_HARNESS=exec record_local_mate "worktree=$LOCAL_MATE"
+FM_TEST_META_HARNESS='exec' record_local_mate "worktree=$LOCAL_MATE"
 mate_state=$(FM_TEST_MATE_PID=1000 read_local_mate)
 [ "$mate_state" = 'state: unknown · source: none · no current-state source available (endpoint present, agent unverified)' ] \
   || fail "the standalone read attributed raw launch liveness to a shell supervisor"
