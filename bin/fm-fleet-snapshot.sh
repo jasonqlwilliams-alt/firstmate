@@ -656,10 +656,8 @@ snapshot_task_generation_is_current() {  # <captured-meta> <id>
     current_gen=$(meta_value "$current_meta" spawn_gen)
     [ "$current_gen" = "$captured_gen" ]
   else
-    # Legacy metadata has no generation token. Exact equality is the strongest
-    # available identity check and still detects ordinary teardown/relaunches.
-    captured_contents=$(<"$captured_meta") || return 1
-    current_contents=$(<"$current_meta") || return 1
+    captured_contents=$(sed '/^pr=/d; /^pr_head=/d' "$captured_meta") || return 1
+    current_contents=$(sed '/^pr=/d; /^pr_head=/d' "$current_meta") || return 1
     [ "$current_contents" = "$captured_contents" ]
   fi
 }
@@ -2226,43 +2224,35 @@ EOF
     "$records_file" > "$output_file"
 }
 
-snapshot_observe_task_checkout() {
-  local id=$1 branch=$2 head=$3 deadline=$4 wt now remaining
-  wt=$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)
+snapshot_read_checkout() {
+  local deadline=$1 now remaining
+  shift
   now=$(fm_monotonic_ms) || return 0
   remaining=$((deadline - now))
   if [ "$remaining" -gt 0 ]; then
-    fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" node "$SCRIPT_DIR/fm-checkout-observation.mjs" observe \
-      "$wt" "$branch" "$head" "$STATE/$id.meta" "$SCRIPT_DIR/fm-nm-run-lib.sh" 2>/dev/null || true
+    fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" \
+      node "$SCRIPT_DIR/fm-checkout-observation.mjs" "$@" 2>/dev/null || true
   fi
 }
 
-snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
-  local tasks_file=$1 current_file=${2:-} rows id branch head no_status no_activities active=0
-  local saw_checkout=false accepted='[]' started now observe_deadline accept_deadline remaining
-  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) reserve_ms
-  local -a pids=()
-  rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
-    [ ($tasks[0][] | select(.kind != null and .remote == null)
-         | [.id, .current_state.run_checkout.branch, .current_state.run_checkout.head]),
-      ($current[0].records[]? | select(.remote == false) | [.id]) ]
-    | unique_by(.[0])[] | @tsv
-  ') || return 1
-  reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
+snapshot_read_checkouts() {
+  local mode=$1 rows=$2 deadline=$3 id branch head receipt now active=0
+  local -a pids=() args
   while IFS=$'\t' read -r id branch head; do
     [ -n "$id" ] && [ -n "$head" ] || continue
-    if [ "$saw_checkout" = false ]; then
-      saw_checkout=true
-      started=$(fm_monotonic_ms) || break
-      observe_deadline=$((started + budget_ms - 2 * reserve_ms))
-      accept_deadline=$((started + budget_ms - reserve_ms))
-    fi
+    receipt="$JSON_TRANSPORT_DIR/$id.checkout.json"
+    if [ "$mode" = accept ] && [ ! -s "$receipt" ]; then continue; fi
     if [ "$active" -eq 0 ]; then
       now=$(fm_monotonic_ms) || break
-      [ "$now" -lt "$observe_deadline" ] || break
+      [ "$now" -lt "$deadline" ] || break
     fi
-    (trap - EXIT; snapshot_observe_task_checkout "$id" "$branch" "$head" "$observe_deadline") \
-      > "$JSON_TRANSPORT_DIR/$id.checkout.json" &
+    if [ "$mode" = observe ]; then
+      args=(observe "$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)" "$branch" "$head" "$SCRIPT_DIR/fm-nm-run-lib.sh")
+    else
+      args=(accept "$receipt" "$id")
+      receipt="$JSON_TRANSPORT_DIR/$id.checkout-accepted"
+    fi
+    (trap - EXIT; snapshot_read_checkout "$deadline" "${args[@]}") > "$receipt" &
     pids[active]=$!
     active=$((active + 1))
     if [ "$active" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
@@ -2274,6 +2264,37 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
   if [ "$active" -gt 0 ]; then
     snapshot_wait_current_reads "${pids[@]}" || return 1
   fi
+}
+
+snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
+  local tasks_file=$1 current_file=${2:-} rows id head no_status='' no_activities accepted_file
+  local saw_checkout=false accepted="$JSON_TRANSPORT_DIR/accepted-checkouts" started accept_deadline
+  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) reserve_ms
+  rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
+    [ ($tasks[0][] | select(.kind != null and .remote == null)
+         | [.id, .current_state.run_checkout.branch, .current_state.run_checkout.head]),
+      ($current[0].records[]? | select(.remote == false) | [.id]) ]
+    | unique_by(.[0])[] | @tsv
+  ') || return 1
+  : > "$accepted" || return 1
+  while IFS=$'\t' read -r id _ head; do
+    [ -n "$id" ] && [ -n "$head" ] || continue
+    saw_checkout=true
+    if started=$(fm_monotonic_ms); then
+      reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
+      accept_deadline=$((started + budget_ms - reserve_ms))
+      snapshot_read_checkouts observe "$rows" "$((accept_deadline - reserve_ms))" || return 1
+    fi
+    break
+  done <<< "$rows"
+  if [ -n "${accept_deadline:-}" ]; then
+    no_status=$(status_event_json "") || return 1
+    snapshot_read_checkouts accept "$rows" "$accept_deadline" || return 1
+    for accepted_file in "$JSON_TRANSPORT_DIR/"*.checkout-accepted; do
+      [ -s "$accepted_file" ] || continue
+      cat -- "$accepted_file" >> "$accepted" || return 1
+    done
+  fi
 
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
   while IFS=$'\t' read -r id _; do
@@ -2283,19 +2304,12 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
     fi
   done <<< "$rows"
   [ "$saw_checkout" = true ] || [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
+  [ -n "$no_status" ] || no_status=$(status_event_json "") || return 1
 
-  no_status=$(status_event_json "") || return 1
-  if [ -n "${accept_deadline:-}" ] && now=$(fm_monotonic_ms); then
-    remaining=$((accept_deadline - now))
-    if [ "$remaining" -gt 0 ]; then
-      accepted=$(fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" \
-        node "$SCRIPT_DIR/fm-checkout-observation.mjs" accept "$JSON_TRANSPORT_DIR" 2>/dev/null) || accepted='[]'
-    fi
-  fi
   jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" \
-    --argjson accepted "$accepted" '
+    --rawfile accepted "$accepted" '
     ($unverified | split("\n")) as $ids
-    | ($accepted | map({key:.,value:true}) | from_entries) as $checkouts
+    | ($accepted | split("\n") | map({key:.,value:true}) | from_entries) as $checkouts
     | map(if .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}

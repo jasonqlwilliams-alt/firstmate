@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 function stamp(path) {
@@ -14,7 +14,7 @@ function unchanged(witness) {
   return witness.every(([path, previous]) => stamp(path) === previous);
 }
 
-function observe(worktree, branch, head, meta, library) {
+function observe(worktree, branch, head, library) {
   const git = (...args) => execFileSync("git", ["-C", worktree, ...args], { encoding: "utf8" }).trimEnd();
   const entry = join(worktree, ".git");
   const entryStamp = stamp(entry);
@@ -29,11 +29,9 @@ function observe(worktree, branch, head, meta, library) {
   const witness = [
     [entry, entryStamp], [commonLink, linkStamp],
     ...[localHead, branchRef, tables, join(gitDir, "reftable", "tables.list"),
-      join(commonDir, "packed-refs"), join(commonDir, "config"), join(gitDir, "config.worktree"), meta]
+      join(commonDir, "packed-refs"), join(commonDir, "config"), join(gitDir, "config.worktree")]
       .map((path) => [path, stamp(path)]),
   ];
-  if (git("symbolic-ref", "--no-recurse", "HEAD") !== `refs/heads/${branch}`) return null;
-  if (stamp(branchRef) !== null && readFileSync(branchRef, "utf8").trimEnd() !== head) return null;
   execFileSync("bash", ["-c", '. "$1"; fm_nm_worktree_checkout_matches "$2" "$3" "$4"',
     "fm-checkout", library, worktree, branch, head]);
   return unchanged(witness) ? witness : null;
@@ -45,23 +43,8 @@ try {
     const witness = observe(...args);
     if (witness) process.stdout.write(JSON.stringify(witness));
   } else if (mode === "accept") {
-    const [dir] = args;
-    const suffix = ".checkout.json";
-    const observations = readdirSync(dir).filter((file) => file.endsWith(suffix)).flatMap((file) => {
-      try {
-        return [[file.slice(0, -suffix.length), JSON.parse(readFileSync(join(dir, file), "utf8"))]];
-      } catch {
-        return [];
-      }
-    });
-    const accepted = observations.flatMap(([id, witness]) => {
-      try {
-        return unchanged(witness) ? [id] : [];
-      } catch {
-        return [];
-      }
-    });
-    process.stdout.write(JSON.stringify(accepted));
+    const [file, id] = args;
+    if (unchanged(JSON.parse(readFileSync(file, "utf8")))) process.stdout.write(`${id}\n`);
   }
 } catch {
   process.exitCode = 1;
