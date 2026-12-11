@@ -699,7 +699,9 @@ prefetch_task_observations() {  # <meta> <id>
       crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
       current_pid=$!
     fi
-    if [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+    if [ "$kind" = secondmate ] && [[ "$backend" != tmux && "$backend" != herdr && "$backend" != zellij ]]; then
+      agent_alive=unknown
+    elif [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
       && snapshot_task_generation_is_current "$meta" "$id"; then
       if [ "$kind" = secondmate ]; then
         agent_alive=unknown
@@ -708,7 +710,7 @@ prefetch_task_observations() {  # <meta> <id>
             . "$1/fm-backend.sh"
             case "$2" in
               tmux|herdr) fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7" ;;
-              *)
+              zellij)
                 presence_rc=0
                 fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
                 printf "%s\n" "$presence_rc" ;;
@@ -2223,10 +2225,10 @@ EOF
 }
 
 snapshot_revalidate_task_checkout() {
-  local id=$1 branch=$2 head=$3 wt daemon_reachable decisions
+  local id=$1 branch=$2 head=$3 timeout=$4 wt daemon_reachable decisions
   wt=$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)
   # shellcheck disable=SC2016
-  if fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" bash -c \
+  if fm_run_timed --kill "$timeout" bash -c \
     '. "$1"; fm_nm_worktree_checkout_matches "$2" "$3" "$4"' \
     fm-checkout "$SCRIPT_DIR/fm-nm-run-lib.sh" "$wt" "$branch" "$head" >/dev/null 2>&1; then
     return 0
@@ -2238,7 +2240,8 @@ snapshot_revalidate_task_checkout() {
 
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
   local tasks_file=$1 current_file=${2:-} rows id branch head no_status no_activities active=0
-  local saw_checkout=false changed_checkouts="$JSON_TRANSPORT_DIR/changed-checkouts.jsonl"
+  local saw_checkout=false changed_checkouts="$JSON_TRANSPORT_DIR/changed-checkouts.jsonl" result timeout
+  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) acceptance_ms
   local -a pids=()
   rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
     [ ($tasks[0][] | select(.kind != null and .remote == null)
@@ -2247,22 +2250,28 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
     | unique_by(.[0])[] | @tsv
   ') || return 1
   : > "$changed_checkouts" || return 1
-  while IFS=$'\t' read -r id branch head; do
-    [ -n "$id" ] && [ -n "$head" ] || continue
-    saw_checkout=true
-    (trap - EXIT; snapshot_revalidate_task_checkout "$id" "$branch" "$head") \
-      > "$JSON_TRANSPORT_DIR/$id.checkout.json" &
-    pids[active]=$!
-    active=$((active + 1))
-    if [ "$active" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
+  acceptance_ms=$((budget_ms > 1000 ? 1000 : budget_ms / 2))
+  for timeout in "$(fm_timeout_seconds "$((budget_ms - acceptance_ms))")" "$(fm_timeout_seconds "$acceptance_ms")"; do
+    while IFS=$'\t' read -r id branch head; do
+      [ -n "$id" ] && [ -n "$head" ] || continue
+      result="$JSON_TRANSPORT_DIR/$id.checkout.json"
+      [ ! -s "$result" ] || continue
+      saw_checkout=true
+      (trap - EXIT; snapshot_revalidate_task_checkout "$id" "$branch" "$head" "$timeout") > "$result" &
+      pids[active]=$!
+      active=$((active + 1))
+      if [ "$active" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
+        snapshot_wait_current_reads "${pids[@]}" || return 1
+        pids=()
+        active=0
+      fi
+    done <<< "$rows"
+    if [ "$active" -gt 0 ]; then
       snapshot_wait_current_reads "${pids[@]}" || return 1
       pids=()
       active=0
     fi
-  done <<< "$rows"
-  if [ "$active" -gt 0 ]; then
-    snapshot_wait_current_reads "${pids[@]}" || return 1
-  fi
+  done
   if [ "$saw_checkout" = true ]; then
     cat -- "$JSON_TRANSPORT_DIR/"*.checkout.json > "$changed_checkouts" || return 1
   fi

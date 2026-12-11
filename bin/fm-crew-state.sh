@@ -625,8 +625,15 @@ nm_runs_list() {
 
 # CREW_BRANCH is empty at detached HEAD (a just-spawned crew, or a scout's
 # scratch worktree); with no branch there is no run to attribute to this crew.
-CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+CREW_BRANCH=
 CREW_HEAD=
+if [ "$KIND" = ship ]; then
+  if [ "$STATE_PURPOSE" = action ]; then
+    CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+  else
+    IFS=$'\t' read -r CREW_BRANCH CREW_HEAD < <(fm_nm_worktree_checkout "$WT")
+  fi
+fi
 
 # 0 if the active axi-status run's head field matches this worktree's code
 # identity. Branch match is a precondition (caller). Rule owned by
@@ -641,6 +648,7 @@ emit_attributed_run() {
   if [ "$STATE_PURPOSE" != action ]; then
     fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" \
       || emit unknown none "worktree changed during run state read" "${4:-}"
+    require_current_endpoint
     if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
       printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
     fi
@@ -660,9 +668,6 @@ COARSE_STATUS=""
 # Scouts and secondmates never drive a no-mistakes validation of their own
 # worktree, so skip the lookup for them and read state from pane/log directly.
 if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/null 2>&1; then
-  if [ "$STATE_PURPOSE" != action ]; then
-    CREW_HEAD=$(fm_nm_resolve_commit "$WT" HEAD)
-  fi
   RUN_OUT=$(nm_run axi status)
   if [ -n "$RUN_OUT" ]; then
     run_branch=$(strip_quotes "$(nm_field branch)")
@@ -821,7 +826,10 @@ if [ "$HAVE_RUN" = 1 ]; then
 
   DAEMON_OBSERVATION=
   if [ "$STATE_PURPOSE" != action ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
-    [ -z "$SOCKET_BLOCKER" ] || emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
+    if [ -n "$SOCKET_BLOCKER" ]; then
+      require_current_endpoint
+      emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
+    fi
     DAEMON_OBSERVATION=daemon-reachable
   fi
   if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then

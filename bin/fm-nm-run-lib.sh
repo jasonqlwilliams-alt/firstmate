@@ -66,11 +66,22 @@ fm_nm_resolve_commit() {  # <worktree> <sha-ish>
   git -C "$1" rev-parse --verify --quiet "${2}^{commit}" 2>/dev/null || true
 }
 
+fm_nm_worktree_checkout() {
+  local refs marker branch head
+  refs=$(git -C "$1" for-each-ref --format='%(HEAD)%09%(refname:short)%09%(objectname)' refs/heads/ 2>/dev/null) || return 1
+  while IFS=$'\t' read -r marker branch head; do
+    if [ "$marker" = '*' ]; then
+      printf '%s\t%s\n' "$branch" "$head"
+      return 0
+    fi
+  done <<< "$refs"
+  return 1
+}
+
 fm_nm_worktree_checkout_matches() {
   local wt=$1 branch=$2 head=$3
   [ -n "$branch" ] && [ -n "$head" ] \
-    && [ "$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null)" = "$branch" ] \
-    && [ "$(fm_nm_resolve_commit "$wt" HEAD)" = "$head" ]
+    && [ "$(fm_nm_worktree_checkout "$wt")" = "$branch"$'\t'"$head" ]
 }
 
 # 0 if run head $2 matches worktree $1's code identity, per the same rule
