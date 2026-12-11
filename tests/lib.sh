@@ -634,7 +634,7 @@ fm_fakebin() {
   printf '%s\n' "$fakebin"
 }
 
-fm_test_record_proc() {  # <proc-root> <pid> <command> <cwd> [pi-profile]
+fm_test_record_proc() {  # <proc-root> <pid> <command> <cwd>
   local dir=$1/$2 pid=$2 command=$3 cwd=$4
   mkdir -p "$dir"
   printf '%s\n' "$command" > "$dir/comm"
@@ -643,7 +643,6 @@ fm_test_record_proc() {  # <proc-root> <pid> <command> <cwd> [pi-profile]
   printf ' 0%.0s' {1..18} >> "$dir/stat"
   printf ' %s\n' "$pid" >> "$dir/stat"
   ln -sfn "$cwd" "$dir/cwd"
-  printf 'FM_PI_HARNESS=%s\0' "${5:-}" > "$dir/environ"
 }
 
 fm_fake_tmux_window_ids() {  # <tmux args...>, reads ID and name pairs from stdin

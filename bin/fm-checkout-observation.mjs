@@ -18,6 +18,14 @@ function unchanged(witness) {
   return witness.every(([path, previous]) => stamp(path) === previous);
 }
 
+async function readStamp(path) {
+  const current = await stat(path, { bigint: true }).catch(error => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  return statStamp(current);
+}
+
 function watchWitness(witness, sample) {
   const directories = new Map();
   for (const [entry] of witness) {
@@ -59,11 +67,7 @@ async function confirm(sample, readWitness) {
     watchWitness(witness, sample);
     for (const [path, previous] of witness) {
       if (sample.invalid) break;
-      const current = await stat(path, { bigint: true }).catch((error) => {
-        if (error.code === "ENOENT") return null;
-        throw error;
-      });
-      if (statStamp(current) !== previous) {
+      if (await readStamp(path) !== previous) {
         sample.invalid = true;
         break;
       }
@@ -145,8 +149,7 @@ async function verifyMetadata(samples, concurrency, deadline, library, script, r
     discard(sample);
     return { ...proof(), path: sample.path, id: sample.id, args: sample.args };
   }), concurrency, deadline, verify);
-  await drainChanges();
-  return [...first, ...refreshed].filter(sample => !sample.invalid);
+  return [...first, ...refreshed];
 }
 
 async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, rowsFile, captured, state, backlogFile, files) {
@@ -158,22 +161,25 @@ async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, 
     const path = join(state, `${id}.meta`);
     return { ...proof(), path, id, args: [join(captured, `${id}.meta`), path] };
   });
-  const backlog = proof();
+  const backlogPaths = [process.env.BACKLOG, dirname(process.env.BACKLOG)];
+  let backlogBefore;
   const metadata = await verifyMetadata(samples, concurrency, metadataDeadline, dirname(process.argv[1]), `
     . "$1/fm-backend.sh"
     fm_backend_metadata_generation_is_current "$2" "$3" || exit "$?"
     printf 'current\n'
-  `, () => {
-    watchWitness([[process.env.BACKLOG]], backlog);
-    return new Promise((resolve, reject) => {
+  `, async () => {
+    backlogBefore = await Promise.all(backlogPaths.map(readStamp));
+    await new Promise((resolve, reject) => {
       execFile("bash", ["-c", 'backlog_json > "$1"', "fm-report-backlog", backlogFile],
         error => error ? reject(error) : resolve());
     });
   });
+  const backlogAfter = await Promise.all(backlogPaths.map(readStamp));
+  await drainChanges();
   return {
-    backlogChanged: backlog.invalid,
+    backlogChanged: backlogAfter.some((observed, index) => observed !== backlogBefore[index]),
     checkouts: checkouts.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json")),
-    metadata: Object.fromEntries(metadata.map(sample => [sample.id, sample.result])),
+    metadata: Object.fromEntries(metadata.filter(sample => !sample.invalid).map(sample => [sample.id, sample.result])),
   };
 }
 
@@ -181,7 +187,7 @@ async function confirmStandalone(deadline, worktree, branch, head, library, live
   const checkout = proof();
   await confirm(checkout, () => observe(worktree, branch, head, library));
   const sample = { ...proof(), path: live, args: [live, endpoint, worktree] };
-  const [launch] = await verifyMetadata([sample],
+  const observations = await verifyMetadata([sample],
     1, deadline, dirname(library), `
     . "$1/fm-backend.sh"
     [ -n "$3" ] && fm_backend_metadata_parent_is_observable "$2" || exit 2
@@ -191,6 +197,8 @@ async function confirmStandalone(deadline, worktree, branch, head, library, live
     [ "$identity" = "$3" ] && [ "$(fm_meta_get "$2" worktree)" = "$4" ] || exit 1
     printf 'current\n'
   `);
+  await drainChanges();
+  const launch = observations.find(observation => !observation.invalid);
   if (!launch) return "generation-unverified";
   if (launch.result.state === "replaced") return "generation-replaced";
   return checkout.complete && !checkout.invalid ? "current" : "checkout-unverified";

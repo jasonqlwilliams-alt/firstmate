@@ -335,8 +335,7 @@ fm_test_record_proc "$LOCAL_PROC" 1001 codex-rs "$LOCAL_MATE"
 fm_test_record_proc "$LOCAL_PROC" 1002 claude "$LOCAL_MATE"
 fm_test_record_proc "$LOCAL_PROC" 1003 less "$LOCAL_MATE"
 fm_test_record_proc "$LOCAL_PROC" 1004 codex "$LOCAL_PARENT"
-fm_test_record_proc "$LOCAL_PROC" 1005 pi-signed "$LOCAL_MATE" pi
-fm_test_record_proc "$LOCAL_PROC" 1006 pi "$LOCAL_MATE" pi-signed
+fm_test_record_proc "$LOCAL_PROC" 1006 pi "$LOCAL_MATE"
 
 record_local_mate() {
   fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fmtest:fm-local-mate" \
@@ -1024,6 +1023,11 @@ if [ -n "${FM_TEST_READ_BACKLOG:-}" ] && [ "${3:-}" = path ] \
   reads=$((reads + 1))
   printf '%s\n' "$reads" > "$FM_TEST_READ_BACKLOG"
   if [ "$reads" = "${FM_TEST_BACKLOG_RELAUNCH_READ:-2}" ]; then
+    if [ -f "${FM_TEST_BACKLOG_REPLACEMENT:-}" ]; then
+      mv -- "$FM_TEST_BACKLOG_REPLACEMENT" "$4" || exit 1
+      "$FM_TEST_REAL_JQ" "$@" > "$FM_TEST_BACKLOG_OLD_PARSE" || exit 1
+      exec cat "$FM_TEST_BACKLOG_OLD_PARSE"
+    fi
     if [ -f "${FM_TEST_BACKLOG_RELAUNCH_META:-}" ]; then
       mv "$FM_TEST_BACKLOG_RELAUNCH_META" "$FM_HOME/state/${FM_TEST_LATE_TASK_ID:-local-mate}.meta" || exit 1
     fi
@@ -2712,16 +2716,14 @@ opencode opencode-helper unknown
 grok grok valid
 grok grok-helper unknown
 CASES
-for profile in pi pi-signed; do
-  FM_TEST_META_HARNESS="$profile" record_local_mate "worktree=$LOCAL_MATE"
-  case "$profile" in pi) pid=1005 ;; pi-signed) pid=1006 ;; esac
-  env_mark="$TMP_ROOT/$profile-environment-read"
-  BASH_ENV="$TMP_ROOT/watch-proc-read.bash" FM_TEST_PROC_ARGS_FILE="$LOCAL_PROC/$pid/environ" \
-    FM_TEST_PROC_ARGS_MARK="$env_mark" FM_TEST_MATE_PID="$pid" \
-    publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh for $profile on tmux did not publish"
-  assert_local_parent_unverified "$profile without authorized profile proof"
-  [ ! -e "$env_mark" ] || fail "tmux observation read the Pi process environment"
-done
+FM_TEST_META_HARNESS=pi record_local_mate "worktree=$LOCAL_MATE"
+env_mark="$TMP_ROOT/pi-environment-read"
+printf 'FM_PI_HARNESS=pi\0' > "$LOCAL_PROC/1006/environ"
+BASH_ENV="$TMP_ROOT/watch-proc-read.bash" FM_TEST_PROC_ARGS_FILE="$LOCAL_PROC/1006/environ" \
+  FM_TEST_PROC_ARGS_MARK="$env_mark" FM_TEST_MATE_PID=1006 \
+  publish_local_parent pi "$NOW_TWO" "$EPOCH_TWO" || fail "parent refresh for Pi on tmux did not publish"
+assert_local_parent_unverified "unsupported Pi process"
+[ ! -e "$env_mark" ] || fail "tmux observation read the Pi process environment"
 FM_TEST_META_HARNESS=pi record_local_herdr_mate
 recovery=$(PATH="$LOCAL_HERDR_BIN:$PATH" FM_TEST_MATE_COMMAND=pi FM_TEST_MATE_HOME="$LOCAL_MATE" \
   FM_TEST_MATE_PID=1006 FM_TEST_MATE_REGISTERED_HARNESS=pi FM_TEST_MATE_AGENT_STATUS=unknown \
@@ -2756,7 +2758,7 @@ darwin_mate_home_probe() {
         printf "n%s\n" "${FM_TEST_MATE_CWD:-$fixture_home}"
       fi
     }
-    python3() { touch "$FM_TEST_MATE_ENV_MARK"; printf "pi-signed"; }
+    python3() { touch "$FM_TEST_MATE_ENV_MARK"; return 1; }
     fm_agent_process_state_at_home 1006 "$3" "$fixture_home"
   ' bash "$ROOT" "$LOCAL_MATE" "$1" "$2" "$LOCAL_PARENT"
 }
@@ -2771,9 +2773,7 @@ export FM_TEST_MATE_ARGS_MARK="$TMP_ROOT/darwin-process-args" \
 [ -z "$(FM_TEST_MATE_CWD_MARK="$TMP_ROOT/darwin-cwd-changed" darwin_mate_home_probe codex codex)" ] \
   || fail "Darwin Codex executable matched after leaving its home"
 [ -e "$TMP_ROOT/darwin-cwd-changed" ] || fail "Darwin cwd fixture did not reach process identification"
-for profile in pi pi-signed; do
-  [ -z "$(darwin_mate_home_probe "$profile" pi)" ] || fail "Darwin Pi liveness was reported without profile proof"
-done
+[ -z "$(darwin_mate_home_probe pi pi)" ] || fail "Darwin reported liveness for the unsupported Pi harness"
 [ ! -e "$FM_TEST_MATE_ARGS_MARK" ] || fail "Darwin observation requested a private argument snapshot"
 [ ! -e "$FM_TEST_MATE_ENV_MARK" ] || fail "Darwin observation requested a private environment snapshot"
 unset FM_TEST_MATE_ARGS_MARK FM_TEST_MATE_ENV_MARK
@@ -2851,16 +2851,56 @@ jq -e '.schema == "fm-secondmate-home-summary.v1"' \
   || fail "large secondmate home-summary was not published"
 pass "large backlog snapshots and home-summary publication stay within exec limits"
 
+atomic_home="$TMP_ROOT/atomic-home"
+mkdir -p "$atomic_home/data"
+cat > "$TMP_ROOT/ancestor-watch-permissions.cjs" <<'JS'
+const fs = require("node:fs");
+const watch = fs.watch;
+fs.watch = (directory, ...args) => {
+  if (directory === process.env.FM_TEST_UNLISTABLE_ANCESTOR) {
+    throw Object.assign(new Error("fixture ancestor is searchable only"), { code: "EACCES" });
+  }
+  return watch(directory, ...args);
+};
+require("node:module").syncBuiltinESMExports();
+JS
+for projection in fleet writer; do
+  atomic_read="$TMP_ROOT/atomic-$projection"
+  printf '%s\n' '## In flight' '' '## Queued' \
+    '- [ ] initial-row - Initial task (repo: firstmate) (kind: ship)' '' '## Done' \
+    > "$atomic_home/data/backlog.md"
+  sed 's/initial-row - Initial task/atomic-update - Replacement task/' "$atomic_home/data/backlog.md" \
+    > "$atomic_home/data/backlog.next"
+  if [ "$projection" = fleet ]; then projection_args=("$SNAPSHOT" --json); else projection_args=("$WRITER"); fi
+  PATH="$late_probe_bin:$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$atomic_home" \
+    FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
+    FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_REAL_CHECKOUT_SED="$real_checkout_sed" FM_TEST_REAL_GIT="$real_git" \
+    NODE_OPTIONS="--require=$TMP_ROOT/ancestor-watch-permissions.cjs" FM_TEST_UNLISTABLE_ANCESTOR="$TMP_ROOT" \
+    FM_TEST_READ_BACKLOG="$atomic_read.reads" FM_TEST_BACKLOG_RELAUNCH_READ=3 \
+    FM_TEST_BACKLOG_REPLACEMENT="$atomic_home/data/backlog.next" FM_TEST_BACKLOG_OLD_PARSE="$atomic_read.old.json" \
+    "${projection_args[@]}" > "$atomic_read.json" || fail "$projection failed during atomic backlog replacement"
+  jq -e '[.records[].id] == ["initial-row"]' "$atomic_read.old.json" >/dev/null \
+    || fail "the final $projection parse did not read the open descriptor of the old backlog"
+  if [ "$projection" = fleet ]; then
+    jq -e '.main_inventory.valid and [.backlog.records[].id] == ["atomic-update"]' "$atomic_read.json" >/dev/null \
+      || fail "Fleet published stale backlog inventory after atomic replacement"
+  else
+    jq -e '.valid and [.queued[].id] == ["atomic-update"]' "$atomic_home/state/home-summary.json" >/dev/null \
+      || fail "Home Summary published stale backlog inventory after atomic replacement"
+  fi
+done
+pass "Fleet and Home Summary resample an atomically replaced backlog under a searchable ancestor"
+
 mkdir -p "$STATELESS_HOME/data" "$STATELESS_HOME/config" \
   "$STATELESS_HOME/projects"
 printf '%s\n' '## In flight' '' '## Queued' '' '## Done' \
   > "$STATELESS_HOME/data/backlog.md"
 printf -- '- local-mate - Fixture (home: %s; scope: local fixture; projects: firstmate; added 2026-08-28)\n' \
   "$LOCAL_MATE" > "$STATELESS_HOME/data/secondmates.md"
-PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$STATELESS_HOME" \
+(cd "$STATELESS_HOME" && PATH="$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME=. \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
-  "$SNAPSHOT" --json > "$TMP_ROOT/stateless-snapshot.json" \
-  || fail "fleet snapshot json mode failed without a state directory"
+  "$SNAPSHOT" --json) > "$TMP_ROOT/stateless-snapshot.json" \
+  || fail "fleet snapshot with a relative home failed without a state directory"
 jq -e '.schema == "fm-fleet-snapshot.v1" and (.tasks | length) == 0
   and any(.secondmate_current.records[]; .id == "local-mate" and .registered
     and .current.state == "captain_decision" and .provenance.summary_valid == true

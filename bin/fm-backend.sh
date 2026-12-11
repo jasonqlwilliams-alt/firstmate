@@ -361,11 +361,15 @@ fm_meta_get() {  # <meta-file> <key>
 }
 
 fm_backend_metadata_parent_is_observable() {  # <metadata-path>
-  local state_dir=${1%/*} state_parent
+  local metadata=$1 state_dir state_parent
+  [[ "$metadata" = /* ]] || metadata="$PWD/$metadata"
+  state_dir=${metadata%/*}
+  state_dir=${state_dir:-/}
   if [ -d "$state_dir" ]; then
     [ -x "$state_dir" ]
   else
     state_parent=${state_dir%/*}
+    state_parent=${state_parent:-/}
     [ -d "$state_parent" ] && [ -x "$state_parent" ] \
       && [ ! -e "$state_dir" ] && [ ! -L "$state_dir" ]
   fi
