@@ -325,9 +325,9 @@ last_nonempty_line() {  # <file>
 # A local crew-state read is bounded so one slow child cannot extend this
 # snapshot without limit. Remote secondmate endpoint liveness is never read here.
 # A local read that hits the bound folds to state unknown.
-crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
+crew_state_json() {  # <id> <captured-meta> <captured-status> [endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false run_branch= run_head= report_endpoint= remaining backend
+  local daemon_reachable=false run_branch= run_head=
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -337,7 +337,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
       FM_CREW_STATE_SNAPSHOT=1 \
-      FM_CREW_STATE_MATE_OBSERVATION="${4:-}" \
+      FM_CREW_STATE_ENDPOINT_OBSERVATION="${4:-}" \
       FM_CREW_STATE_DEADLINE_EPOCH="$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT))" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
@@ -356,27 +356,6 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       raw=${raw#*$'\n'}
       ;;
   esac
-  case "$raw" in
-    report-endpoint$'\t'*$'\n'*)
-      report_endpoint=${raw%%$'\n'*}
-      report_endpoint=${report_endpoint#*$'\t'}
-      raw=${raw#*$'\n'}
-      ;;
-  esac
-  if [ -z "$report_endpoint" ] && [ "$#" -eq 3 ] \
-    && backend=$(fm_backend_of_meta "$captured_meta") \
-    && [[ "$backend" = herdr || "$backend" = zellij ]]; then
-    remaining=$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT - $(date +%s)))
-    if [ "$remaining" -gt 0 ]; then
-      report_endpoint=$(fm_run_timed --kill "$remaining" env FM_BACKEND_HERDR_ENDPOINT_META="$captured_meta" bash -c '
-        . "$1/fm-backend.sh"
-        fm_backend_metadata_generation_is_current "$2" "$3/$4.meta" || exit 1
-        fm_backend_endpoint_parked_retained "$2" "$3" && exit 1
-        target=$(fm_backend_target_of_meta "$2") && [ -n "$target" ] || exit 1
-        fm_backend_report_endpoint_state "$5" "$target" "fm-$4"
-      ' fm-report-endpoint "$SCRIPT_DIR" "$captured_meta" "$STATE" "$id" "$backend" 2>/dev/null) || report_endpoint=unreadable
-    fi
-  fi
   raw=${raw%%$'\n'*}
   sep=' · '
   state=unknown
@@ -395,10 +374,8 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
     --argjson daemon_reachable "$daemon_reachable" --arg branch "$run_branch" --arg head "$run_head" \
-    --arg report_endpoint "$report_endpoint" \
     '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}
-     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head}} end
-     | if $report_endpoint == "" then . else . + {report_endpoint:$report_endpoint} end'
+     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head}} end'
 }
 
 open_decision_rows_json() {
@@ -666,7 +643,7 @@ prefetch_task_observations() {  # <meta> <id>
   local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
   local status_log status_capture report_path report_capture
   local kind='' backend target endpoint_exists=null agent_alive=not_checked generation_status=0 generation_detail
-  local endpoint_sample presence_rc observed_agent=unverified
+  local endpoint_sample presence_rc endpoint_observation=unverified
   [ ! -f "$meta.refused" ] || return 0
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
@@ -694,14 +671,13 @@ prefetch_task_observations() {  # <meta> <id>
     backend=$(fm_backend_of_meta "$meta")
     target=$(fm_backend_target_of_meta "$meta")
     case "$backend" in herdr|zellij) agent_alive=unknown ;; esac
-    if [ "$kind" != secondmate ]; then
+    if [ "$kind" != secondmate ] && [[ "$backend" != herdr && "$backend" != zellij ]]; then
       crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
       current_pid=$!
     fi
     if [ "$kind" = secondmate ] && [[ "$backend" != tmux && "$backend" != herdr && "$backend" != zellij ]]; then
       agent_alive=unknown
-    elif { [[ "$backend" != herdr && "$backend" != zellij ]] || [ "$kind" = secondmate ]; } \
-      && [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+    elif [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
       && snapshot_task_generation_is_current "$meta" "$id"; then
       if [ "$kind" = secondmate ]; then
         agent_alive=unknown
@@ -711,15 +687,25 @@ prefetch_task_observations() {  # <meta> <id>
             fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$2" "$3" "$4"
           ' fm-secondmate-endpoint "$SCRIPT_DIR" "$id" \
             "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
-        observed_agent=${endpoint_sample##*$'\n'}
-        case "$observed_agent" in
+        endpoint_observation=${endpoint_sample##*$'\n'}
+        case "$endpoint_observation" in
           alive) endpoint_exists=true; agent_alive=alive ;;
           dead) endpoint_exists=true; agent_alive=dead ;;
           present) endpoint_exists=true ;;
           missing)
             endpoint_exists=false
             [ "$backend" = zellij ] || agent_alive=dead ;;
-          *) observed_agent=unverified ;;
+          *) endpoint_observation=unverified ;;
+        esac
+      elif [[ "$backend" = herdr || "$backend" = zellij ]]; then
+        endpoint_observation=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
+          fm_backend_run_timed "$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))" \
+            fm_backend_report_endpoint_state "$backend" "$target" "fm-$id") || endpoint_observation=unverified
+        case "$endpoint_observation" in
+          present) endpoint_exists=true ;;
+          missing)
+            endpoint_exists=false
+            [ "$backend" = zellij ] || agent_alive=dead ;;
         esac
       else
         presence_rc=0
@@ -732,8 +718,8 @@ prefetch_task_observations() {  # <meta> <id>
         esac
       fi
     fi
-    if [ "$kind" = secondmate ]; then
-      crew_state_json "$id" "$meta" "$status_capture" "$observed_agent" > "$current_file" || current_rc=1
+    if [ -z "$current_pid" ]; then
+      crew_state_json "$id" "$meta" "$status_capture" "$endpoint_observation" > "$current_file" || current_rc=1
     fi
   fi
 
@@ -761,9 +747,9 @@ prefetch_task_observations() {  # <meta> <id>
   return "$current_rc"
 }
 
-# Start each ordinary worker's current-state and endpoint reads together so
-# local workers share a slow no-mistakes response window. A local secondmate's
-# current-state detail uses its endpoint observation.
+# Collect local workers concurrently so they share a slow no-mistakes response
+# window. Secondmates and Herdr and Zellij workers reuse their independently
+# bounded endpoint observation in current-state reporting.
 prefetch_task_current_states() {
   local meta captured_meta id active=0 index=0 rc=0
   local -a pids=()
@@ -824,7 +810,7 @@ task_json_one() {  # <captured-meta>
   local remote_host remote_root current_file endpoint_file observation_line
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source pending_decision blocked_event report_present=0 pr_from_status
-  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable report_endpoint
+  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -878,9 +864,9 @@ task_json_one() {  # <captured-meta>
   }
   event_json=$(status_event_json "$status_log" "$STATE/$id.status")
   last_event_raw=$(printf '%s' "$event_json" | jq -r '.last_event.raw // ""')
-  IFS=$'\t' read -r current_state current_source daemon_reachable report_endpoint < <(
+  IFS=$'\t' read -r current_state current_source daemon_reachable < <(
     printf '%s' "$current_json" | jq -r '
-      [.state // "", .source // "", (.daemon_reachable == true), .report_endpoint // "none"] | @tsv'
+      [.state // "", .source // "", (.daemon_reachable == true)] | @tsv'
   )
 
   # Durable keyed open-decision set: fold the WHOLE status stream
@@ -927,13 +913,6 @@ task_json_one() {  # <captured-meta>
   done < "$endpoint_file" || {
     return 1
   }
-  case "$report_endpoint" in
-    missing)
-      endpoint_exists=false
-      [ "$backend" = zellij ] || agent_alive=dead ;;
-    present) endpoint_exists=true; agent_alive=unknown ;;
-    unreadable|replaced) endpoint_exists=null; agent_alive=unknown ;;
-  esac
   [ -f "$report_path" ] && report_present=1 || report_present=0
   meta_json=$(path_present_json "$original_meta" "$meta")
   status_json=$event_json
@@ -997,7 +976,7 @@ task_json_one() {  # <captured-meta>
         report:$report
       },
       secondmate_projects:($projects | if . == "" then [] else split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; "")) | map(select(. != "")) end),
-      current_state:($current_state | del(.daemon_reachable,.report_endpoint)
+      current_state:($current_state | del(.daemon_reachable)
         + {observed_at:$observed_at,freshness:"fresh",durable_decisions:$durable_decisions}),
       endpoint:{target:($target | if . == "" then null else . end),exists:$endpoint_exists,agent_alive:$agent_alive,
         status:(if $endpoint_exists == false then "absent"
@@ -2404,44 +2383,53 @@ for SNAPSHOT_ATTEMPT in 1 2 3; do
   prefetch_task_current_states || { echo "fm-fleet-snapshot: task observation failed" >&2; exit 1; }
   TASKS_JSON=$(task_json_lines) || { echo "fm-fleet-snapshot: task snapshot failed" >&2; exit 1; }
   PENDING_TEARDOWNS_JSON=$(snapshot_pending_teardowns_json) || { echo "fm-fleet-snapshot: teardown observation failed" >&2; exit 1; }
+
   BACKLOG_AFTER_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
-  [ "$BACKLOG_JSON" != "$BACKLOG_AFTER_JSON" ] || break
+  if [ "$BACKLOG_JSON" = "$BACKLOG_AFTER_JSON" ]; then
+    JSON_TRANSPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.XXXXXX") \
+      || { echo "fm-fleet-snapshot: temporary transport directory creation failed" >&2; exit 1; }
+    BACKLOG_JSON_FILE="$JSON_TRANSPORT_DIR/backlog.json"
+    TASKS_JSON_FILE="$JSON_TRANSPORT_DIR/tasks.json"
+    UNVERIFIED_TASK_IDS_FILE="$JSON_TRANSPORT_DIR/unverified-task-ids"
+    printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
+      || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
+    printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
+      || { echo "fm-fleet-snapshot: temporary task file write failed" >&2; exit 1; }
+    REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
+      || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
+
+    if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
+      snapshot_revalidate_task_observations "$TASKS_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
+    else
+      SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
+      SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
+      scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
+      secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
+      snapshot_revalidate_task_observations "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
+    fi
+
+    BACKLOG_AFTER_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
+    [ "$BACKLOG_JSON" != "$BACKLOG_AFTER_JSON" ] || break
+    cleanup_json_files || exit 1
+  fi
   if [ "$SNAPSHOT_ATTEMPT" = 3 ]; then
     echo "fm-fleet-snapshot: backlog changed during task observations; snapshot unavailable" >&2
     exit 1
   fi
 done
 
-JSON_TRANSPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.XXXXXX") \
-  || { echo "fm-fleet-snapshot: temporary transport directory creation failed" >&2; exit 1; }
-BACKLOG_JSON_FILE="$JSON_TRANSPORT_DIR/backlog.json"
-TASKS_JSON_FILE="$JSON_TRANSPORT_DIR/tasks.json"
-MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
-SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
-SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
-SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
-UNVERIFIED_TASK_IDS_FILE="$JSON_TRANSPORT_DIR/unverified-task-ids"
-printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
-printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: temporary task file write failed" >&2; exit 1; }
-REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
-  || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
-
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
-  snapshot_revalidate_task_observations "$TASKS_JSON_FILE" \
-    || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
   secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0
 fi
 
-scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
-secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
-snapshot_revalidate_task_observations "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
+MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
+SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
 main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$SECONDMATE_CURRENT_JSON_FILE" \
   > "$MAIN_INVENTORY_JSON_FILE" || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 secondmate_landed_from_current_json "$SECONDMATE_CURRENT_JSON_FILE" "$SECONDMATE_LANDED_JSON_FILE" \

@@ -1824,6 +1824,12 @@ test_no_run_idle_pane_uses_log() {
   local out; out=$(run_crew_state "$d" feat-i action)
   assert_contains "$out" "state: parked" "needs-decision log -> parked"
   assert_contains "$out" "source: status-log" "idle pane -> status-log source"
+  printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' > "$d/state/feat-i.status"
+  FM_FAKE_AXI_STATUS="$(run_running fm/feat-i)"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-i)
+  assert_contains "$out" "state: blocked · source: status-log" "default reporting captures the regular blocker without Perl"
+  assert_contains "$out" "daemon socket down" "the default report confirms the outage"
+  printf 'needs-decision: which database?\n' > "$d/state/feat-i.status"
   local real_node real_grep
   real_node=$(command -v node)
   real_grep=$(command -v grep)
@@ -1844,7 +1850,6 @@ SH
   chmod +x "$d/fakebin/replace-status"
   ln -s replace-status "$d/fakebin/grep"
   ln -s replace-status "$d/fakebin/node"
-  FM_FAKE_AXI_STATUS="$(run_running fm/feat-i)"
   out=$(FM_FAKE_DAEMON_DOWN=1 FM_TEST_STATUS_SOURCE="$d/state/feat-i.status" FM_TEST_FOREIGN_STATUS="$d/foreign.status" \
     FM_TEST_REAL_NODE="$real_node" FM_TEST_REAL_GREP="$real_grep" run_crew_state "$d" feat-i)
   [ -L "$d/state/feat-i.status" ] || fail "the standalone status path was not replaced during capture"

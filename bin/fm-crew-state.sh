@@ -147,7 +147,6 @@ emit() {  # <state> <source> [detail] [daemon-reachable]
   [ -n "${3:-}" ] && line="$line${SEP}$3"
   if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
     if [ "${4:-}" = daemon-reachable ]; then printf '%s\n' daemon-reachable; fi
-    if [ -n "${REPORT_ENDPOINT:-}" ]; then printf 'report-endpoint\t%s\n' "$REPORT_ENDPOINT"; fi
   fi
   printf '%s\n' "$line"
   exit 0
@@ -952,7 +951,7 @@ require_current_endpoint
 if [ "$KIND" = secondmate ]; then
   [ "$STATE_PURPOSE" != action ] || emit unknown none "no current-state source available"
   if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-    MATE_AGENT=${FM_CREW_STATE_MATE_OBSERVATION:-unverified}
+    MATE_AGENT=${FM_CREW_STATE_ENDPOINT_OBSERVATION:-unverified}
   else
     MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
     # shellcheck source=bin/fm-timeout-lib.sh
@@ -977,14 +976,13 @@ fi
 
 if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && [[ "$TASK_BACKEND" = herdr || "$TASK_BACKEND" = zellij ]]; then
   if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-    report_endpoint=$(fm_backend_report_endpoint_state "$TASK_BACKEND" "$BACKEND_TARGET" "$EXPECTED_LABEL")
+    report_endpoint=${FM_CREW_STATE_ENDPOINT_OBSERVATION:-unverified}
   else
     report_endpoint=$(fm_backend_run_timed "$((10#$ENDPOINT_TIMEOUT * 1000))" \
       fm_backend_report_endpoint_state "$TASK_BACKEND" "$BACKEND_TARGET" "$EXPECTED_LABEL") || report_endpoint=unreadable
   fi
   require_current_endpoint
-  REPORT_ENDPOINT=$report_endpoint
-  case "$REPORT_ENDPOINT" in
+  case "$report_endpoint" in
     present) ;;
     missing)
       emit unknown none "backend target gone: $BACKEND_TARGET"
