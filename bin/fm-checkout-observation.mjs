@@ -121,7 +121,7 @@ function readMetadata(timeout, library, script, args) {
   });
 }
 
-async function verifyMetadata(samples, concurrency, deadline, library, script) {
+async function verifyMetadata(samples, concurrency, deadline, library, script, readBacklog) {
   const verify = async (sample, budget) => {
     try {
       watchWitness([[sample.path]], sample);
@@ -134,6 +134,11 @@ async function verifyMetadata(samples, concurrency, deadline, library, script) {
   };
   const firstDeadline = deadline - Math.min(125, Math.floor(Math.max(0, remainingTime(deadline)) / 3));
   const first = await confirmBatches(samples, concurrency, firstDeadline, verify);
+  if (readBacklog) {
+    const beforeBacklog = remainingTime(deadline);
+    await readBacklog();
+    deadline += beforeBacklog - remainingTime(deadline);
+  }
   await drainChanges();
   const changed = first.filter(sample => sample.invalid);
   const refreshed = await confirmBatches(changed.map(sample => {
@@ -153,19 +158,22 @@ async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, 
     const path = join(state, `${id}.meta`);
     return { ...proof(), path, id, args: [join(captured, `${id}.meta`), path] };
   });
+  const backlog = proof();
   const metadata = await verifyMetadata(samples, concurrency, metadataDeadline, dirname(process.argv[1]), `
     . "$1/fm-backend.sh"
     fm_backend_metadata_generation_is_current "$2" "$3" || exit "$?"
     printf 'current\n'
-  `);
-  await new Promise((resolve, reject) => {
-    execFile("bash", ["-c", 'backlog_json > "$1"', "fm-report-backlog", backlogFile],
-      error => error ? reject(error) : resolve());
+  `, () => {
+    watchWitness([[process.env.BACKLOG]], backlog);
+    return new Promise((resolve, reject) => {
+      execFile("bash", ["-c", 'backlog_json > "$1"', "fm-report-backlog", backlogFile],
+        error => error ? reject(error) : resolve());
+    });
   });
-  await drainChanges();
   return {
+    backlogChanged: backlog.invalid,
     checkouts: checkouts.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json")),
-    metadata: Object.fromEntries(metadata.filter(sample => !sample.invalid).map(sample => [sample.id, sample.result])),
+    metadata: Object.fromEntries(metadata.map(sample => [sample.id, sample.result])),
   };
 }
 

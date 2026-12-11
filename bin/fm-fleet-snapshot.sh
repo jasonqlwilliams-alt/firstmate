@@ -2263,7 +2263,7 @@ snapshot_observe_checkouts() {
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
   local tasks_file=$1 current_file=${2:-} rows no_status='{}' no_activities
   local rows_file="$JSON_TRANSPORT_DIR/acceptance-rows" accepted="$JSON_TRANSPORT_DIR/acceptance.json"
-  local receipt started deadline confirm_deadline
+  local receipt started confirm_deadline
   local -a receipts=()
   local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))
   rows=$(jq -nr \
@@ -2277,8 +2277,7 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
   started=$(fm_monotonic_ms) || return 1
   local reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
-  deadline=$((started + budget_ms))
-  confirm_deadline=$((deadline - reserve_ms / 2))
+  confirm_deadline=$((started + budget_ms - reserve_ms / 2))
   snapshot_observe_checkouts "$rows" "$((started + budget_ms - 2 * reserve_ms))" || return 1
   for receipt in "$JSON_TRANSPORT_DIR/"*.checkout.json; do
     [ ! -s "$receipt" ] || receipts+=("$receipt")
@@ -2286,10 +2285,10 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
   (
     export -f backlog_json
     export BACKLOG SNAPSHOT_TODAY SNAPSHOT_NOW FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS
-    snapshot_read_checkout "$deadline" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
+    node "$SCRIPT_DIR/fm-checkout-observation.mjs" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
       "$((confirm_deadline - reserve_ms / 2))" "$((confirm_deadline - reserve_ms / 8))" \
       "$rows_file" "$SNAPSHOT_TASK_DIR" "$STATE" "$BACKLOG_AFTER_JSON_FILE" ${receipts[@]+"${receipts[@]}"}
-  ) > "$accepted" || return 1
+  ) > "$accepted" 2>/dev/null || return 1
   jq -r --rawfile rows "$rows_file" '
     (.metadata // {}) as $verified
     | $rows | split("\n")[] | select(length > 0) | split("\t")[0] as $id
@@ -2433,7 +2432,10 @@ for SNAPSHOT_ATTEMPT in 1 2 3; do
         || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
     fi
 
-    [ "$BACKLOG_JSON" != "$(<"$BACKLOG_AFTER_JSON_FILE")" ] || break
+    if [ "$BACKLOG_JSON" = "$(<"$BACKLOG_AFTER_JSON_FILE")" ] \
+      && jq -e '.backlogChanged == false' "$JSON_TRANSPORT_DIR/acceptance.json" >/dev/null; then
+      break
+    fi
     cleanup_json_files || exit 1
   fi
   if [ "$SNAPSHOT_ATTEMPT" = 3 ]; then

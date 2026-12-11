@@ -1016,7 +1016,7 @@ unlink "$LOCAL_PARENT/data/local-mate/report.md"
 cat > "$late_probe_bin/jq" <<'SH'
 #!/usr/bin/env bash
 if [ -n "${FM_TEST_READ_BACKLOG:-}" ] && [ "${3:-}" = path ] \
-  && [ "${4:-}" = "$FM_HOME/data/backlog.md" ] && [ -f "$FM_TEST_BACKLOG_RELAUNCH_META" ]; then
+  && [ "${4:-}" = "$FM_HOME/data/backlog.md" ]; then
   reads=0
   if [ -f "$FM_TEST_READ_BACKLOG" ]; then
     IFS= read -r reads < "$FM_TEST_READ_BACKLOG" || exit 1
@@ -1024,7 +1024,10 @@ if [ -n "${FM_TEST_READ_BACKLOG:-}" ] && [ "${3:-}" = path ] \
   reads=$((reads + 1))
   printf '%s\n' "$reads" > "$FM_TEST_READ_BACKLOG"
   if [ "$reads" = "${FM_TEST_BACKLOG_RELAUNCH_READ:-2}" ]; then
-    mv "$FM_TEST_BACKLOG_RELAUNCH_META" "$FM_HOME/state/${FM_TEST_LATE_TASK_ID:-local-mate}.meta" || exit 1
+    if [ -f "${FM_TEST_BACKLOG_RELAUNCH_META:-}" ]; then
+      mv "$FM_TEST_BACKLOG_RELAUNCH_META" "$FM_HOME/state/${FM_TEST_LATE_TASK_ID:-local-mate}.meta" || exit 1
+    fi
+    if [ -n "${FM_TEST_FINAL_BACKLOG_DELAY:-}" ]; then sleep "$FM_TEST_FINAL_BACKLOG_DELAY"; fi
   fi
 fi
 exec "$FM_TEST_REAL_JQ" "$@"
@@ -1977,7 +1980,7 @@ for phase in final-relaunch pr-metadata acceptance-stall \
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
     acceptance_meta= peer_next_head= metadata_head= metadata_phase= metadata_pr= stall_module=
-    serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0
+    serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0 backlog_reads= backlog_delay=
     verified_peer=healthy-worker ledger_state=unknown
     if [ "$phase" = final-relaunch ]; then
       acceptance_meta="$checkout_mark.meta"
@@ -2012,6 +2015,10 @@ for phase in final-relaunch pr-metadata acceptance-stall \
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
         checkout_concurrency=2
         unavailable='["ledger-task"]'
+        if [ "$phase" = acceptance-stall ]; then
+          backlog_reads="$checkout_mark.reads"
+          backlog_delay=2
+        fi
         if [[ "$phase" == peer-head-change* ]]; then
           git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
           peer_next_head=$next_head verified_peer=slow-peer
@@ -2044,6 +2051,7 @@ for phase in final-relaunch pr-metadata acceptance-stall \
       FM_TEST_CHECKOUT_CAN_FINISH="$can_finish" \
       FM_TEST_HEALTHY_WORKTREE="$healthy_worktree" FM_TEST_HEALTHY_GIT_DIR="$healthy_git_dir" \
       FM_TEST_SERIAL_CHECKOUT_BUDGET="$serial_budget" FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_DAEMON_DOWN="$daemon_down" \
+      FM_TEST_READ_BACKLOG="$backlog_reads" FM_TEST_BACKLOG_RELAUNCH_READ=3 FM_TEST_FINAL_BACKLOG_DELAY="$backlog_delay" \
       FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 FM_SNAPSHOT_LOCAL_READ_CONCURRENCY="$checkout_concurrency" \
       run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/checkout-projection.json" \
       || fail "$projection did not publish during $phase"
@@ -2053,6 +2061,7 @@ for phase in final-relaunch pr-metadata acceptance-stall \
       [ -f "$checkout_mark.metadata" ] || fail "the $phase boundary was not reached"
     elif [ "$phase" = acceptance-stall ]; then
       [ -f "$checkout_mark.acceptance" ] || fail "the checkout did not stall during final acceptance"
+      [ "$(<"$backlog_reads")" = 3 ] || fail "the fixture did not delay the final backlog read"
     elif [ "$phase" = simultaneous-timeouts ]; then
       [ -f "$checkout_mark.overlap" ] || fail "the final Git reads did not stall concurrently"
     elif [ "$phase" = serial-budget ]; then
@@ -2110,32 +2119,56 @@ cmp -s "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race
   || fail "final checkout revalidation rewrote the source status log"
 
 git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
-for projection in fleet writer; do
-  cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
-  checkout_mark="$TMP_ROOT/backlog-relaunch-$projection"
-  sed 's/^spawn_gen=.*/spawn_gen=trailing-backlog-relaunch/' "$TMP_ROOT/before-final-checkout.meta" > "$checkout_mark.meta"
-  if [ "$projection" = fleet ]; then projection_args=("$SNAPSHOT" --json); else projection_args=("$WRITER"); fi
-  PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
-    FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_REAL_CHECKOUT_SED="$real_checkout_sed" FM_TEST_REAL_GIT="$real_git" \
-    FM_TEST_READ_BACKLOG="$checkout_mark.reads" FM_TEST_BACKLOG_RELAUNCH_READ=3 \
-    FM_TEST_FINAL_CHECKOUT_WORKERS=1 \
-    FM_TEST_BACKLOG_RELAUNCH_META="$checkout_mark.meta" FM_TEST_LATE_TASK_ID=ledger-task FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" \
-    run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/checkout-projection.json" \
-    || fail "$projection did not publish after relaunch during the final backlog read"
-  [ ! -e "$checkout_mark.meta" ] && [ "$(<"$checkout_mark.reads")" = 3 ] \
-    || fail "the relaunch did not occur during the third backlog read"
-  if [ "$projection" = fleet ]; then
-    jq -e 'any(.tasks[]; .id == "ledger-task" and .current_state.state == "unknown" and .endpoint.exists == null)' \
-      "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet retained the superseded launch"
-    jq -e 'any(.tasks[]; .id == "healthy-worker" and .current_state.state == "working"
-      and .current_state.source == "run-step" and .endpoint.exists == true)' \
-      "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet lost the healthy peer during the final backlog read"
-  else
-    jq -e '.invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
-      and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == null)
-      and any(.active_children[]; .id == "healthy-worker" and .state == "working" and .source == "run-step")' \
-      "$rendered_home/state/home-summary.json" >/dev/null || fail "Home Summary retained the superseded launch or lost its healthy peer"
-  fi
+for metadata_change in relaunch pr-only; do
+  for projection in fleet writer; do
+    worker_meta="$rendered_home/state/ledger-task.meta"
+    cp "$TMP_ROOT/before-final-checkout.meta" "$worker_meta"
+    checkout_mark="$TMP_ROOT/backlog-$metadata_change-$projection"
+    if [ "$metadata_change" = relaunch ]; then
+      sed 's/^spawn_gen=.*/spawn_gen=trailing-backlog-relaunch/' "$worker_meta" > "$checkout_mark.meta"
+    else
+      sed '/^spawn_gen=/d' "$TMP_ROOT/before-final-checkout.meta" > "$worker_meta"
+      sed -e 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' -e "s/^pr_head=.*/pr_head=$next_head/" \
+        "$worker_meta" > "$checkout_mark.meta"
+    fi
+    if [ "$projection" = fleet ]; then projection_args=("$SNAPSHOT" --json); else projection_args=("$WRITER"); fi
+    PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
+      FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_REAL_CHECKOUT_SED="$real_checkout_sed" FM_TEST_REAL_GIT="$real_git" \
+      FM_TEST_READ_BACKLOG="$checkout_mark.reads" FM_TEST_BACKLOG_RELAUNCH_READ=3 \
+      FM_TEST_FINAL_CHECKOUT_WORKERS=1 \
+      FM_TEST_BACKLOG_RELAUNCH_META="$checkout_mark.meta" FM_TEST_LATE_TASK_ID=ledger-task FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" \
+      run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/checkout-projection.json" \
+      || fail "$projection did not publish after a $metadata_change edit during the final backlog read"
+    [ ! -e "$checkout_mark.meta" ] && [ "$(<"$checkout_mark.reads")" = 3 ] \
+      || fail "the metadata edit did not occur during the third backlog read"
+    if [ "$projection" = fleet ]; then
+      jq -e 'any(.tasks[]; .id == "healthy-worker" and .current_state.state == "working"
+        and .current_state.source == "run-step" and .endpoint.exists == true)' \
+        "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet lost the healthy peer during the final backlog read"
+      if [ "$metadata_change" = relaunch ]; then
+        jq -e 'any(.tasks[]; .id == "ledger-task" and .current_state.state == "unknown" and .endpoint.exists == null
+          and .current_state.detail == "task generation changed during snapshot"
+          and .paths.status_log.present == false and .hints.open_decisions == [])' \
+          "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet retained evidence from the superseded launch"
+      else
+        jq -e 'any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .endpoint.exists == true
+          and .current_state.source == "run-step" and [.hints.open_decisions[].key] == ["api","vendor"])' \
+          "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet lost independent evidence after a PR-only edit"
+      fi
+    elif [ "$metadata_change" = relaunch ]; then
+      jq -e '.invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+        and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == null)
+        and all(.decisions_open[]; .id != "ledger-task")
+        and any(.active_children[]; .id == "healthy-worker" and .state == "working" and .source == "run-step")' \
+        "$rendered_home/state/home-summary.json" >/dev/null || fail "Home Summary retained stale evidence or lost the healthy peer"
+    else
+      jq -e '.valid and .invalidity == {kind:null,ids:[]}
+        and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
+        and any(.endpoints[]; .id == "ledger-task" and .endpoint.exists == true)
+        and [.decisions_open[] | select(.id == "ledger-task") | .key] == ["api","vendor"]' \
+        "$rendered_home/state/home-summary.json" >/dev/null || fail "Home Summary lost independent evidence after a PR-only edit"
+    fi
+  done
 done
 
 for projection in fleet writer; do
