@@ -1007,11 +1007,6 @@ if [ -n "${FM_TEST_READ_BACKLOG:-}" ] && [ "${3:-}" = path ] \
     touch "$FM_TEST_READ_BACKLOG"
   fi
 fi
-if [ -n "${FM_TEST_PEER_NEXT_HEAD:-}" ] && [ "${1:-}:${2:-}:${3:-}:${4:-}" = '-n:--arg:path:' ] \
-  && [ -f "$FM_TEST_GIT_STALL_MARK.peer-read" ] && [ ! -f "$FM_TEST_GIT_STALL_MARK.advanced" ]; then
-  "$FM_TEST_REAL_GIT" -C "$FM_TEST_EARLY_WORKTREE" update-ref HEAD "$FM_TEST_PEER_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
-  : > "$FM_TEST_GIT_STALL_MARK.advanced"
-fi
 exec "$FM_TEST_REAL_JQ" "$@"
 SH
 chmod +x "$late_probe_bin/jq"
@@ -1702,9 +1697,24 @@ JS
 cat > "$late_probe_bin/node" <<'SH'
 #!/usr/bin/env bash
 if [ "${1##*/}" = fm-checkout-observation.mjs ] && [ "${2:-}" = accept ]; then
-  if [ -f "$FM_TEST_ACCEPTANCE_META" ] \
-    && { [ "${3##*/}" = ledger-task.checkout.json ] || [ -d "$3" ]; }; then
+  if [ -f "$FM_TEST_ACCEPTANCE_META" ] && [ "${3##*/}" = ledger-task.checkout.json ]; then
     mv "$FM_TEST_ACCEPTANCE_META" "$FM_HOME/state/ledger-task.meta" || exit 1
+  fi
+  if [ -n "$FM_TEST_PEER_NEXT_HEAD" ]; then
+    case "${3##*/}" in
+      ledger-task.checkout.json)
+        receipt=$("$FM_TEST_REAL_CHECKOUT_NODE" "$@") || exit 1
+        [ -n "$receipt" ] || exit 1
+        printf '%s\n' "$receipt"
+        : > "$FM_TEST_GIT_STALL_MARK.early"
+        exit 0
+        ;;
+      slow-peer.checkout.json)
+        while [ ! -f "$FM_TEST_GIT_STALL_MARK.early" ]; do sleep 0.02; done
+        "$FM_TEST_REAL_GIT" -C "$FM_TEST_EARLY_WORKTREE" update-ref HEAD "$FM_TEST_PEER_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
+        : > "$FM_TEST_GIT_STALL_MARK.advanced"
+        ;;
+    esac
   fi
   if [ -n "$FM_TEST_CHECKOUT_STALL_MODULE" ]; then
     exec "$FM_TEST_REAL_CHECKOUT_NODE" --require "$FM_TEST_CHECKOUT_STALL_MODULE" "$@"
@@ -1715,43 +1725,33 @@ SH
 chmod +x "$late_probe_bin/node"
 cat > "$late_probe_bin/git" <<'SH'
 #!/usr/bin/env bash
-if [ -f "$FM_TEST_FINAL_CHECKOUT_TRIGGER" ] && [ "${1:-}" = -C ] && [ "${3:-}" = for-each-ref ]; then
+if [ -f "$FM_TEST_FINAL_CHECKOUT_TRIGGER" ] && [ "${1:-}" = -C ] && [ "${3:-}" = for-each-ref ] \
+  && [ -z "$FM_TEST_PEER_NEXT_HEAD" ] && [ -z "$FM_TEST_ACCEPTANCE_META" ] && [ -z "$FM_TEST_CHECKOUT_STALL_MODULE" ]; then
   worker=${2##*/}
-  if [ -n "$FM_TEST_PEER_NEXT_HEAD" ]; then
-    if [ "$worker" = cancelled ]; then
-      checkout=$("$FM_TEST_REAL_GIT" "$@") || exit 1
-      : > "$FM_TEST_GIT_STALL_MARK.early"
-      printf '%s\n' "$checkout"
-      exit 0
-    elif [ "$worker" = slow-peer ] && [ ! -f "$FM_TEST_GIT_STALL_MARK.advanced" ]; then
-      while [ ! -f "$FM_TEST_GIT_STALL_MARK.early" ]; do sleep 0.02; done
-      : > "$FM_TEST_GIT_STALL_MARK.peer-read"
+  if [ "$worker" = cancelled ] || [ "$worker" = slow-peer ]; then
+    peer=cancelled
+    if [ "$worker" = cancelled ]; then peer=slow-peer; fi
+    printf '%s\n' "$$" > "$FM_TEST_GIT_STALL_MARK.$worker"
+    if [ -s "$FM_TEST_GIT_STALL_MARK.$peer" ] \
+      && kill -0 "$(cat "$FM_TEST_GIT_STALL_MARK.$peer")" 2>/dev/null; then
+      : > "$FM_TEST_GIT_STALL_MARK.overlap"
     fi
-  elif [ -z "$FM_TEST_ACCEPTANCE_META" ] && [ -z "$FM_TEST_CHECKOUT_STALL_MODULE" ]; then
-    if [ "$worker" = cancelled ] || [ "$worker" = slow-peer ]; then
-      peer=cancelled
-      if [ "$worker" = cancelled ]; then peer=slow-peer; fi
-      printf '%s\n' "$$" > "$FM_TEST_GIT_STALL_MARK.$worker"
-      if [ -s "$FM_TEST_GIT_STALL_MARK.$peer" ] \
-        && kill -0 "$(cat "$FM_TEST_GIT_STALL_MARK.$peer")" 2>/dev/null; then
-        : > "$FM_TEST_GIT_STALL_MARK.overlap"
-      fi
-      if [ "$FM_TEST_SERIAL_CHECKOUT_BUDGET" = 1 ] && [ "$worker" = slow-peer ]; then
-        sleep 1
-        : > "$FM_TEST_GIT_STALL_MARK.restarted"
-      fi
-      sleep 30
+    if [ "$FM_TEST_SERIAL_CHECKOUT_BUDGET" = 1 ] && [ "$worker" = slow-peer ]; then
+      sleep 2
+      : > "$FM_TEST_GIT_STALL_MARK.restarted"
     fi
+    sleep 30
   fi
 fi
 exec "$FM_TEST_REAL_GIT" "$@"
 SH
 chmod +x "$late_probe_bin/git"
-for phase in final-relaunch pr-metadata acceptance-stall simultaneous-timeouts serial-budget peer-head-change; do
+for phase in final-relaunch pr-metadata pr-replacement-green acceptance-stall simultaneous-timeouts serial-budget peer-head-change; do
   for projection in fleet writer; do
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
     acceptance_meta= peer_next_head= stall_module= serial_budget=0 checkout_concurrency=3 daemon_down=0
+    run_status=running run_outcome= run_pr=
     if [ "$phase" = final-relaunch ]; then
       acceptance_meta="$checkout_mark.meta"
       sed 's/^spawn_gen=.*/spawn_gen=final-checkout-relaunch/' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
@@ -1764,11 +1764,15 @@ for phase in final-relaunch pr-metadata acceptance-stall simultaneous-timeouts s
       decisions='["api","vendor"]'
       endpoint_exists=true
       unavailable_detail="worktree checkout could not be revalidated"
-      if [ "$phase" = pr-metadata ]; then
+      if [ "$phase" = pr-metadata ] || [ "$phase" = pr-replacement-green ]; then
         acceptance_meta="$checkout_mark.meta"
         sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
+        if [ "$phase" = pr-replacement-green ]; then
+          run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
+        fi
       elif [ "$phase" = acceptance-stall ]; then
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
+        checkout_concurrency=2
         unavailable='["ledger-task"]'
       elif [ "$phase" = simultaneous-timeouts ] || [ "$phase" = serial-budget ]; then
         unavailable='["ledger-task","slow-peer"]'
@@ -1790,6 +1794,7 @@ for phase in final-relaunch pr-metadata acceptance-stall simultaneous-timeouts s
       FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_CHECKOUT_STALL_MODULE="$stall_module" \
       FM_TEST_EARLY_WORKTREE="$cancelled_worktree" FM_TEST_PEER_NEXT_HEAD="$peer_next_head" \
       FM_TEST_SERIAL_CHECKOUT_BUDGET="$serial_budget" FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_DAEMON_DOWN="$daemon_down" \
+      FM_TEST_RUN_STATUS="$run_status" FM_TEST_RUN_OUTCOME="$run_outcome" FM_TEST_RUN_PR="$run_pr" \
       FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 FM_SNAPSHOT_LOCAL_READ_CONCURRENCY="$checkout_concurrency" \
       run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/checkout-projection.json" \
       || fail "$projection did not publish during $phase"
@@ -1814,6 +1819,18 @@ for phase in final-relaunch pr-metadata acceptance-stall simultaneous-timeouts s
         jq -e '.valid and .invalidity == {kind:null,ids:[]}
           and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
           "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer invalidated a run after a PR metadata edit"
+      fi
+    elif [ "$phase" = pr-replacement-green ]; then
+      if [ "$projection" = fleet ]; then
+        jq -e --arg run_pr "$fixture_pr" 'any(.tasks[]; .id == "ledger-task"
+          and .pr == {source:"meta",url:"https://github.com/example/fixture/pull/52"}
+          and .current_state.state == "done" and .current_state.source == "run-step"
+          and (.current_state.detail | endswith(" · run PR: " + $run_pr)))' \
+          "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet lost the current PR registration or its prior run evidence"
+      else
+        jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
+          and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
+          "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer exempted green checks for the superseded PR"
       fi
     elif [ "$projection" = fleet ]; then
       jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" \
