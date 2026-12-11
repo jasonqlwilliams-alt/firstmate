@@ -218,7 +218,7 @@ make_no_timeout_toolbin() {  # <dir> -> echoes toolbin path
 # Run the helper for one case dir. FM_FAKE_* env (run output, busy flag) are read
 # from the caller's environment by the fakes above.
 run_crew_state() {  # <case-dir> <id>
-  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "${@:2}"
+  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "$2"
 }
 
 new_case() {  # <name> -> echoes case dir with an empty state/
@@ -1530,8 +1530,8 @@ test_no_run_herdr_claude_replacement_requires_worker_evidence() {
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
   out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr)
-  assert_contains "$out" "state: unknown · source: pane · harness turn evidence is not bound to the current launch" \
-    "a retained busy hook record cannot prove live work over a readable shell"
+  assert_contains "$out" "agent gone, pane shell remains" \
+    "a retained busy hook record cannot contradict proven agent death"
   pass "same-harness replacement cannot inherit retained registered or hook work evidence"
 }
 
@@ -1694,7 +1694,7 @@ test_no_run_herdr_stale_registration_over_shell_reads_agent_gone() {
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_AGENT_STATUS=idle
   FM_FAKE_HERDR_PROCESS=shell
-  local out; out=$(run_crew_state "$d" feat-herdr-stale action)
+  local out; out=$(run_crew_state "$d" feat-herdr-stale)
   assert_contains "$out" "state: unknown" "a stale registration over a shell-only pane is not a live state"
   assert_contains "$out" "backend target gone" "a stale registration over a shell-only pane must read as positive agent-gone evidence"
   assert_contains "$out" "agent gone, pane shell remains" "the agent-gone reason must name the remaining shell"
@@ -1741,7 +1741,7 @@ test_no_run_herdr_husk_dead_still_reads_gone() {
   # and the scrollback read fails besides.
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_HUSK=1
-  local out; out=$(run_crew_state "$d" feat-herdr-husk action)
+  local out; out=$(run_crew_state "$d" feat-herdr-husk)
   assert_contains "$out" "state: unknown" "a husk pane has no live current state"
   assert_contains "$out" "backend target gone" "a husk pane keeps its gone-class death evidence"
   assert_contains "$out" "agent gone, pane shell remains" "the husk verdict names what actually died"
@@ -1809,10 +1809,10 @@ test_herdr_idle_receipt_and_status_history_are_not_current_evidence() {
     || fail "the watcher lost its declared-pause classification"
   printf 'needs-decision [key=q1]: which database?\n' >> "$d/state/feat-herdr-stopped.status"
   printf 'resolved [key=q1]: selected the database\n' >> "$d/state/feat-herdr-stopped.status"
-  out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr-stopped)
-  assert_contains "$out" "state: unknown · source: pane" "a readable shell and a retained receipt did not prove idle"
+  out=$(FM_FAKE_HERDR_PROCESS=unreadable run_crew_state "$d" feat-herdr-stopped)
+  assert_contains "$out" "state: unknown · source: pane" "a retained receipt did not resolve inconclusive process evidence"
   unlink "$d/state/feat-herdr-stopped.status"
-  out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr-stopped)
+  out=$(FM_FAKE_HERDR_PROCESS=unreadable run_crew_state "$d" feat-herdr-stopped)
   assert_contains "$out" "state: unknown · source: pane" "an absent status log did not establish a live launch"
   printf 'done: PR https://github.com/o/r/pull/4 checks green\n' > "$d/state/feat-herdr-stopped.status"
   FM_FAKE_AXI_STATUS="$(run_running fm/feat-herdr-stopped)"

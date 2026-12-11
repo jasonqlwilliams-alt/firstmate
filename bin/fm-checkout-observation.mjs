@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { statSync, watch, writeSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -48,9 +48,13 @@ function discard(sample) {
   sample.watchers.length = 0;
 }
 
-async function confirm(sample) {
+function proof() {
+  return { complete: false, invalid: false, watchers: [] };
+}
+
+async function confirm(sample, readWitness) {
   try {
-    const witness = JSON.parse(await readFile(sample.file, "utf8"));
+    const witness = await readWitness();
     if (sample.invalid) return;
     watchWitness(witness, sample);
     for (const [path, previous] of witness) {
@@ -64,35 +68,105 @@ async function confirm(sample) {
         break;
       }
     }
+    sample.complete = !sample.invalid;
   } catch {
     sample.invalid = true;
   }
   if (sample.invalid) discard(sample);
 }
 
+function remainingTime(deadline) {
+  return deadline - Number(process.hrtime.bigint() / 1000000n);
+}
+
 async function confirmBatches(files, concurrency, deadline) {
-  let accepted = [];
+  const accepted = [];
   for (let index = 0; index < files.length; index += concurrency) {
-    const remaining = deadline - Number(process.hrtime.bigint() / 1000000n);
-    if (remaining <= 0) return [];
+    const remaining = remainingTime(deadline);
+    if (remaining <= 0) break;
     const batches = Math.ceil((files.length - index) / concurrency);
     const batch = files.slice(index, index + concurrency)
-      .map(file => ({ file, invalid: false, watchers: [] }));
+      .map(file => ({ ...proof(), file }));
     let timer;
-    const finished = await Promise.race([
-      Promise.all(batch.map(confirm)).then(() => true),
-      new Promise(resolve => { timer = setTimeout(() => resolve(false), Math.floor(remaining / batches)); }),
+    await Promise.race([
+      Promise.all(batch.map(sample => confirm(sample, async () => JSON.parse(await readFile(sample.file, "utf8"))))),
+      new Promise(resolve => { timer = setTimeout(resolve, Math.floor(remaining / batches)); }),
     ]);
     clearTimeout(timer);
-    if (finished) {
-      accepted.push(...batch);
-    } else {
-      for (const sample of [...accepted, ...batch]) discard(sample);
-      accepted = [];
+    for (const sample of batch) {
+      if (sample.complete && !sample.invalid) accepted.push(sample);
+      else discard(sample);
     }
   }
+  return accepted;
+}
+
+async function drainChanges() {
   await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
-  return accepted.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json"));
+}
+
+function watchMetadata(path) {
+  const sample = proof();
+  try {
+    watchWitness([[path]], sample);
+  } catch {
+    discard(sample);
+  }
+  return sample;
+}
+
+function readMetadata(deadline, script, args) {
+  const timeout = remainingTime(deadline);
+  if (timeout <= 0) return Promise.resolve("");
+  return new Promise(resolve => {
+    execFile("bash", ["-c", script, "fm-report-metadata", ...args],
+      { timeout, killSignal: "SIGKILL" }, (_error, output) => resolve(output));
+  });
+}
+
+async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, rowsFile, captured, state, files) {
+  const checkouts = await confirmBatches(files, concurrency, checkoutDeadline);
+  const rows = (await readFile(rowsFile, "utf8")).trimEnd().split("\n").filter(Boolean);
+  const metadata = new Map(rows.map(row => {
+    const id = row.split("\t", 1)[0];
+    return [id, watchMetadata(join(state, `${id}.meta`))];
+  }));
+  const verified = await readMetadata(metadataDeadline, `
+    . "$1/fm-backend.sh"
+    while IFS=$'\t' read -r id green _; do
+      [ -n "$id" ] || continue
+      sample=''
+      if [ "$green" = true ]; then sample="$3/$id.final-meta"; fi
+      if fm_backend_metadata_generation_is_current "$3/$id.meta" "$4/$id.meta" "$sample"; then
+        pr=''
+        if [ -n "$sample" ]; then pr=$(fm_meta_get "$sample" pr); fi
+        printf '%s\t%s\n' "$id" "$pr"
+      fi
+    done < "$2"
+  `, [dirname(process.argv[1]), rowsFile, captured, state]);
+  await drainChanges();
+  const registered = verified.split("\n").slice(0, -1).map(line => {
+    const tab = line.indexOf("\t");
+    return [line.slice(0, tab), line.slice(tab + 1)];
+  }).filter(([id]) => metadata.has(id) && !metadata.get(id).invalid);
+  return {
+    checkouts: checkouts.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json")),
+    metadata: Object.fromEntries(registered),
+  };
+}
+
+async function confirmStandalone(deadline, worktree, branch, head, library, live, endpoint) {
+  const checkout = proof();
+  await confirm(checkout, () => observe(worktree, branch, head, library));
+  const launch = watchMetadata(live);
+  const verified = await readMetadata(deadline, `
+    . "$1/fm-backend.sh"
+    [ ! -L "$2" ] && [ -n "$3" ] && [ "$(fm_backend_endpoint_park_identity "$2")" = "$3" ] \
+      && [ "$(fm_meta_get "$2" worktree)" = "$4" ] && printf '%s\n' current
+  `, [dirname(library), live, endpoint, worktree]);
+  await drainChanges();
+  if (launch.invalid || verified !== "current\n") return "generation-unverified";
+  return checkout.complete && !checkout.invalid ? "current" : "checkout-unverified";
 }
 
 function observe(worktree, branch, head, library) {
@@ -124,10 +198,14 @@ try {
     const witness = observe(...args);
     if (witness) process.stdout.write(JSON.stringify(witness));
   } else if (mode === "confirm") {
-    const [concurrency, deadline, ...files] = args;
-    const confirmed = await confirmBatches(files, Number(concurrency), Number(deadline));
-    if (confirmed.length > 0) writeSync(1, `${confirmed.join("\n")}\n`);
+    const [concurrency, checkoutDeadline, metadataDeadline, rows, captured, state, ...files] = args;
+    const confirmed = await confirmSnapshot(Number(concurrency), Number(checkoutDeadline), Number(metadataDeadline),
+      rows, captured, state, files);
+    writeSync(1, JSON.stringify(confirmed) + "\n");
     process.exit(0);
+  } else if (mode === "standalone") {
+    const [deadline, ...checkout] = args;
+    writeSync(1, await confirmStandalone(Number(deadline), ...checkout) + "\n");
   }
 } catch {
   process.exitCode = 1;

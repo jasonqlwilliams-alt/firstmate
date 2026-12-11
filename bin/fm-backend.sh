@@ -360,6 +360,30 @@ fm_meta_get() {  # <meta-file> <key>
   printf '%s' "$value"
 }
 
+fm_backend_metadata_generation_is_current() {  # <captured-meta> <live-meta> [current-capture]
+  local captured_meta=$1 current_meta=$2 captured_gen current_gen captured_contents current_contents
+  [ ! -f "$captured_meta.refused" ] || return 1
+  [ ! -L "$captured_meta" ] && [ ! -L "$current_meta" ] || return 1
+  if [ ! -e "$captured_meta" ]; then
+    [ ! -e "$current_meta" ]
+    return
+  fi
+  [ -f "$captured_meta" ] && [ -f "$current_meta" ] || return 1
+  if [ -n "${3:-}" ]; then
+    cp -P -- "$current_meta" "$3" 2>/dev/null && [ ! -L "$3" ] && [ -f "$3" ] || return 1
+    current_meta=$3
+  fi
+  captured_gen=$(fm_meta_get "$captured_meta" spawn_gen)
+  if [ -n "$captured_gen" ]; then
+    current_gen=$(fm_meta_get "$current_meta" spawn_gen)
+    [ "$current_gen" = "$captured_gen" ]
+  else
+    captured_contents=$(sed '/^pr=/d; /^pr_head=/d' "$captured_meta") || return 1
+    current_contents=$(sed '/^pr=/d; /^pr_head=/d' "$current_meta") || return 1
+    [ "$current_contents" = "$captured_contents" ]
+  fi
+}
+
 # fm_task_tmp_private_root: the single ownership check for a task's recorded
 # private temp root (meta tasktmp=). Prints its device:inode and physical path
 # on separate lines for an owned, non-legacy directory.

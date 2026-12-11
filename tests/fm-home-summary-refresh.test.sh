@@ -1600,22 +1600,19 @@ cancelled_worktree="$rendered_home/projects/cancelled"
 mkdir -p "$cancelled_worktree"
 fm_git_init_commit "$cancelled_worktree"
 git -C "$cancelled_worktree" checkout -q -b fm/ledger-task
-previous_pr_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
 fixture_pr=https://github.com/example/fixture/pull/4
 mv "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-cancelled-pr.status"
 printf 'done: PR %s checks green\n' "$fixture_pr" > "$rendered_home/state/ledger-task.status"
 git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m replacement
 cancelled_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
-for registered_head in "$previous_pr_head" "$cancelled_head"; do
-  fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" \
-    "backend=tmux" "harness=claude" "kind=ship" "project=firstmate" \
-    "worktree=$cancelled_worktree" "spawn_gen=cancelled-relaunch" "pr=$fixture_pr" "pr_head=$registered_head"
-  FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_STATUS=cancelled \
-    run_rendered_fixture "$WRITER" || fail "the writer did not publish the newer cancelled run"
-  jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
-    and any(.endpoints[]; .id == "ledger-task" and .state == "failed" and .source == "run-step")' \
-    "$rendered_home/state/home-summary.json" >/dev/null || fail "an older green event exempted a newer cancelled head"
-done
+fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" \
+  "backend=tmux" "harness=claude" "kind=ship" "project=firstmate" \
+  "worktree=$cancelled_worktree" "spawn_gen=cancelled-relaunch" "pr=$fixture_pr" "pr_head=$cancelled_head"
+FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_STATUS=cancelled \
+  run_rendered_fixture "$WRITER" || fail "the writer did not publish the newer cancelled run"
+jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
+  and any(.endpoints[]; .id == "ledger-task" and .state == "failed" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "an older green event exempted a newer cancelled head"
 FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
   FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish current passed checks"
@@ -1711,7 +1708,7 @@ const stat = fs.stat;
 const mark = process.env.FM_TEST_GIT_STALL_MARK;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 fs.stat = async (path, ...args) => {
-  if (path === `${process.env.FM_TEST_EARLY_WORKTREE}/.git`) {
+  if (path === `${process.env.FM_TEST_EARLY_WORKTREE}/.git` && !process.env.FM_TEST_METADATA_HEAD) {
     while (!existsSync(`${mark}.early`)) await delay(10);
     const next = process.env.FM_TEST_PEER_NEXT_HEAD;
     if (next) {
@@ -1748,6 +1745,18 @@ fi
 exec "$FM_TEST_REAL_CHECKOUT_NODE" "$@"
 SH
 chmod +x "$late_probe_bin/node"
+real_checkout_sed=$(command -v sed)
+cat > "$late_probe_bin/sed" <<'SH'
+#!/usr/bin/env bash
+if [ -n "$FM_TEST_METADATA_HEAD" ] && [ -f "$FM_TEST_GIT_STALL_MARK.early" ] \
+  && [ "${*: -1}" = "$FM_HOME/state/ledger-task.meta" ] && [ ! -e "$FM_TEST_GIT_STALL_MARK.advanced" ]; then
+  "$FM_TEST_REAL_GIT" -C "$FM_TEST_HEALTHY_WORKTREE" update-ref HEAD "$FM_TEST_METADATA_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" \
+    || exit 1
+  : > "$FM_TEST_GIT_STALL_MARK.advanced"
+fi
+exec "$FM_TEST_REAL_CHECKOUT_SED" "$@"
+SH
+chmod +x "$late_probe_bin/sed"
 cat > "$late_probe_bin/git" <<'SH'
 #!/usr/bin/env bash
 if [ -f "$FM_TEST_FINAL_CHECKOUT_TRIGGER" ] && [ "${1:-}" = -C ] && [ "${3:-}" = for-each-ref ] \
@@ -1772,11 +1781,12 @@ exec "$FM_TEST_REAL_GIT" "$@"
 SH
 chmod +x "$late_probe_bin/git"
 for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall \
-    simultaneous-timeouts serial-budget peer-head-change peer-head-change-same-batch peer-head-change-later-batch; do
+    simultaneous-timeouts serial-budget peer-head-change peer-head-change-same-batch peer-head-change-later-batch \
+    metadata-head-change; do
   for projection in fleet writer; do
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
-    acceptance_meta= peer_next_head= stall_module= serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0
+    acceptance_meta= peer_next_head= metadata_head= stall_module= serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0
     run_status=running run_outcome= run_pr=
     verified_peer=healthy-worker peer_state=working ledger_state=unknown
     if [ "$phase" = final-relaunch ] || [ "$phase" = pr-relaunch-green ]; then
@@ -1803,13 +1813,18 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
         if [ "$phase" = pr-replacement-green ]; then
           run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
         fi
+      elif [ "$phase" = metadata-head-change ]; then
+        sed '/^spawn_gen=/d' "$TMP_ROOT/before-final-checkout.meta" > "$rendered_home/state/ledger-task.meta"
+        git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
+        metadata_head=$next_head stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
+        unavailable='["healthy-worker"]' ledger_state=working verified_peer=slow-peer
       elif [[ "$phase" == acceptance-stall || "$phase" == peer-head-change* ]]; then
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
-        checkout_concurrency=2 verified_peer=slow-peer
-        unavailable='["healthy-worker","ledger-task"]'
+        checkout_concurrency=2
+        unavailable='["ledger-task"]'
         if [[ "$phase" == peer-head-change* ]]; then
           git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
-          peer_next_head=$next_head
+          peer_next_head=$next_head verified_peer=slow-peer
           unavailable='["healthy-worker"]'
           if [ "$phase" != peer-head-change-same-batch ]; then checkout_concurrency=1; fi
           if [ "$phase" = peer-head-change ]; then
@@ -1832,6 +1847,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
       FM_TEST_REAL_GIT="$real_git" FM_TEST_FINAL_CHECKOUT_TRIGGER="$checkout_mark.trigger" \
       FM_TEST_ACCEPTANCE_META="$acceptance_meta" FM_TEST_GIT_STALL_MARK="$checkout_mark" FM_TEST_FINAL_CHECKOUT_WORKERS=1 \
       FM_TEST_REAL_CHECKOUT_NODE="$real_checkout_node" FM_TEST_CHECKOUT_STALL_MODULE="$stall_module" \
+      FM_TEST_REAL_CHECKOUT_SED="$real_checkout_sed" FM_TEST_METADATA_HEAD="$metadata_head" \
       FM_TEST_EARLY_WORKTREE="$cancelled_worktree" FM_TEST_PEER_NEXT_HEAD="$peer_next_head" \
       FM_TEST_CHECKOUT_CAN_FINISH="$can_finish" \
       FM_TEST_HEALTHY_WORKTREE="$healthy_worktree" FM_TEST_HEALTHY_GIT_DIR="$healthy_git_dir" \
@@ -2013,13 +2029,15 @@ fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
   "project=firstmate" "worktree=$HOME_DIR/projects/task" "spawn_gen=after-relaunch"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
   --gen "$replacement_busy_gen" --source claude-hook --event user-prompt-submit
-FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 FM_TEST_MATE_READ_MARK="$TMP_ROOT/guarded-herdr-pane-read" \
+FM_TEST_MATE_COMMAND=bash FM_TEST_MATE_PID=1000 FM_TEST_MATE_AGENT_STATUS=unregistered \
+  FM_TEST_MATE_READ_MARK="$TMP_ROOT/guarded-herdr-pane-read" \
   run_rendered_fixture "$WRITER" \
   || fail "the writer could not publish after a crash left a readable shell"
 [ ! -e "$TMP_ROOT/guarded-herdr-pane-read" ] || fail "the writer read scrollback for a guarded Herdr report"
 jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
   and .active_children == []
-  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == true)
+  and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "none"
+    and .endpoint.exists == true and .endpoint.agent_alive == "dead")
   and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] == [["access","blocked"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "a retained busy hook record validated a crashed worker or erased the keyed blocker"

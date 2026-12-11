@@ -333,7 +333,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false run_branch= run_head=
+  local daemon_reachable=false run_branch= run_head= endpoint_loss=
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -362,6 +362,13 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       raw=${raw#*$'\n'}
       ;;
   esac
+  case "$raw" in
+    herdr-endpoint-loss$'\t'*$'\n'*)
+      endpoint_loss=${raw%%$'\n'*}
+      endpoint_loss=${endpoint_loss#*$'\t'}
+      raw=${raw#*$'\n'}
+      ;;
+  esac
   raw=${raw%%$'\n'*}
   sep=' · '
   state=unknown
@@ -380,8 +387,10 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
     --argjson daemon_reachable "$daemon_reachable" --arg branch "$run_branch" --arg head "$run_head" \
+    --arg endpoint_loss "$endpoint_loss" \
     '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}
-     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head}} end'
+     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head}} end
+     | if $endpoint_loss == "" then . else . + {endpoint_loss:$endpoint_loss} end'
 }
 
 open_decision_rows_json() {
@@ -641,29 +650,8 @@ snapshot_mark_optional_present() {  # <source> <destination>
   : > "$destination"
 }
 
-snapshot_task_generation_is_current() {  # <captured-meta> <id> [current-capture]
-  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
-  current_meta="$STATE/$id.meta"
-  [ ! -f "$captured_meta.refused" ] || return 1
-  [ ! -L "$captured_meta" ] && [ ! -L "$current_meta" ] || return 1
-  if [ ! -e "$captured_meta" ]; then
-    [ ! -e "$current_meta" ]
-    return
-  fi
-  [ -f "$captured_meta" ] && [ -f "$current_meta" ] || return 1
-  if [ -n "${3:-}" ]; then
-    cp -P -- "$current_meta" "$3" 2>/dev/null && [ ! -L "$3" ] && [ -f "$3" ] || return 1
-    current_meta=$3
-  fi
-  captured_gen=$(meta_value "$captured_meta" spawn_gen)
-  if [ -n "$captured_gen" ]; then
-    current_gen=$(meta_value "$current_meta" spawn_gen)
-    [ "$current_gen" = "$captured_gen" ]
-  else
-    captured_contents=$(sed '/^pr=/d; /^pr_head=/d' "$captured_meta") || return 1
-    current_contents=$(sed '/^pr=/d; /^pr_head=/d' "$current_meta") || return 1
-    [ "$current_contents" = "$captured_contents" ]
-  fi
+snapshot_task_generation_is_current() {  # <captured-meta> <id>
+  fm_backend_metadata_generation_is_current "$1" "$STATE/$2.meta"
 }
 
 prefetch_task_observations() {  # <meta> <id>
@@ -831,7 +819,7 @@ task_json_one() {  # <captured-meta>
   local remote_host remote_root current_file endpoint_file observation_line
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source pending_decision blocked_event report_present=0 pr_from_status
-  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable
+  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable endpoint_loss
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -885,8 +873,9 @@ task_json_one() {  # <captured-meta>
   }
   event_json=$(status_event_json "$status_log" "$STATE/$id.status")
   last_event_raw=$(printf '%s' "$event_json" | jq -r '.last_event.raw // ""')
-  IFS=$'\t' read -r current_state current_source daemon_reachable < <(
-    printf '%s' "$current_json" | jq -r '[.state // "", .source // "", (.daemon_reachable == true)] | @tsv'
+  IFS=$'\t' read -r current_state current_source daemon_reachable endpoint_loss < <(
+    printf '%s' "$current_json" | jq -r '
+      [.state // "", .source // "", (.daemon_reachable == true), .endpoint_loss // "none"] | @tsv'
   )
 
   # Durable keyed open-decision set: fold the WHOLE status stream
@@ -933,6 +922,10 @@ task_json_one() {  # <captured-meta>
   done < "$endpoint_file" || {
     return 1
   }
+  case "$endpoint_loss" in
+    dead) endpoint_exists=true; agent_alive=dead ;;
+    missing) endpoint_exists=false; agent_alive=dead ;;
+  esac
   [ -f "$report_path" ] && report_present=1 || report_present=0
   meta_json=$(path_present_json "$original_meta" "$meta")
   status_json=$event_json
@@ -996,7 +989,7 @@ task_json_one() {  # <captured-meta>
         report:$report
       },
       secondmate_projects:($projects | if . == "" then [] else split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; "")) | map(select(. != "")) end),
-      current_state:($current_state | del(.daemon_reachable) + {observed_at:$observed_at,freshness:"fresh"}
+      current_state:($current_state | del(.daemon_reachable,.endpoint_loss) + {observed_at:$observed_at,freshness:"fresh"}
         | if .run_checkout then .run_checkout.open_decisions = $durable_decisions else . end),
       endpoint:{target:($target | if . == "" then null else . end),exists:$endpoint_exists,agent_alive:$agent_alive,
         status:(if $endpoint_exists == false then "absent"
@@ -2276,11 +2269,11 @@ snapshot_observe_checkouts() {
 }
 
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file] [registered-prs]
-  local tasks_file=$1 current_file=${2:-} registered_prs=${3:-} rows id green head no_status='{}' no_activities
-  local saw_checkout=false accepted="$JSON_TRANSPORT_DIR/accepted-checkouts" started confirm_deadline
-  local current_capture receipt
+  local tasks_file=$1 current_file=${2:-} registered_prs=${3:-} rows no_status='{}' no_activities
+  local rows_file="$JSON_TRANSPORT_DIR/acceptance-rows" accepted="$JSON_TRANSPORT_DIR/acceptance.json"
+  local receipt started confirm_deadline
   local -a receipts=()
-  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) reserve_ms
+  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))
   rows=$(jq -nr --arg registered_prs "$registered_prs" \
     --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" "$FM_GREEN_RUN_PR_JQ"'
     [ ($tasks[0][] | select(.kind != null and .remote == null)
@@ -2289,47 +2282,43 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
       ($current[0].records[]? | select(.remote == false) | [.id,false]) ]
     | unique_by(.[0])[] | @tsv
   ') || return 1
-  : > "$accepted" || return 1
-  while IFS=$'\t' read -r id _ _ head; do
-    [ -n "$id" ] && [ -n "$head" ] || continue
-    saw_checkout=true
-    if started=$(fm_monotonic_ms); then
-      reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
-      confirm_deadline=$((started + budget_ms - reserve_ms / 2))
-      snapshot_observe_checkouts "$rows" "$((started + budget_ms - 2 * reserve_ms))" || return 1
-    fi
-    break
-  done <<< "$rows"
+  printf '%s\n' "$rows" > "$rows_file" || return 1
+  printf '{}\n' > "$accepted" || return 1
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
   if [ -n "$registered_prs" ]; then : > "$registered_prs" || return 1; fi
-  if [ -n "${confirm_deadline:-}" ]; then
+  [ -n "$rows" ] || return 0
+  if started=$(fm_monotonic_ms); then
+    local reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
+    confirm_deadline=$((started + budget_ms - reserve_ms / 2))
+    snapshot_observe_checkouts "$rows" "$((started + budget_ms - 2 * reserve_ms))" || return 1
     for receipt in "$JSON_TRANSPORT_DIR/"*.checkout.json; do
       [ ! -s "$receipt" ] || receipts+=("$receipt")
     done
-    if [ -n "${receipts[0]:-}" ]; then
-      snapshot_read_checkout "$confirm_deadline" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
-        "$((confirm_deadline - reserve_ms / 4))" "${receipts[@]}" > "$accepted" || : > "$accepted" || return 1
-    fi
+    snapshot_read_checkout "$confirm_deadline" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
+      "$((confirm_deadline - reserve_ms / 2))" "$((confirm_deadline - reserve_ms / 8))" \
+      "$rows_file" "$SNAPSHOT_TASK_DIR" "$STATE" ${receipts[@]+"${receipts[@]}"} > "$accepted" \
+      || printf '{}\n' > "$accepted" || return 1
   fi
-  while IFS=$'\t' read -r id green _; do
-    [ -n "$id" ] || continue
-    current_capture=''
-    if [ "$green" = true ]; then current_capture="$SNAPSHOT_TASK_DIR/$id.final-meta"; fi
-    if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id" "$current_capture"; then
-      printf '%s\n' "$id" >> "$UNVERIFIED_TASK_IDS_FILE" || return 1
-    elif [ "$green" = true ]; then
-      printf '%s\t%s\n' "$id" "$(meta_value "$current_capture" pr)" >> "$registered_prs" || return 1
-    fi
-  done <<< "$rows"
-  [ "$saw_checkout" = true ] || [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
+  jq -r --rawfile rows "$rows_file" '
+    (.metadata // {}) as $verified
+    | $rows | split("\n")[] | select(length > 0) | split("\t")[0] as $id
+    | select($verified | has($id) | not) | $id
+  ' "$accepted" > "$UNVERIFIED_TASK_IDS_FILE" || return 1
+  if [ -n "$registered_prs" ]; then
+    jq -r --rawfile rows "$rows_file" '
+      (.metadata // {}) as $verified
+      | $rows | split("\n")[] | split("\t") | select(.[1] == "true") | .[0] as $id
+      | select($verified | has($id)) | $id + "\t" + $verified[$id]
+    ' "$accepted" > "$registered_prs" || return 1
+  fi
   if [ -s "$UNVERIFIED_TASK_IDS_FILE" ]; then
     no_status=$(status_event_json "") || return 1
   fi
 
   jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" \
-    --rawfile accepted "$accepted" '
+    --slurpfile accepted "$accepted" '
     ($unverified | split("\n")) as $ids
-    | ($accepted | split("\n") | map({key:.,value:true}) | from_entries) as $checkouts
+    | (($accepted[0].checkouts // []) | map({key:.,value:true}) | from_entries) as $checkouts
     | map(if .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}

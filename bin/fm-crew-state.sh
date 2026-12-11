@@ -145,8 +145,9 @@ SEP=' · '
 emit() {  # <state> <source> [detail] [daemon-reachable]
   local line="state: $1${SEP}source: $2"
   [ -n "${3:-}" ] && line="$line${SEP}$3"
-  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ] && [ "${4:-}" = daemon-reachable ]; then
-    printf '%s\n' daemon-reachable
+  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+    if [ "${4:-}" = daemon-reachable ]; then printf '%s\n' daemon-reachable; fi
+    if [ -n "${HERDR_ENDPOINT_LOSS:-}" ]; then printf 'herdr-endpoint-loss\t%s\n' "$HERDR_ENDPOINT_LOSS"; fi
   fi
   printf '%s\n' "$line"
   exit 0
@@ -646,10 +647,27 @@ nm_run_head_matches_worktree() {
 }
 
 emit_attributed_run() {
-  local checkout_current=true
+  local checkout_current=true accepted now acceptance_timeout
   if [ "$STATE_PURPOSE" != action ]; then
-    fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" || checkout_current=false
-    require_current_launch
+    if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+      fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" || checkout_current=false
+      require_current_launch
+    else
+      # shellcheck source=bin/fm-timeout-lib.sh
+      . "$SCRIPT_DIR/fm-timeout-lib.sh"
+      acceptance_timeout=$((10#$NM_TIMEOUT))
+      [ "$acceptance_timeout" -gt 0 ] || acceptance_timeout=10
+      now=$(fm_monotonic_ms) || emit unknown none "task generation could not be revalidated"
+      accepted=$(fm_run_timed --kill "$acceptance_timeout" node "$SCRIPT_DIR/fm-checkout-observation.mjs" standalone \
+        "$((now + acceptance_timeout * 1000))" "$WT" "$CREW_BRANCH" "$CREW_HEAD" \
+        "$SCRIPT_DIR/fm-nm-run-lib.sh" "$LIVE_META" "$SELECTED_ENDPOINT" 2>/dev/null) || accepted=
+      case "$accepted" in
+        current) ;;
+        checkout-unverified) checkout_current=false ;;
+        generation-unverified) emit unknown none "task generation changed during state read" ;;
+        *) emit unknown none "task generation could not be revalidated" ;;
+      esac
+    fi
     if [ "$checkout_current" = true ]; then
       if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
         printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
@@ -939,7 +957,22 @@ if [ "$KIND" = secondmate ]; then
   emit unknown none "no current-state source available"
 fi
 
-if ! pane_readable "$BACKEND_TARGET"; then
+AGENT_STATE=''
+if [ "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" = herdr:true ]; then
+  AGENT_STATE=$(FM_BACKEND_HERDR_IDLE_SHELL_PROOF_POLLS=1 fm_backend_agent_state herdr "$BACKEND_TARGET")
+  require_current_endpoint
+  case "$AGENT_STATE" in
+    dead)
+      HERDR_ENDPOINT_LOSS=dead
+      emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)"
+      ;;
+    missing)
+      HERDR_ENDPOINT_LOSS=missing
+      emit unknown none "backend target gone: $BACKEND_TARGET"
+      ;;
+  esac
+fi
+if [ "$AGENT_STATE" != alive ] && ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
   # error or stall under load, and tmux can fail to be executed at all (a
   # trimmed PATH) or answer non-definitively, while the pane is alive - a busy
@@ -964,7 +997,7 @@ if ! pane_readable "$BACKEND_TARGET"; then
   case "$TASK_BACKEND" in
     tmux|herdr)
       require_current_endpoint
-      AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET")
+      if [ -z "$AGENT_STATE" ]; then AGENT_STATE=$(fm_backend_agent_state "$TASK_BACKEND" "$BACKEND_TARGET"); fi
       ;;
     *) AGENT_STATE=none ;;
   esac
