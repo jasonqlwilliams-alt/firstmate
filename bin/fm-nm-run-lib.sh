@@ -66,6 +66,13 @@ fm_nm_resolve_commit() {  # <worktree> <sha-ish>
   git -C "$1" rev-parse --verify --quiet "${2}^{commit}" 2>/dev/null || true
 }
 
+fm_nm_worktree_checkout_matches() {
+  local wt=$1 branch=$2 head=$3
+  [ -n "$branch" ] && [ -n "$head" ] \
+    && [ "$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null)" = "$branch" ] \
+    && [ "$(fm_nm_resolve_commit "$wt" HEAD)" = "$head" ]
+}
+
 # 0 if run head $2 matches worktree $1's code identity, per the same rule
 # everywhere this attribution is needed:
 #   - missing/empty head: cannot bind; reject
@@ -95,10 +102,10 @@ fm_nm_resolve_commit() {  # <worktree> <sha-ish>
 # fm_nm_run_status_class next classifies a recorded status word for that
 # comparison, and a word it cannot classify keeps the caller's own precedence
 # rather than being held back for a live row to displace.
-fm_nm_head_matches_worktree() {  # <worktree> <run_head>
-  local wt=$1 run_head=$2 local_full run_full
+fm_nm_head_matches_worktree() {  # <worktree> <run_head> [worker_head]
+  local wt=$1 run_head=$2 local_full=${3:-} run_full
   [ -n "$run_head" ] || return 1
-  local_full=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || return 1
+  [ -n "$local_full" ] || local_full=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || return 1
   run_full=$(fm_nm_resolve_commit "$wt" "$run_head")
   [ -n "$run_full" ] || return 1
   [ "$run_full" = "$local_full" ] && return 0
@@ -196,16 +203,16 @@ fm_nm_run_is_pipeline_owned_active() {  # <toon-output>
 # as-is, the anchored pipeline-continuation path is untouched, and with no live
 # sibling the newest terminal word is still what is printed.
 # Read-only: git reads resolve objects in place; custody never changes.
-fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [expected-head]
+fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [expected-run-head] [worker-head]
   local wt=$1 branch=$2 list=$3 expected_head=${4:-}
-  local local_full row_full row st br sha day clock pr extra year_num month_num day_num max_day pending_st=''
+  local local_full=${5:-} row_full row st br sha day clock pr extra year_num month_num day_num max_day pending_st=''
   # Set only by the newest binding row when its status classifies terminal, and
   # printed when the scan ends without finding a live row for this worktree. It
   # is the sole reason the scan continues past the newest row, and every exit
   # below leaves the loop rather than returning, so a malformed older row can
   # never swallow an answer the newest row had already decided.
   local decided='' decided_exact=''
-  local_full=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || return 0
+  [ -n "$local_full" ] || local_full=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || return 0
   [ -n "$list" ] || return 0
   while IFS= read -r row; do
     row=$(fm_nm_trim "$row")
@@ -244,7 +251,7 @@ fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [ex
       # displaces the held terminal word; anything else leaves it standing.
       [ "$(fm_nm_run_status_class "$st")" = live ] || continue
       if [ -n "$(fm_nm_resolve_commit "$wt" "$sha")" ]; then
-        fm_nm_head_matches_worktree "$wt" "$sha" || continue
+        fm_nm_head_matches_worktree "$wt" "$sha" "${5:-}" || continue
       else
         [ -n "$decided_exact" ] || continue
       fi
@@ -270,7 +277,7 @@ fm_nm_runs_status_for_worktree() {  # <worktree> <branch> <runs-list-output> [ex
     fi
     row_full=$(fm_nm_resolve_commit "$wt" "$sha")
     if [ -n "$row_full" ]; then
-      if fm_nm_head_matches_worktree "$wt" "$sha"; then
+      if fm_nm_head_matches_worktree "$wt" "$sha" "${5:-}"; then
         decided=$st
         # A live or unclassifiable word is this worktree's current answer and
         # ends the scan; only a terminal one keeps looking for a live sibling.

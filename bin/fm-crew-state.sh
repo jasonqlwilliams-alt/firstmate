@@ -622,6 +622,7 @@ nm_runs_list() {
 # CREW_BRANCH is empty at detached HEAD (a just-spawned crew, or a scout's
 # scratch worktree); with no branch there is no run to attribute to this crew.
 CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+CREW_HEAD=
 
 # 0 if the active axi-status run's head field matches this worktree's code
 # identity. Branch match is a precondition (caller). Rule owned by
@@ -629,7 +630,18 @@ CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true
 nm_run_head_matches_worktree() {
   local run_head
   run_head=$(strip_quotes "$(nm_field head)")
-  fm_nm_head_matches_worktree "$WT" "$run_head"
+  fm_nm_head_matches_worktree "$WT" "$run_head" "$CREW_HEAD"
+}
+
+emit_attributed_run() {
+  if [ "$STATE_PURPOSE" != action ]; then
+    fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" \
+      || emit unknown none "worktree changed during run state read"
+    if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+      printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
+    fi
+  fi
+  emit "$@"
 }
 
 HAVE_RUN=0
@@ -644,6 +656,9 @@ COARSE_STATUS=""
 # Scouts and secondmates never drive a no-mistakes validation of their own
 # worktree, so skip the lookup for them and read state from pane/log directly.
 if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/null 2>&1; then
+  if [ "$STATE_PURPOSE" != action ]; then
+    CREW_HEAD=$(fm_nm_resolve_commit "$WT" HEAD)
+  fi
   RUN_OUT=$(nm_run axi status)
   if [ -n "$RUN_OUT" ]; then
     run_branch=$(strip_quotes "$(nm_field branch)")
@@ -663,7 +678,7 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
       # displaces it: a terminal run with no live sibling keeps its full
       # `axi status` step and gate detail rather than degrading to the ledger.
       if ! fm_nm_run_is_active "$RUN_OUT"; then
-        live_status=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
+        live_status=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)" "" "$CREW_HEAD")
         if [ "$(fm_nm_run_status_class "$live_status")" = live ]; then
           COARSE_STATUS=$live_status
           RUN_SOURCE=coarse
@@ -676,7 +691,7 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
       # `[ -n "$RUN_OUT" ]`: an empty/timed-out primary call means the CLI
       # itself did not respond, so retrying it immediately with a second
       # bounded call would just double the wait for no better answer.
-      COARSE_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
+      COARSE_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)" "" "$CREW_HEAD")
       if [ -n "$COARSE_STATUS" ]; then
         HAVE_RUN=1
         # A branch-matching answer the strict rule rejected is this branch's
@@ -805,7 +820,7 @@ if [ "$HAVE_RUN" = 1 ]; then
   fi
   if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
-      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
+      emit_attributed_run "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
     fi
     [ -n "$CI_STEP_STATUS" ] || CI_STEP_STATUS=$(nm_effective_ci_step_status)
     if [ "$RUN_STATUS" = fixing ]; then
@@ -816,7 +831,7 @@ if [ "$HAVE_RUN" = 1 ]; then
       CI_LOG_STATE=not-ready
     fi
     if [ "$CI_LOG_STATE" != not-ready ]; then
-      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
+      emit_attributed_run "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
     fi
   fi
 
@@ -864,7 +879,7 @@ if [ "$HAVE_RUN" = 1 ]; then
         ;;
     esac
   fi
-  emit "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION"
+  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------

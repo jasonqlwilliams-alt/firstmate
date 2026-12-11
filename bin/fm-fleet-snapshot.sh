@@ -228,6 +228,8 @@ esac
 # shellcheck source=bin/fm-classify-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-classify-lib.sh"
+# shellcheck source=bin/fm-nm-run-lib.sh
+. "$SCRIPT_DIR/fm-nm-run-lib.sh"
 # shellcheck source=bin/fm-ff-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-ff-lib.sh"  # validate_secondmate_home: shared seeded-home boundary checks
@@ -333,7 +335,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false
+  local daemon_reachable=false run_branch= run_head=
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -350,6 +352,12 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       FM_CONFIG_OVERRIDE="$CONFIG" \
       "$SCRIPT_DIR/fm-crew-state.sh" "$id" 2>/dev/null || true
   )
+  case "$raw" in
+    run-checkout$'\t'*$'\n'*)
+      IFS=$'\t' read -r _ run_branch run_head <<< "${raw%%$'\n'*}"
+      raw=${raw#*$'\n'}
+      ;;
+  esac
   case "$raw" in
     daemon-reachable$'\n'*)
       daemon_reachable=true
@@ -373,8 +381,15 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       ;;
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
-    --argjson daemon_reachable "$daemon_reachable" \
-    '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}'
+    --argjson daemon_reachable "$daemon_reachable" --arg branch "$run_branch" --arg head "$run_head" \
+    '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}
+     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head}} end'
+}
+
+open_decision_rows_json() {
+  jq -R -s '[ splits("\n") | select(length > 0)
+    | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
+    | select(. != null) ]'
 }
 
 status_event_json() {  # <observed-status-log> [<contract-path>]
@@ -897,10 +912,7 @@ task_json_one() {  # <captured-meta>
       esac
     fi
   fi
-  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
-    [ splits("\n") | select(length > 0)
-      | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
-      | select(. != null) ]')
+  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | open_decision_rows_json)
   pending_decision=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "needs-decision") then 1 else 0 end')
   blocked_event=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "blocked") then 1 else 0 end')
 
@@ -2208,24 +2220,38 @@ EOF
     "$records_file" > "$output_file"
 }
 
-snapshot_revalidate_generations() {  # <tasks-file> [secondmate-current-file]
-  local tasks_file=$1 current_file=${2:-} ids id no_status no_activities
-  ids=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
-    [ ($tasks[0][] | select(.kind != null and .remote == null) | .id),
-      ($current[0].records[]? | select(.remote == false) | .id) ] | unique[]
+snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
+  local tasks_file=$1 current_file=${2:-} rows id branch head wt decisions no_status no_activities
+  local saw_checkout=false changed_checkouts="$JSON_TRANSPORT_DIR/changed-checkouts.jsonl"
+  rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
+    [ ($tasks[0][] | select(.kind != null and .remote == null)
+         | [.id, .current_state.run_checkout.branch, .current_state.run_checkout.head]),
+      ($current[0].records[]? | select(.remote == false) | [.id]) ]
+    | unique_by(.[0])[] | @tsv
   ') || return 1
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
-  while IFS= read -r id; do
+  : > "$changed_checkouts" || return 1
+  while IFS=$'\t' read -r id branch head; do
     [ -n "$id" ] || continue
+    [ -z "$head" ] || saw_checkout=true
     if ! snapshot_task_generation_is_current "$SNAPSHOT_TASK_DIR/$id.meta" "$id"; then
       printf '%s\n' "$id" >> "$UNVERIFIED_TASK_IDS_FILE" || return 1
+    elif [ -n "$head" ]; then
+      wt=$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)
+      if ! fm_nm_worktree_checkout_matches "$wt" "$branch" "$head"; then
+        decisions=$(status_open_decisions "$SNAPSHOT_TASK_DIR/$id.status" | open_decision_rows_json) || return 1
+        jq -cn --arg id "$id" --argjson decisions "$decisions" \
+          '{key:$id,value:$decisions}' >> "$changed_checkouts" || return 1
+      fi
     fi
-  done <<< "$ids"
-  [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
+  done <<< "$rows"
+  [ "$saw_checkout" = true ] || [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
 
   no_status=$(status_event_json "") || return 1
-  jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" '
+  jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" \
+    --slurpfile changed "$changed_checkouts" '
     ($unverified | split("\n")) as $ids
+    | ($changed | from_entries) as $decisions
     | map(if .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
@@ -2234,9 +2260,15 @@ snapshot_revalidate_generations() {  # <tasks-file> [secondmate-current-file]
         | if .pr.source == "status_event" then .pr = {url:null,source:"absent"} else . end
         | .hints += {pending_decision:false,blocked_event:false,open_decisions:[],
                      scout_report_present:false,last_event_text:""}
-      else . end)
+      elif $decisions[.id] != null then
+        $decisions[.id] as $open
+        | .current_state += {state:"unknown",source:"none",detail:"worktree changed during snapshot",raw:""}
+        | .hints += {open_decisions:$open,pending_decision:any($open[]; .verb == "needs-decision"),
+                     blocked_event:any($open[]; .verb == "blocked")}
+      else . end | del(.current_state.run_checkout))
   ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
   [ -n "$current_file" ] || return 0
+  [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
   no_activities=$(bounded_parent_activities_json "" false) || return 1
   jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --slurpfile tasks "$tasks_file" \
     --argjson no_activities "$no_activities" \
@@ -2330,8 +2362,8 @@ REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
   || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
 
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
-  snapshot_revalidate_generations "$TASKS_JSON_FILE" \
-    || { echo "fm-fleet-snapshot: task generation validation failed" >&2; exit 1; }
+  snapshot_revalidate_task_observations "$TASKS_JSON_FILE" \
+    || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
   secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0
@@ -2341,8 +2373,8 @@ scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
 secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
   || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
-snapshot_revalidate_generations "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: task generation validation failed" >&2; exit 1; }
+snapshot_revalidate_task_observations "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
+  || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
 main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$SECONDMATE_CURRENT_JSON_FILE" \
   > "$MAIN_INVENTORY_JSON_FILE" || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 secondmate_landed_from_current_json "$SECONDMATE_CURRENT_JSON_FILE" "$SECONDMATE_LANDED_JSON_FILE" \

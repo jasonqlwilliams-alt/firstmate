@@ -168,6 +168,9 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
         printf '  active_steps[1]{step,active_for,last_activity,agent_pid,round}:\n    review,1m,8s,44121,fixing\n'
       fi ;;
     'daemon status')
+      if [ -n "${FM_TEST_DAEMON_NEXT_HEAD:-}" ]; then
+        git update-ref HEAD "$FM_TEST_DAEMON_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
+      fi
       if [ "${FM_TEST_DAEMON_DOWN:-0}" = 1 ]; then
         printf 'daemon is not running\n' >&2
         exit 1
@@ -1030,6 +1033,10 @@ cat > "$late_probe_bin/${real_hash##*/}" <<'SH'
 if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -f "$FM_TEST_MATE_LATE_META" ]; then
   mv "$FM_TEST_MATE_LATE_META" "$FM_HOME/state/${FM_TEST_LATE_TASK_ID:-local-mate}.meta" || exit 1
 fi
+if [ "${*: -1}" = "$FM_HOME/state/watch.check.sh" ] && [ -n "${FM_TEST_CHECK_NEXT_HEAD:-}" ] \
+  && [ "$(git -C "$FM_TEST_CHECK_WORKTREE" rev-parse HEAD)" = "$FM_TEST_ACTIVE_RUN_HEAD" ]; then
+  git -C "$FM_TEST_CHECK_WORKTREE" update-ref HEAD "$FM_TEST_CHECK_NEXT_HEAD" "$FM_TEST_ACTIVE_RUN_HEAD" || exit 1
+fi
 exec "$FM_TEST_REAL_HASH" "$@"
 SH
 chmod +x "$late_probe_bin/${real_hash##*/}"
@@ -1544,7 +1551,6 @@ for projection in fleet writer; do
   fi
 done
 mv "$TMP_ROOT/before-worker-relaunch.meta" "$rendered_home/state/ledger-task.meta"
-mv "$TMP_ROOT/before-worker-check-backlog" "$rendered_home/data/backlog.md"
 
 cancelled_worktree="$rendered_home/projects/cancelled"
 mkdir -p "$cancelled_worktree"
@@ -1572,6 +1578,32 @@ FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
 jq -e '.valid and .invalidity == {kind:null,ids:[]}
   and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost passed checks for the matched head and PR"
+
+git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m next
+next_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
+printf '%s\n' "$socket_event" 'needs-decision [key=api]: choose an API shape' >> "$rendered_home/state/ledger-task.status"
+for phase in daemon-probe registered-check; do
+  git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
+  daemon_next_head= check_next_head=
+  if [ "$phase" = daemon-probe ]; then
+    daemon_next_head=$next_head
+  else
+    check_next_head=$next_head
+  fi
+  PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
+    FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_STATUS=completed \
+    FM_TEST_RUN_OUTCOME=checks-passed FM_TEST_DAEMON_NEXT_HEAD="$daemon_next_head" \
+    FM_TEST_CHECK_WORKTREE="$cancelled_worktree" FM_TEST_CHECK_NEXT_HEAD="$check_next_head" \
+    run_rendered_fixture "$WRITER" || fail "the writer did not publish after HEAD moved during $phase"
+  [ "$(git -C "$cancelled_worktree" rev-parse HEAD)" = "$next_head" ] \
+    || fail "the worker HEAD did not move during $phase"
+  jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+    and .active_children == [] and [.decisions_open[].key] == ["pipeline","api"]
+    and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .source == "none"
+      and .endpoint.exists == true)' "$rendered_home/state/home-summary.json" >/dev/null \
+    || fail "the writer kept stale green checks or lost endpoint or decisions after HEAD moved during $phase"
+done
+mv "$TMP_ROOT/before-worker-check-backlog" "$rendered_home/data/backlog.md"
 mv "$TMP_ROOT/before-cancelled-pr.status" "$rendered_home/state/ledger-task.status"
 "$ROOT/bin/fm-busy-event.sh" retire "$rendered_home/state" ledger-task --gen "$tmux_busy_gen"
 
