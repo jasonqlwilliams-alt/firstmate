@@ -162,9 +162,14 @@ status_requires_current_launch_evidence() {  # <backend> <spawn-gen>
   esac
 }
 
-status_reports_daemon_socket_down() {  # <line>
+status_reports_daemon_socket_down() {  # <line> [daemon-status]
   local line
   line=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  if [ "${2:-}" = daemon-status ]; then
+    case "$line" in
+      'connection refused'|'socket is missing'|'daemon is not running'|'daemon not running') return 0 ;;
+    esac
+  fi
   case "$line" in
     *daemon*|*no-mistakes*) ;;
     *) return 1 ;;
@@ -175,7 +180,7 @@ status_reports_daemon_socket_down() {  # <line>
   return 1
 }
 
-status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [include-unqualified]
+status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [include-unqualified|qualified-only]
   local fields=${1#*$'\t'} note lowered
   [ "${fields%%$'\t'*}" = blocked ] || return 1
   note=${fields#*$'\t'}
@@ -186,12 +191,10 @@ status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [include-unqual
       lowered=${lowered#'no-mistakes daemon:'}
       lowered=${lowered#"${lowered%%[![:space:]]*}"} ;;
     *)
-      if [ "${2:-}" != include-unqualified ]; then
-        case "${1%%$'\t'*}:$lowered" in
-          'pipeline:daemon is not running'|'pipeline:daemon not running') ;;
-          *) return 1 ;;
-        esac
-      fi ;;
+      case "${2:-}:${1%%$'\t'*}:$lowered" in
+        include-unqualified:*|':pipeline:daemon is not running'|':pipeline:daemon not running') ;;
+        *) return 1 ;;
+      esac ;;
   esac
   case "$lowered" in
     'daemon is not running'|'daemon not running'|'connection refused'*|'connections refused'*|'socket connection refused'*|\

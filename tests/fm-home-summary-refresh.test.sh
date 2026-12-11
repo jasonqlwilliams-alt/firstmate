@@ -63,6 +63,9 @@ case "${1:-}" in
     } | fm_fake_tmux_window_ids "$@" ;;
   list-panes)
     if [ "${3:-}" = @2 ]; then printf '%%8\n'; exit 0; fi
+    if [ -n "${FM_TEST_MATE_PRESENCE_LOG:-}" ] && [ "${3:-}" = @1 ]; then
+      printf 'probe\n' >> "$FM_TEST_MATE_PRESENCE_LOG"
+    fi
     if [ -n "${FM_TEST_MATE_PANE_ERROR:-}" ]; then
       printf '%s\n' "$FM_TEST_MATE_PANE_ERROR" >&2
       exit 1
@@ -476,7 +479,10 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
   || fail "child refresh could not publish with the exact registered home"
 jq '.decisions_open += [{id:"prior-child",key:"release",verb:"needs-decision",summary:"Choose a release",source:"status"}]
-  | .counts.decisions_open += 1' "$LOCAL_MATE/state/home-summary.json" > "$TMP_ROOT/valid-inventory-ledger.json"
+  | .counts.decisions_open += 1
+  | .holds += [{id:"prior-child",title:"Prior child",blocked_by:null,blocked_by_ids:[],
+                reason:"Parked at review gate",source:"child-state"}]
+  | .counts.holds += 1' "$LOCAL_MATE/state/home-summary.json" > "$TMP_ROOT/valid-inventory-ledger.json"
 cp "$TMP_ROOT/valid-inventory-ledger.json" "$LOCAL_MATE/state/home-summary.json"
 local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
@@ -485,7 +491,8 @@ local_parent_snapshot | jq -e '
       and .provenance.summary_source == "local-ledger" and .reconcile_inventory == null
       and [.decisions_open[] | [.id,.source]] == [["mate-hold","backlog"]]
       and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:1})
-      and any(.holds[]; .id == "mate-hold" and .source == "backlog")
+      and [.holds[] | [.id,.source]] == [["mate-hold","backlog"]]
+      and .counts.holds == null and any(.omitted[]; . == {surface:"holds",count:1})
       and any(.queued[]; .id == "mate-queued") and .counts.queued == 2)
   ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
 
@@ -511,6 +518,7 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_M
   and any(.omitted[]; .surface == "secondmate local-mate endpoints inventory unavailable")
   and any(.omitted[]; .surface == "secondmate local-mate decisions_open inventory incomplete"
     and .reveal == "inspect the publishing home decision history and ledger bounds")
+  and any(.omitted[]; .surface == "secondmate local-mate holds inventory incomplete")
   and all(.omitted[]; .surface != "secondmate local-mate active children omitted by snapshot bound: 2")
 ' >/dev/null || fail "Bearings treated withheld inventory as a snapshot cap"
 
@@ -779,6 +787,8 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
       and .counts.active_children == null and .counts.endpoints == null
       and [.decisions_open[] | [.id,.source]] == [["mate-hold","backlog"]]
       and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:1})
+      and [.holds[] | [.id,.source]] == [["mate-hold","backlog"]]
+      and .counts.holds == null and any(.omitted[]; . == {surface:"holds",count:1})
       and .provenance.selected == "structured-home" and .provenance.summary_source == "local-ledger"
       and .freshness.status == "stale" and .freshness.age_seconds != null)
     and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
@@ -1169,9 +1179,11 @@ cd() {
 SH
 TMPDIR="$validator_tmp" BASH_ENV="$TMP_ROOT/stall-registry.bash" \
   FM_TEST_REGISTRY_STALL_MARKER="$TMP_ROOT/registry-stalled" FM_SNAPSHOT_CREW_STATE_TIMEOUT=3 \
+  FM_TEST_MATE_PRESENCE_LOG="$TMP_ROOT/stalled-registry-presence" \
   local_parent_snapshot > "$TMP_ROOT/stalled-registry-snapshot.json" \
   || fail "the snapshot failed when resolving a registered home stalled"
 [ -f "$TMP_ROOT/registry-stalled" ] || fail "the snapshot did not reach the stalled registry resolver"
+[ "$(cat "$TMP_ROOT/stalled-registry-presence")" = probe ] || fail "Fleet repeated the tmux presence check before reading the registry"
 jq -e 'any(.tasks[]; .id == "local-mate" and .endpoint.exists == true and .endpoint.agent_alive == "unknown"
   and .current_state.state == "unknown" and .current_state.source == "none"
   and .current_state.detail == "no current-state source available (endpoint present, agent unverified)")' \

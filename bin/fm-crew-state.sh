@@ -399,12 +399,12 @@ log_claims_pipeline_unreachable() {  # <line>
   return 1
 }
 
-log_reports_no_mistakes_socket_blocker() {  # <blocked-status-line>
+log_reports_no_mistakes_socket_blocker() {  # <blocked-status-line> [qualified-only]
   local key note
   key=$(_fm_decision_key "$1") || return 1
   note=$(status_line_note "$1")
   _fm_decision_key_transition_allowed "$key" "$note" || return 1
-  status_daemon_socket_blocker_note "$key"$'\tblocked\t'"$note" >/dev/null
+  status_daemon_socket_blocker_note "$key"$'\tblocked\t'"$note" "${2:-}" >/dev/null
 }
 
 # Rows of the `active_steps[N]{...}:` table in the captured run output
@@ -539,10 +539,7 @@ nm_observe_socket_blocker() {
       0) exit 0 ;;
       124) exit 1 ;;
     esac
-    case "$diagnostic" in
-      [Dd]aemon\ not\ running|[Dd]aemon\ is\ not\ running) ;;
-      *) status_reports_daemon_socket_down "$diagnostic" || exit 1 ;;
-    esac
+    status_reports_daemon_socket_down "$diagnostic" daemon-status || exit 1
     printf "%s" "$blocker"
   ' fm-socket-blocker "$SCRIPT_DIR" "$LOG" "$WT"
 }
@@ -836,7 +833,7 @@ if [ "$HAVE_RUN" = 1 ]; then
   case "$LOG_VERB" in
     needs-decision|blocked)
       if [ "$STATE_PURPOSE" = action ] && [ "$LOG_VERB" = blocked ] \
-        && status_reports_daemon_socket_down "$LOG_LINE"; then
+        && { status_reports_daemon_socket_down "$LOG_LINE" || log_reports_no_mistakes_socket_blocker "$LOG_LINE" qualified-only; }; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
       if [ "$RUN_STATE" != parked ]; then

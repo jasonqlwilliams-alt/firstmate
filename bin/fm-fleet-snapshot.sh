@@ -684,16 +684,12 @@ prefetch_task_observations() {  # <meta> <id>
         endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
           env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
             . "$1/fm-backend.sh"
-            if [ "$2" = herdr ]; then
-              fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7"
-              exit
-            fi
-            presence_rc=0
-            fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
-            printf "%s\n" "$presence_rc"
-            case "$2:$presence_rc" in
-              tmux:1) printf "missing\n" ;;
-              tmux:*) fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7" ;;
+            case "$2" in
+              tmux|herdr) fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7" ;;
+              *)
+                presence_rc=0
+                fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
+                printf "%s\n" "$presence_rc" ;;
             esac
           ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" "$id" \
             "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
@@ -1930,7 +1926,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
   def retain_durable_inventory($backlog_readable):
     decision_history_unavailable as $decisions_unavailable
     | (inventory_gap("decisions_open") + (.decisions_open | length)) as $decisions_total
-    | (inventory_gap("holds") + ([.holds[] | select(.source == "backlog")] | length)) as $holds_total
+    | (inventory_gap("holds") + (.holds | length)) as $holds_total
     | (inventory_gap("queued") + (.queued | length)) as $queued_total
     | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
                           or .kind == "orphan_in_flight" then . else null end)

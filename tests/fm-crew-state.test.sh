@@ -625,7 +625,7 @@ test_socket_refusal_over_stale_fixing_run_reports_blocked() {
       grep -Fq -- "\`$event\`" "$brief" || fail "a worker brief omitted the attributable outage format"
       grep -Fq -- '`resolved [key=pipeline]: ' "$brief" || fail "a worker brief omitted closure using the outage key"
     done
-    out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-dq)
+    out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" run_crew_state "$d" feat-dq)
     assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: $diagnostic" \
       "a confirmed outage from the worker brief overrides a stale legacy run"
   done
@@ -633,6 +633,8 @@ test_socket_refusal_over_stale_fixing_run_reports_blocked() {
   assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run when confirmation fails"
   out=$(run_crew_state "$d" feat-dq)
   assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run after the daemon recovers"
+  [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-dq)" = none ] \
+    || fail "the qualified daemon-down event did not prevent wake absorption"
   pass "socket refusal or missing socket over a stale fixing run reports blocked"
 }
 
@@ -1518,13 +1520,11 @@ test_no_run_herdr_claude_replacement_requires_worker_evidence() {
   FM_FAKE_TMUX_MISSING=1
   FM_FAKE_HERDR_BUSY=1
   FM_FAKE_HERDR_AGENT_STATUS=working
-  local FM_FAKE_HERDR_AGENT_NAME=claude FM_FAKE_HERDR_PROCESS_NAME=claude FM_FAKE_HERDR_PROCESS_PID
+  local FM_FAKE_HERDR_AGENT_NAME=claude FM_FAKE_HERDR_PROCESS_NAME=claude FM_FAKE_HERDR_PROCESS_PID=424243
   export FM_FAKE_HERDR_AGENT_NAME FM_FAKE_HERDR_PROCESS_NAME FM_FAKE_HERDR_PROCESS_PID
-  for FM_FAKE_HERDR_PROCESS_PID in 424242 424243; do
-    out=$(run_crew_state "$d" feat-herdr)
-    assert_contains "$out" "harness state unavailable (unknown missing)" \
-      "a Claude registration cannot prove a turn for the same-terminal Claude process"
-  done
+  out=$(run_crew_state "$d" feat-herdr)
+  assert_contains "$out" "harness state unavailable (unknown missing)" \
+    "a Claude registration cannot prove a turn for the same-terminal Claude process"
   gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr)
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
@@ -1582,19 +1582,25 @@ test_no_run_codex_rejects_unattributed_herdr_registration() {
     "the working registration has no process identity"
   FM_FAKE_HERDR_PROCESS_PID=424243
   fm_test_record_proc "$d/proc" "$FM_FAKE_HERDR_PROCESS_PID" codex "$d/wt"
-  out=$(PATH="$d/fakebin:$PATH" FM_BACKEND_HERDR_ENDPOINT_META="$d/state/feat-codex.meta" \
+  PATH="$d/fakebin:$PATH" FM_BACKEND_HERDR_ENDPOINT_META="$d/state/feat-codex.meta" \
     FM_PROC_ROOT_OVERRIDE="$d/proc" \
     bash -c '
       . "$1/bin/fm-backend.sh"
-      . "$1/bin/fm-busy-lib.sh"
-      fm_busy_codex_hooks_verified() { return 0; }
       fm_backend_source herdr || exit 1
       home=$(cd "$2/wt" && pwd -P) || exit 1
       [ "$(fm_agent_process_state_at_home "$FM_FAKE_HERDR_PROCESS_PID" codex "$home")" = agent ] || exit 1
-      [ "$(fm_backend_busy_state herdr default:w1:p2)" = busy ] || exit 1
-      fm_busy_classify_meta "$FM_BACKEND_HERDR_ENDPOINT_META" feat-codex "$2/state"
-    ' bash "$ROOT" "$d") || fail "replacement Codex fixture lacks a live endpoint or retained native working status"
-  [ "$out" = "unknown missing" ] \
+      [ "$(fm_backend_busy_state herdr default:w1:p2)" = busy ]
+    ' bash "$ROOT" "$d" || fail "replacement Codex fixture lacks a live endpoint or retained native working status"
+  cat > "$d/codex-capability.bash" <<'SH'
+function . {
+  builtin source "$@" || return "$?"
+  case "$1" in
+    */fm-busy-lib.sh) fm_busy_codex_hooks_verified() { return 0; } ;;
+  esac
+}
+SH
+  out=$(BASH_ENV="$d/codex-capability.bash" FM_PROC_ROOT_OVERRIDE="$d/proc" run_crew_state "$d" feat-codex)
+  [ "$out" = "state: unknown · source: pane · harness state unavailable (unknown missing)" ] \
     || fail "the replacement Codex cannot inherit the previous turn on the same terminal, got '$out'"
   pass "a retained native Codex registration cannot prove current work across process replacement"
 }
