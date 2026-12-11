@@ -877,7 +877,8 @@ task_json_one() {  # <captured-meta>
   # never clear another concern's keyed decision. A parked/blocked state, or a
   # non-authoritative status-log/none read on a still-live task, keeps the fold's
   # open decision surfacing.
-  if [ "$kind" != secondmate ] && [ "$backend:$current_source" = herdr:run-step ]; then
+  if [ "$kind" != secondmate ] && [ -z "$remote_host" ] \
+    && { [ "$backend" = herdr ] || ! status_requires_current_launch_evidence "$backend" "$spawn_gen"; }; then
     open_decisions_tsv=$(status_open_decisions "$status_log" with-outage-history)
     outage_history=${open_decisions_tsv%%$'\n'*}
     open_decisions_tsv=${open_decisions_tsv#"$outage_history"}
@@ -886,10 +887,10 @@ task_json_one() {  # <captured-meta>
     open_decisions_tsv=$(status_open_decisions "$status_log")
   fi
   if [ "$kind" != secondmate ]; then
-    if [ "$current_source:$daemon_reachable" = run-step:true ]; then
+    if [ "$daemon_reachable" = true ]; then
       open_decisions_tsv=$(
         while IFS= read -r decision; do
-          status_no_mistakes_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
+          status_daemon_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
         done <<< "$open_decisions_tsv"
       )
     elif [ "$outage_history" = no ] && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \

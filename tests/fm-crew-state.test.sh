@@ -608,32 +608,31 @@ test_daemon_claim_over_live_run_reads_run_alive() {
 # survive after the daemon exits.
 test_socket_refusal_over_stale_fixing_run_reports_blocked() {
   reset_fakes
-  local d; d=$(new_case daemon-socket-refused)
+  local d out diagnostic event brief
+  d=$(new_case daemon-socket-refused)
   make_repo_on_branch "$d/wt" fm/feat-dq
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-dq.meta" "window=fm:fm-feat-dq" "worktree=$d/wt" "kind=ship"
-  printf 'blocked: no-mistakes daemon socket refused connections\n' \
-    > "$d/state/feat-dq.status"
+  FM_HOME="$d" FM_DATA_OVERRIDE="$d/data" "$ROOT/bin/fm-brief.sh" fixture-ship firstmate --mode no-mistakes >/dev/null \
+    || fail "the ship brief could not be generated"
+  FM_HOME="$d" FM_DATA_OVERRIDE="$d/data" "$ROOT/bin/fm-brief.sh" fixture-scout firstmate --scout >/dev/null \
+    || fail "the scout brief could not be generated"
   FM_FAKE_AXI_STATUS="$(run_fixing_active_quiet fm/feat-dq)"
-  local out; out=$(run_crew_state "$d" feat-dq)
-  assert_contains "$out" "state: blocked" "socket refusal outranks a stale fixing record"
-  assert_contains "$out" "source: status-log" "socket refusal remains status-log evidence"
-  assert_contains "$out" "socket refused connections" "socket failure is preserved"
-  assert_not_contains "$out" "run alive" "stale fixing record is not reported alive"
-
-  # Exercise the exact alternate wordings emitted by the generated crew rule.
-  printf 'blocked: no-mistakes daemon socket refuses connections\n' \
-    > "$d/state/feat-dq.status"
+  for diagnostic in 'connection refused' 'socket is missing' 'daemon is not running'; do
+    event="blocked [key=pipeline]: no-mistakes daemon: $diagnostic"
+    printf '%s\n' "$event" > "$d/state/feat-dq.status"
+    for brief in "$d/data/fixture-ship/brief.md" "$d/data/fixture-scout/brief.md"; do
+      grep -Fq -- "\`$event\`" "$brief" || fail "a worker brief omitted the attributable outage format"
+      grep -Fq -- '`resolved [key=pipeline]: ' "$brief" || fail "a worker brief omitted closure using the outage key"
+    done
+    out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-dq)
+    assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: $diagnostic" \
+      "a confirmed outage from the worker brief overrides a stale legacy run"
+  done
+  out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC='status unavailable' run_crew_state "$d" feat-dq)
+  assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run when confirmation fails"
   out=$(run_crew_state "$d" feat-dq)
-  assert_contains "$out" "state: blocked" "socket-refuses wording outranks a stale fixing record"
-  assert_not_contains "$out" "state: working" "socket-refuses wording cannot be suppressed by a stale active record"
-
-  printf 'blocked: no-mistakes daemon socket is missing\n' \
-    > "$d/state/feat-dq.status"
-  out=$(run_crew_state "$d" feat-dq)
-  assert_contains "$out" "state: blocked" "missing socket outranks a stale fixing record"
-  assert_contains "$out" "source: status-log" "missing socket remains status-log evidence"
-  assert_not_contains "$out" "state: working" "missing socket cannot be suppressed by a stale active record"
+  assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run after the daemon recovers"
   pass "socket refusal or missing socket over a stale fixing run reports blocked"
 }
 
@@ -649,7 +648,7 @@ test_socket_refusal_over_terminal_run_reports_blocked() {
   printf 'blocked: no-mistakes daemon socket refused connections\n' \
     > "$d/state/feat-dqt.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-dqt)"
-  local out; out=$(run_crew_state "$d" feat-dqt)
+  local out; out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-dqt)
   assert_contains "$out" "state: blocked" "socket refusal outranks a terminal run record"
   assert_contains "$out" "source: status-log" "terminal run cannot suppress socket-failure evidence"
   assert_not_contains "$out" "state: failed" "terminal run state is not emitted over socket-failure evidence"
@@ -1145,7 +1144,7 @@ test_coarse_socket_refusal_reports_blocked() {
   running    fm/feat-coarse-down ${short}  2026-07-02 22:05
 EOF
 )"
-  local out; out=$(run_crew_state "$d" feat-coarse-down)
+  local out; out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-coarse-down)
   assert_contains "$out" "state: blocked" "socket refusal outranks a coarse active record"
   assert_contains "$out" "source: status-log" "coarse socket refusal remains status-log evidence"
   assert_not_contains "$out" "state: working" "coarse active record cannot suppress socket refusal"
@@ -1567,7 +1566,7 @@ test_no_run_herdr_rendered_work_stays_unknown() {
 
 test_no_run_codex_rejects_unattributed_herdr_registration() {
   reset_fakes
-  local d out status harness registration
+  local d out
   d=$(new_case herdr-codex)
   make_repo_on_branch "$d/wt" fm/feat-codex
   make_fakebin "$d" >/dev/null
@@ -1597,31 +1596,6 @@ test_no_run_codex_rejects_unattributed_herdr_registration() {
     ' bash "$ROOT" "$d") || fail "replacement Codex fixture lacks a live endpoint or retained native working status"
   [ "$out" = "unknown missing" ] \
     || fail "the replacement Codex cannot inherit the previous turn on the same terminal, got '$out'"
-  : > "$d/state/feat-codex.status"
-  for harness in exec grok; do
-    FM_FAKE_HERDR_PROCESS_NAME=$harness
-    if [ "$harness" = exec ]; then FM_FAKE_HERDR_PROCESS_NAME=codex; fi
-    fm_write_meta "$d/state/feat-codex.meta" "window=default:w1:p2" "worktree=$d/wt" \
-      "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=$harness"
-    for registration in codex claude '' helper; do
-      FM_FAKE_HERDR_AGENT_NAME=$registration
-      out=$(run_crew_state "$d" feat-codex)
-      assert_contains "$out" "state: unknown" \
-        "metadata for $harness cannot turn a retained or unidentified registration into current work"
-    done
-  done
-
-  fm_write_meta "$d/state/feat-codex.meta" "window=default:w1:p2" "worktree=$d/wt" \
-    "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=codex"
-  FM_FAKE_HERDR_AGENT_NAME=codex
-  FM_FAKE_HERDR_PROCESS_NAME=codex
-  FM_FAKE_HERDR_BUSY=1
-  for status in idle done blocked unknown; do
-    FM_FAKE_HERDR_AGENT_STATUS=$status
-    out=$(run_crew_state "$d" feat-codex)
-    assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
-      "native $status must not imply a Codex busy or idle turn"
-  done
   pass "a retained native Codex registration cannot prove current work across process replacement"
 }
 

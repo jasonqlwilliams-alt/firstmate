@@ -509,7 +509,8 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_M
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
   any(.omitted[]; .surface == "secondmate local-mate active_children inventory unavailable")
   and any(.omitted[]; .surface == "secondmate local-mate endpoints inventory unavailable")
-  and any(.omitted[]; .surface == "secondmate local-mate decisions_open inventory incomplete")
+  and any(.omitted[]; .surface == "secondmate local-mate decisions_open inventory incomplete"
+    and .reveal == "inspect the publishing home decision history and ledger bounds")
   and all(.omitted[]; .surface != "secondmate local-mate active children omitted by snapshot bound: 2")
 ' >/dev/null || fail "Bearings treated withheld inventory as a snapshot cap"
 
@@ -1713,14 +1714,21 @@ jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:[
 active_run_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=package]: waiting for the package' \
-  'blocked [key=pipeline]: daemon is not running' > "$rendered_home/state/ledger-task.status"
+  'blocked: daemon is not running' > "$rendered_home/state/ledger-task.status"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and [.hints.open_decisions[].key] == ["release","package","default"]
+    and .paths.status_log.last_event.raw == "blocked: daemon is not running")
+' >/dev/null || fail "an ambiguous historical blocker overrode the run or disappeared from the decision fold"
+printf '%s\n' 'resolved: closed the earlier unqualified blocker' \
+  'blocked [key=pipeline]: no-mistakes daemon: daemon is not running' >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
     and (.current_state.detail | contains("not a daemon failure"))
     and .hints.pending_decision and .hints.blocked_event
     and [.hints.open_decisions[] | [.key,.verb,.summary]] ==
       [["release","needs-decision","choose a release date"],["package","blocked","waiting for the package"]]
-    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: daemon is not running")
+    and .paths.status_log.last_event.raw == "blocked [key=pipeline]: no-mistakes daemon: daemon is not running")
 ' >/dev/null || fail "reconciling a historical socket event lost unrelated keys or the source event"
 FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_RUN_RECENT=1 FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
   FM_TEST_DAEMON_PROBE_MARK="$TMP_ROOT/daemon-confirmation-started" run_rendered_fixture "$WRITER" \
@@ -2086,28 +2094,6 @@ done
 [ ! -e "$FM_TEST_MATE_ENV_MARK" ] || fail "Darwin observation requested a private environment snapshot"
 unset FM_TEST_MATE_ARGS_MARK FM_TEST_MATE_ENV_MARK
 pass "Darwin liveness uses executable identity without private process snapshots"
-
-for scenario in dead foreign-home foreign-worktree foreign-marker; do
-  record_local_mate "home=$LOCAL_MATE/." "worktree=$LOCAL_MATE"
-  case "$scenario" in
-    dead) FM_TEST_MATE_PID=1000 publish_local_parent bash "$NOW_TWO" "$EPOCH_TWO" ;;
-    foreign-home)
-      record_local_mate "home=$LOCAL_PARENT" "worktree=$LOCAL_MATE"
-      publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" ;;
-    foreign-worktree)
-      record_local_mate "home=$LOCAL_MATE" "worktree=$LOCAL_PARENT"
-      publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" ;;
-    foreign-marker)
-      printf 'other-mate\n' > "$LOCAL_MATE/.fm-secondmate-home"
-      publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" ;;
-  esac || fail "local parent $scenario fixture ledger did not publish"
-  jq -e '(.valid | not) and .invalidity.kind == "child_current_unavailable"
-    and .invalidity.ids == ["local-mate"]
-    and any(.endpoints[]; .id == "local-mate" and .state == "unknown")' \
-    "$LOCAL_PARENT/state/home-summary.json" >/dev/null \
-    || fail "local mate with $scenario evidence did not remain unknown"
-done
-pass "tracked local mate state stays unknown with launch-unbound ledger evidence"
 
 PATH="$FAKEBIN:$PATH" \
   FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" \

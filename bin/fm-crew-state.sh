@@ -404,7 +404,7 @@ log_reports_no_mistakes_socket_blocker() {  # <blocked-status-line>
   key=$(_fm_decision_key "$1") || return 1
   note=$(status_line_note "$1")
   _fm_decision_key_transition_allowed "$key" "$note" || return 1
-  status_no_mistakes_socket_blocker_note "$key"$'\tblocked\t'"$note" >/dev/null
+  status_daemon_socket_blocker_note "$key"$'\tblocked\t'"$note" >/dev/null
 }
 
 # Rows of the `active_steps[N]{...}:` table in the captured run output
@@ -517,6 +517,7 @@ nm_daemon_probe_down() {
 
 nm_observe_socket_blocker() {
   local probe_budget=$NM_TIMEOUT remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
+  [ -s "$LOG" ] || return 1
   if [ -n "$deadline" ]; then
     remaining=$((deadline - $(date +%s) - 2))
     [ "$remaining" -gt 0 ] || return 1
@@ -528,7 +529,7 @@ nm_observe_socket_blocker() {
     decisions=$(status_open_decisions "$2") || exit 1
     blocker=
     while IFS= read -r decision; do
-      if note=$(status_no_mistakes_socket_blocker_note "$decision"); then
+      if note=$(status_daemon_socket_blocker_note "$decision"); then
         blocker=$note
       fi
     done <<< "$decisions"
@@ -800,9 +801,14 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
+  DAEMON_OBSERVATION=
+  if [ "$STATE_PURPOSE" != action ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
+    [ -z "$SOCKET_BLOCKER" ] || emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
+    DAEMON_OBSERVATION=daemon-reachable
+  fi
   if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
-      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
+      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
     fi
     [ -n "$CI_STEP_STATUS" ] || CI_STEP_STATUS=$(nm_effective_ci_step_status)
     if [ "$RUN_STATUS" = fixing ]; then
@@ -813,7 +819,7 @@ if [ "$HAVE_RUN" = 1 ]; then
       CI_LOG_STATE=not-ready
     fi
     if [ "$CI_LOG_STATE" != not-ready ]; then
-      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
+      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
     fi
   fi
 
@@ -827,25 +833,19 @@ if [ "$HAVE_RUN" = 1 ]; then
   # call are contradicted only when the run reports recent
   # activity; the answer is then to steer the crew to reattach without touching
   # the shared daemon.
-  DAEMON_OBSERVATION=
-  if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
-    [ -z "$SOCKET_BLOCKER" ] || emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
-    DAEMON_OBSERVATION=daemon-reachable
-  fi
   case "$LOG_VERB" in
     needs-decision|blocked)
-      if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$LOG_VERB" = blocked ] \
-        && status_reports_daemon_socket_down "$LOG_LINE" \
-        && { [ "$STATE_PURPOSE" = action ] || log_reports_no_mistakes_socket_blocker "$LOG_LINE"; }; then
+      if [ "$STATE_PURPOSE" = action ] && [ "$LOG_VERB" = blocked ] \
+        && status_reports_daemon_socket_down "$LOG_LINE"; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
       if [ "$RUN_STATE" != parked ]; then
         if [ "$RUN_STATE" = working ]; then
           if [ "$LOG_VERB" = blocked ] \
-            && { if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ]; then
-                   [ "$DAEMON_OBSERVATION" = daemon-reachable ] && log_reports_no_mistakes_socket_blocker "$LOG_LINE"
+            && { if [ "$STATE_PURPOSE" != action ] && log_reports_no_mistakes_socket_blocker "$LOG_LINE"; then
+                   [ "$DAEMON_OBSERVATION" = daemon-reachable ]
                  else
-                   log_claims_pipeline_unreachable "$LOG_LINE"
+                   [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && log_claims_pipeline_unreachable "$LOG_LINE"
                  fi; } \
             && { [ "$RUN_STATUS" = running ] || [ "$RUN_STATUS" = fixing ]; } \
             && nm_run_activity_is_recent; then

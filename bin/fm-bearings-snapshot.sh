@@ -701,7 +701,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | $m.omitted[]? as $gap
          | select($gap.count != null and ($gap.surface == "decisions_open" or $gap.surface == "holds" or $gap.surface == "queued"))
          | {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory incomplete"),
-            reveal:(if $gap.surface == "decisions_open" then "raise FM_SNAPSHOT_SECONDMATE_DECISIONS at the publishing home"
+            reveal:(if $gap.surface == "decisions_open" then "inspect the publishing home decision history and ledger bounds"
                     else "inspect the publishing home backlog and ledger bounds" end)}),
         (if $all_secondmates == 0 and ($secondmates_all | length) > $secondmates_n then {surface:("secondmates showing \($secondmates_n) of \($secondmates_all | length)"), reveal:"--all-secondmates"} else empty end),
         (if (($snap.secondmate_current.truncated // 0) > 0) then {surface:("registered secondmates omitted by snapshot bound: \($snap.secondmate_current.truncated)"), reveal:"raise FM_SNAPSHOT_SECONDMATES"} else empty end),

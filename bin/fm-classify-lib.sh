@@ -175,18 +175,23 @@ status_reports_daemon_socket_down() {  # <line>
   return 1
 }
 
-status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
+status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [include-unqualified]
   local fields=${1#*$'\t'} note lowered
   [ "${fields%%$'\t'*}" = blocked ] || return 1
   note=${fields#*$'\t'}
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
-    'daemon is not running'|'daemon not running') [ "${1%%$'\t'*}" = pipeline ] || return 1 ;;
     'no-mistakes daemon '*) lowered=${lowered#'no-mistakes daemon '} ;;
     'no-mistakes daemon:'*)
       lowered=${lowered#'no-mistakes daemon:'}
       lowered=${lowered#"${lowered%%[![:space:]]*}"} ;;
-    *) return 1 ;;
+    *)
+      if [ "${2:-}" != include-unqualified ]; then
+        case "${1%%$'\t'*}:$lowered" in
+          'pipeline:daemon is not running'|'pipeline:daemon not running') ;;
+          *) return 1 ;;
+        esac
+      fi ;;
   esac
   case "$lowered" in
     'daemon is not running'|'daemon not running'|'connection refused'*|'connections refused'*|'socket connection refused'*|\
@@ -588,7 +593,7 @@ status_open_decisions() {  # <status-file> [with-outage-history]
       open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held")
       if [ "$mode:$outage_history" = with-outage-history:no ]; then
         opening=${open%$'\n'}
-        if status_no_mistakes_socket_blocker_note "${opening##*$'\n'}" >/dev/null; then
+        if status_daemon_socket_blocker_note "${opening##*$'\n'}" include-unqualified >/dev/null; then
           outage_history=yes
         fi
       fi
