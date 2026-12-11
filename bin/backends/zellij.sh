@@ -445,8 +445,8 @@ fm_backend_zellij_report_session_state() {  # <session>
 }
 
 fm_backend_zellij_report_endpoint_state() {  # <target> <expected-label>
-  local target=$1 expected_label=$2 session_state status=0
-  if ! fm_backend_zellij_parse_target "$target"; then
+  local target=$1 expected_label=$2 session_state tab current_tab status=0 pane_status=0
+  if [ -z "$expected_label" ] || ! fm_backend_zellij_parse_target "$target"; then
     printf 'unreadable'
     return 0
   fi
@@ -455,7 +455,18 @@ fm_backend_zellij_report_endpoint_state() {  # <target> <expected-label>
     printf '%s' "$session_state"
     return 0
   fi
-  fm_backend_zellij_endpoint_label_match "$target" "$expected_label" >/dev/null || status=$?
+  tab=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || status=$?
+  if [ "$status" -eq 0 ]; then
+    fm_backend_zellij_tab_label_match "$FM_BACKEND_ZELLIJ_SESSION" "$tab" "$expected_label" >/dev/null || status=$?
+    if [ "$status" -ne 1 ]; then
+      current_tab=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || pane_status=$?
+      case "$pane_status" in
+        0) [ "$current_tab" = "$tab" ] || status=2 ;;
+        1) status=1 ;;
+        *) status=2 ;;
+      esac
+    fi
+  fi
   case "$status" in
     0) printf 'present' ;;
     1) printf 'missing' ;;

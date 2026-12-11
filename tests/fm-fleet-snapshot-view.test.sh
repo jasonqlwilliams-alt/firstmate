@@ -1150,8 +1150,8 @@ SH
   printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and (.tasks[0].current_state.detail | startswith("checks green:"))' >/dev/null \
     || fail "fixture must prove terminal green from its own run: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "authoritative green run awaiting merge must not disagree: $out"
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+    || fail "a historical green run with matching registration must remain terminal: $out"
   cat > "$home/run.txt" <<RUN
 run:
   id: "01M3GR70EX70VVN3BP9CGPK1QC"
@@ -1179,8 +1179,8 @@ RUN
   printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and (.tasks[0].current_state.detail | startswith("checks green:")) and (.tasks[0].current_state.detail | endswith("run PR: https://github.com/kunchenguid/firstmate/pull/9")) and .tasks[0].pr.source == "meta" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9" and .backlog.records[0].hold_kind == null' >/dev/null \
     || fail "native-shaped current CI run must be attributed to the task: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "native-shaped current green run awaiting merge must not disagree: $out"
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+    || fail "native CI history must not exempt terminal work without current forge evidence: $out"
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     printf '%s\n' "$out" > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-native-green-summary.json"
   fi

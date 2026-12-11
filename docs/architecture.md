@@ -120,7 +120,7 @@ A captain-facing outcome persists as one exact, sequence-keyed visible transcrip
 A registered secondmate's validated home is the authority for bearings current state because it owns the child metadata inventory, each child's current-state result, endpoint observations, backlog holds and dependencies, keyed unresolved decisions, and recent Done baseline.
 The home summary reports a cancelled validation that remains in flight as `terminal_in_flight` when green checks for the exact head are unavailable.
 A historical green event records the PR URL alone and cannot establish green checks for the cancelled head.
-An attributed green run awaiting merge is exempt only when the final task registration corroborates its PR URL and exact commit.
+An unheld attributed green run still listed in flight is reported as terminal in flight because saved PR registration cannot verify the forge's current head and state.
 The original cross-home projection instead treated the secondmate agent as an ordinary parent task, so an idle secondmate's `fm-crew-state` fallback selected the latest append-only parent status event even when structured state in the registered home contradicted it.
 The parent-status contract also required explicit keyed resolution for decisions and blockers but not for a material `working` phase, so a start event could remain unsuperseded after the corresponding home backlog had moved the work to Done.
 Generated secondmate charters reject generic receipt or start acknowledgements, key only supervisor-actionable material phase reports, and close an opened phase with a same-key later state or `resolved` event, while the structured home remains authoritative even if that closure is missing.

@@ -114,8 +114,7 @@ function readMetadata(timeout, library, script, args) {
       fm_run_timed --kill "$seconds" bash -c "$@"
     `, "fm-report-metadata", library, String(timeout), script, "fm-report-metadata", library, ...args],
     (error, stdout) => {
-      const receipt = !error && /^current\t([^\t\r\n]*)\t([^\t\r\n]*)\n$/.exec(stdout);
-      if (receipt) resolve({ state: "current", pr: receipt[1], prHead: receipt[2] });
+      if (!error && stdout === "current\n") resolve({ state: "current" });
       else if (error?.code === 1) resolve({ state: "replaced" });
       else resolve(null);
     });
@@ -150,20 +149,14 @@ async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, 
     sample => confirm(sample, async () => JSON.parse(await readFile(sample.file, "utf8"))));
   const rows = (await readFile(rowsFile, "utf8")).trimEnd().split("\n").filter(Boolean);
   const samples = rows.map(row => {
-    const [id, green] = row.split("\t");
+    const [id] = row.split("\t");
     const path = join(state, `${id}.meta`);
-    const copy = green === "true" ? join(captured, `${id}.final-meta`) : "";
-    return { ...proof(), path, id, args: [join(captured, `${id}.meta`), path, copy] };
+    return { ...proof(), path, id, args: [join(captured, `${id}.meta`), path] };
   });
   const metadata = await verifyMetadata(samples, concurrency, metadataDeadline, dirname(process.argv[1]), `
     . "$1/fm-backend.sh"
-    fm_backend_metadata_generation_is_current "$2" "$3" "$4" || exit "$?"
-    pr= pr_head=
-    if [ -n "$4" ]; then
-      pr=$(fm_meta_get "$4" pr) || exit 2
-      pr_head=$(fm_meta_get "$4" pr_head) || exit 2
-    fi
-    printf 'current\t%s\t%s\n' "$pr" "$pr_head"
+    fm_backend_metadata_generation_is_current "$2" "$3" || exit "$?"
+    printf 'current\n'
   `);
   return {
     checkouts: checkouts.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json")),
@@ -183,7 +176,7 @@ async function confirmStandalone(deadline, worktree, branch, head, library, live
     [ -f "$2" ] && [ -r "$2" ] || exit 2
     identity=$(fm_backend_endpoint_park_identity "$2") || exit 2
     [ "$identity" = "$3" ] && [ "$(fm_meta_get "$2" worktree)" = "$4" ] || exit 1
-    printf 'current\t\t\n'
+    printf 'current\n'
   `);
   if (!launch) return "generation-unverified";
   if (launch.result.state === "replaced") return "generation-replaced";

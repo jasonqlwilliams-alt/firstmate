@@ -168,14 +168,16 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
       if [ -n "${FM_TEST_STATUS_RELAUNCH_META:-}" ]; then
         mv "$FM_TEST_STATUS_RELAUNCH_META" "$FM_HOME/state/ledger-task.meta" || exit 1
       fi
-      printf 'run:\n  id: fixture-run\n  branch: %s\n  status: %s\n  head: "%s"\n' \
-        "${FM_TEST_RUN_BRANCH:-fm/ledger-task}" "${FM_TEST_RUN_STATUS:-running}" "$FM_TEST_ACTIVE_RUN_HEAD"
+      run_status=${FM_TEST_RUN_STATUS:-running}
+      run_outcome=${FM_TEST_RUN_OUTCOME:-}
+      if [ -n "${FM_TEST_RUN_OUTCOME_WORKTREE:-}" ] && [ "$PWD" != "$FM_TEST_RUN_OUTCOME_WORKTREE" ]; then
+        run_status=running run_outcome=
+      fi
+      printf 'run:\n  id: fixture-run\n  branch: %s\n  status: %s\n' "${FM_TEST_RUN_BRANCH:-fm/ledger-task}" "$run_status"
+      if [ "${FM_TEST_RUN_HEAD_OMITTED:-0}" = 0 ]; then printf '  head: "%s"\n' "$FM_TEST_ACTIVE_RUN_HEAD"; fi
       if [ -n "${FM_TEST_RUN_PR:-}" ]; then printf '  pr: "%s"\n' "$FM_TEST_RUN_PR"; fi
       if [ -n "${FM_TEST_RUN_FULL_HEAD:-}" ]; then printf '  head_sha: "%s"\n' "$FM_TEST_RUN_FULL_HEAD"; fi
-      if [ -n "${FM_TEST_RUN_OUTCOME:-}" ]; then printf '  outcome: %s\n' "$FM_TEST_RUN_OUTCOME"; fi
-      if [ "${FM_TEST_RUN_PUBLISHED:-0}" = 1 ]; then
-        printf '  steps[2]{step,status,findings,duration_ms}:\n    push,completed,0,9\n    pr,completed,0,5\n'
-      fi
+      if [ -n "$run_outcome" ]; then printf '  outcome: %s\n' "$run_outcome"; fi
       if [ "${FM_TEST_RUN_RECENT:-0}" = 1 ]; then
         printf '  active_steps[1]{step,active_for,last_activity,agent_pid,round}:\n    review,1m,8s,44121,fixing\n'
       fi
@@ -1361,24 +1363,27 @@ cat > "$FAKEBIN/zellij" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
   'list-sessions --short --no-formatting')
-    if [ -e "${FM_TEST_ZELLIJ_CLOSE_MARK:-}" ]; then
+    if [ "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" = tabs ] && [ -e "${FM_TEST_ZELLIJ_CLOSE_MARK:-}" ]; then
       printf '%s\n' other-session
-      [ "${FM_TEST_ZELLIJ_RECHECK_FAIL:-0}" = 0 ]
     else
       printf '%s\n' "${FM_TEST_ZELLIJ_SESSION:-fixture-zellij}"
       [ "${FM_TEST_ZELLIJ_SESSIONS_FAIL:-0}" = 0 ]
     fi ;;
   '--session fixture-zellij action list-panes --json')
-    if [ "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" = panes ]; then
-      : > "$FM_TEST_ZELLIJ_CLOSE_MARK"
-      exit 1
+    if [ -e "${FM_TEST_ZELLIJ_CLOSE_MARK:-}" ]; then
+      [ "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" != tabs ] || exit 1
+      printf '[]\n'
+      [ "${FM_TEST_ZELLIJ_RECHECK_FAIL:-0}" = 0 ]
+    else
+      printf '%s\n' '[{"id":7,"is_plugin":false,"tab_id":3}]'
     fi
-    printf '%s\n' '[{"id":7,"is_plugin":false,"tab_id":3}]' ;;
+    ;;
   '--session fixture-zellij action list-tabs --json')
-    if [ "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" = tabs ]; then
-      : > "$FM_TEST_ZELLIJ_CLOSE_MARK"
-      exit 1
-    fi
+    case "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" in
+      tabs) : > "$FM_TEST_ZELLIJ_CLOSE_MARK"; exit 1 ;;
+      vanished-tab) : > "$FM_TEST_ZELLIJ_CLOSE_MARK"; printf '[]\n'; exit 0 ;;
+      ghost-tab) : > "$FM_TEST_ZELLIJ_CLOSE_MARK" ;;
+    esac
     printf '[{"tab_id":3,"name":"%s"}]\n' "$FM_TEST_ZELLIJ_TAB"
     [ "${FM_TEST_ZELLIJ_TABS_FAIL:-0}" = 0 ] ;;
   *) exit 1 ;;
@@ -1387,7 +1392,7 @@ SH
 chmod +x "$FAKEBIN/zellij"
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fixture-zellij:7" \
   "backend=zellij" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
-for observation in matching foreign query-failed session-absent sessions-failed closed-during-tabs; do
+for observation in matching foreign query-failed session-absent sessions-failed closed-during-tabs vanished-tab; do
   tab=unrelated-task tabs_fail=0 session=fixture-zellij sessions_fail=0 closing=
   case "$observation" in
     matching)
@@ -1402,18 +1407,18 @@ for observation in matching foreign query-failed session-absent sessions-failed 
       if [ "$observation" = query-failed ]; then tabs_fail=1; else session=other-session sessions_fail=1; fi
       expected_exists=null
       expected_detail='backend unreachable (zellij endpoint state unverified)' ;;
-    closed-during-tabs)
-      closing=tabs
+    closed-during-tabs|vanished-tab)
+      if [ "$observation" = closed-during-tabs ]; then closing=tabs; else closing=vanished-tab; fi
       expected_exists=false
       expected_detail='backend target gone: fixture-zellij:7' ;;
   esac
   mate_state=$(FM_TEST_ZELLIJ_TAB="$tab" FM_TEST_ZELLIJ_TABS_FAIL="$tabs_fail" \
-    FM_TEST_ZELLIJ_CLOSE_DURING="$closing" FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-mate-direct-closed" \
+    FM_TEST_ZELLIJ_CLOSE_DURING="$closing" FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-mate-direct-$observation" \
     FM_TEST_ZELLIJ_SESSION="$session" FM_TEST_ZELLIJ_SESSIONS_FAIL="$sessions_fail" read_local_mate)
   [ "$mate_state" = "state: unknown · source: none · $expected_detail" ] \
     || fail "the standalone read did not respect label-bound Zellij presence"
   FM_TEST_ZELLIJ_TAB="$tab" FM_TEST_ZELLIJ_TABS_FAIL="$tabs_fail" \
-    FM_TEST_ZELLIJ_CLOSE_DURING="$closing" FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-mate-writer-closed" \
+    FM_TEST_ZELLIJ_CLOSE_DURING="$closing" FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-mate-writer-$observation" \
     FM_TEST_ZELLIJ_SESSION="$session" FM_TEST_ZELLIJ_SESSIONS_FAIL="$sessions_fail" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
     || fail "the Zellij endpoint blocked summary publication"
   jq -e --argjson exists "$expected_exists" '
@@ -1676,52 +1681,53 @@ FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_R
 jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
   and any(.endpoints[]; .id == "ledger-task" and .state == "failed" and .source == "run-step")' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "an older green event exempted a newer cancelled head"
-FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
-  FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
-  || fail "the writer did not publish current passed checks"
-jq -e '.valid and .invalidity == {kind:null,ids:[]}
-  and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
-  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost passed checks for the matched head and PR"
+for pr_observation in saved closed; do
+  if [ "$pr_observation" = closed ]; then
+    (umask 077; printf '%s\n' "$fixture_pr" > "$rendered_home/state/ledger-task.pr-poll-closed")
+    state=$(FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
+      FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed \
+      run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
+    assert_contains "$state" "state: done · source: run-step · checks green on attributed run · PR observed closed without merging" \
+      "recorded closure should qualify the attributed run verdict"
+  fi
+  FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
+    FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
+    || fail "the writer did not publish the historical green run"
+  jq -e '(.valid | not) and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
+    and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
+    "$rendered_home/state/home-summary.json" >/dev/null \
+    || fail "the writer exempted terminal work using $pr_observation PR evidence"
+done
+unlink "$rendered_home/state/ledger-task.pr-poll-closed"
 
 git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m next
 next_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
 git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
-cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/exact-green-registration.meta"
-for registered_head in "$cancelled_head" ""; do
-  sed "s/^pr_head=.*/pr_head=$registered_head/" "$TMP_ROOT/exact-green-registration.meta" > "$rendered_home/state/ledger-task.meta"
-  FM_TEST_ACTIVE_RUN_HEAD="$next_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_PUBLISHED=1 \
-    FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
-    || fail "the writer did not publish a green run without exact PR-head corroboration"
-  jq -e '(.valid | not) and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
-    and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
-    "$rendered_home/state/home-summary.json" >/dev/null \
-    || fail "an empty or rolled-back PR head changed the run verdict or exempted the terminal child"
-done
-
 git clone -q --no-local "$cancelled_worktree" "$TMP_ROOT/pipeline-green"
 git -C "$TMP_ROOT/pipeline-green" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m pipeline
 native_head=$(git -C "$TMP_ROOT/pipeline-green" rev-parse HEAD)
 if git -C "$cancelled_worktree" cat-file -e "$native_head^{commit}" 2>/dev/null; then
   fail "the pipeline commit must be absent from the worker's object store"
 fi
-sed "s/^pr_head=.*/pr_head=$native_head/" "$TMP_ROOT/exact-green-registration.meta" > "$rendered_home/state/ledger-task.meta"
 native_short=${native_head:0:8}
 wrong_short=0${native_short:1}
 [ "$wrong_short" != "$native_short" ] || wrong_short=1${native_short:1}
-for short_head in "$native_short" "$wrong_short"; do
-  FM_TEST_ACTIVE_RUN_HEAD="$short_head" FM_TEST_RUN_FULL_HEAD="$native_head" FM_TEST_RUN_PR="$fixture_pr" \
-    FM_TEST_RUN_STATUS=ci FM_TEST_RUN_PIPELINE_OWNED=1 FM_TEST_RUN_CI_GREEN=1 run_rendered_fixture "$WRITER" \
-    || fail "the writer did not publish a native CI monitor"
-  if [ "$short_head" = "$native_short" ]; then
-    valid=true invalidity='{"kind":null,"ids":[]}'
+for native_report in matching conflicting omitted; do
+  short_head=$native_short omitted=0
+  case "$native_report" in
+    conflicting) short_head=$wrong_short ;;
+    omitted) omitted=1 ;;
+  esac
+  state=$(FM_TEST_ACTIVE_RUN_HEAD="$short_head" FM_TEST_RUN_FULL_HEAD="$native_head" FM_TEST_RUN_PR="$fixture_pr" \
+    FM_TEST_RUN_HEAD_OMITTED="$omitted" FM_TEST_RUN_STATUS=ci FM_TEST_RUN_PIPELINE_OWNED=1 FM_TEST_RUN_CI_GREEN=1 \
+    run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
+  assert_contains "$state" "state: done · source: run-step" "native CI evidence remains attributed through pipeline custody"
+  if [ "$native_report" = matching ]; then
+    assert_contains "$state" "run head: $native_head" "retain the corroborated native hash absent from the worker's object store"
   else
-    valid=false invalidity='{"kind":"terminal_in_flight","ids":["ledger-task"]}'
+    assert_not_contains "$state" "run head:" "omit the native hash when the reported head is $native_report"
   fi
-  jq -e --argjson valid "$valid" --argjson invalidity "$invalidity" '.valid == $valid and .invalidity == $invalidity
-    and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
-    "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer mishandled the native run head"
 done
-mv "$TMP_ROOT/exact-green-registration.meta" "$rendered_home/state/ledger-task.meta"
 git -C "$cancelled_worktree" update-ref HEAD "$next_head" "$cancelled_head"
 FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
   FM_TEST_RUN_STATUS=awaiting_approval \
@@ -1799,8 +1805,7 @@ git -C "$TMP_ROOT/healthy-repo" pack-refs --all
 for worker in slow-peer healthy-worker; do
   fm_write_meta "$rendered_home/state/$worker.meta" "window=fmtest:fm-$worker" \
     "backend=tmux" "harness=claude" "kind=ship" "project=firstmate" \
-    "worktree=$rendered_home/projects/$worker" "spawn_gen=final-checkout-fixture" \
-    "pr=$fixture_pr" "pr_head=$cancelled_head"
+    "worktree=$rendered_home/projects/$worker" "spawn_gen=final-checkout-fixture"
 done
 awk '/^## In flight$/ {
   print
@@ -1923,24 +1928,24 @@ fi
 exec "$FM_TEST_REAL_GIT" "$@"
 SH
 chmod +x "$late_probe_bin/git"
-for phase in final-relaunch pr-metadata pr-replacement-green pr-head-replacement-green pr-relaunch-green acceptance-stall \
+for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall \
     simultaneous-timeouts serial-budget peer-head-change peer-head-change-same-batch peer-head-change-later-batch \
     metadata-head-change metadata-stall metadata-interrupted metadata-unreadable; do
   for projection in fleet writer; do
-    [ "$phase:$projection" != pr-head-replacement-green:fleet ] || continue
+    [ "$phase:$projection" != pr-replacement-green:writer ] || continue
     cp "$TMP_ROOT/before-final-checkout.meta" "$rendered_home/state/ledger-task.meta"
     checkout_mark="$TMP_ROOT/$phase-$projection"
     acceptance_meta= peer_next_head= metadata_head= metadata_phase= metadata_pr= stall_module=
     serial_budget=0 checkout_concurrency=3 daemon_down=0 can_finish=0
     run_status=running run_outcome= run_pr=
-    verified_peer=healthy-worker peer_state=working ledger_state=unknown
+    verified_peer=healthy-worker ledger_state=unknown
     if [ "$phase" = final-relaunch ] || [ "$phase" = pr-relaunch-green ]; then
       acceptance_meta="$checkout_mark.meta"
       if [ "$phase" = final-relaunch ]; then
         daemon_down=1
         sed 's/^spawn_gen=.*/spawn_gen=final-checkout-relaunch/' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
       else
-        run_status=completed run_outcome=checks-passed run_pr=$fixture_pr peer_state=done
+        run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
         sed '/^pr=/d; /^pr_head=/d; s/^spawn_gen=.*/spawn_gen=final-checkout-relaunch/' \
           "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
       fi
@@ -1969,13 +1974,9 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-head-replacement
             sed -e 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' -e "s/^pr_head=.*/pr_head=$next_head/" \
               "$rendered_home/state/ledger-task.meta" > "$metadata_pr" ;;
         esac
-      elif [[ "$phase" == pr-replacement-green || "$phase" == pr-head-replacement-green ]]; then
+      elif [ "$phase" = pr-replacement-green ]; then
         acceptance_meta="$checkout_mark.meta"
-        if [ "$phase" = pr-replacement-green ]; then
-          sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
-        else
-          sed "s/^pr_head=.*/pr_head=$next_head/" "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
-        fi
+        sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
         run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
       elif [[ "$phase" == acceptance-stall || "$phase" == peer-head-change* ]]; then
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
@@ -2014,6 +2015,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-head-replacement
       FM_TEST_HEALTHY_WORKTREE="$healthy_worktree" FM_TEST_HEALTHY_GIT_DIR="$healthy_git_dir" \
       FM_TEST_SERIAL_CHECKOUT_BUDGET="$serial_budget" FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_DAEMON_DOWN="$daemon_down" \
       FM_TEST_RUN_STATUS="$run_status" FM_TEST_RUN_OUTCOME="$run_outcome" FM_TEST_RUN_PR="$run_pr" \
+      FM_TEST_RUN_OUTCOME_WORKTREE="$cancelled_worktree" \
       FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 FM_SNAPSHOT_LOCAL_READ_CONCURRENCY="$checkout_concurrency" \
       run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/checkout-projection.json" \
       || fail "$projection did not publish during $phase"
@@ -2042,22 +2044,16 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-head-replacement
           and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
           "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer invalidated a run after a PR metadata edit"
       fi
-    elif [[ "$phase" == pr-replacement-green || "$phase" == pr-head-replacement-green ]]; then
-      if [ "$projection" = fleet ]; then
-        jq -e --arg run_pr "$fixture_pr" 'any(.tasks[]; .id == "ledger-task"
-          and .pr == {source:"meta",url:$run_pr}
-          and .current_state.state == "done" and .current_state.source == "run-step"
-          and (.current_state.detail | endswith(" · run PR: " + $run_pr)))' \
-          "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet changed the captured PR registration or lost its run evidence"
-      else
-        jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
-          and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
-          "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer did not report terminal work during $phase"
-      fi
+    elif [ "$phase" = pr-replacement-green ]; then
+      jq -e --arg run_pr "$fixture_pr" 'any(.tasks[]; .id == "ledger-task"
+        and .pr == {source:"meta",url:$run_pr}
+        and .current_state.state == "done" and .current_state.source == "run-step"
+        and (.current_state.detail | endswith(" · run PR: " + $run_pr)))' \
+        "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet changed the captured PR registration or lost its run evidence"
     elif [ "$projection" = fleet ]; then
       jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" \
         --argjson exists "$endpoint_exists" --arg detail "$unavailable_detail" --arg phase "$phase" \
-        --arg peer "$verified_peer" --arg peer_state "$peer_state" --arg ledger_state "$ledger_state" '
+        --arg peer "$verified_peer" --arg ledger_state "$ledger_state" '
         [.tasks[] | select(.current_state.state == "unknown") | .id] == $unavailable
         and any(.tasks[]; .id == "ledger-task" and .current_state.state == $ledger_state
           and (if $ledger_state == "blocked" then .current_state.source == "status-log"
@@ -2066,12 +2062,12 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-head-replacement
                else .current_state.detail == $detail end)
           and .endpoint.exists == $exists and [.hints.open_decisions[].key] == $decisions
           and (if $phase == "metadata-unreadable" then .paths.status_log.available == false else true end))
-        and any(.tasks[]; .id == $peer and .current_state.state == $peer_state
+        and any(.tasks[]; .id == $peer and .current_state.state == "working"
           and .current_state.source == "run-step" and .endpoint.exists == true)
       ' "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "Fleet mishandled final revalidation during $phase"
     else
       jq -e --argjson unavailable "$unavailable" --argjson decisions "$decisions" --argjson exists "$endpoint_exists" --arg phase "$phase" \
-        --arg peer "$verified_peer" --arg peer_state "$peer_state" --arg ledger_state "$ledger_state" '
+        --arg peer "$verified_peer" --arg ledger_state "$ledger_state" '
         .valid == false and .invalidity == {kind:"child_current_unavailable",ids:$unavailable}
         and [.decisions_open[].key] == $decisions
         and (if $phase == "metadata-unreadable" then
@@ -2083,8 +2079,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-head-replacement
              elif $ledger_state == "working" then
                any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
              else all(.holds[]; .id != "ledger-task") end)
-        and (if $peer_state == "working" then any(.active_children[]; .id == $peer and .state == "working" and .source == "run-step")
-             else any(.endpoints[]; .id == $peer and .state == "done" and .source == "run-step") end)
+        and any(.active_children[]; .id == $peer and .state == "working" and .source == "run-step")
       ' "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer mishandled final revalidation during $phase"
     fi
   done
@@ -2144,8 +2139,8 @@ for backend in zellij orca cmux; do
   if [ "$backend" = zellij ]; then
     for recheck_fail in 0 1; do
       if [ "$recheck_fail" = 0 ]; then exists=false; else exists=null; fi
-      FM_TEST_ZELLIJ_CLOSE_DURING=panes FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-worker-closed-$recheck_fail" \
-        FM_TEST_ZELLIJ_RECHECK_FAIL="$recheck_fail" FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" \
+      FM_TEST_ZELLIJ_CLOSE_DURING=ghost-tab FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-worker-closed-$recheck_fail" \
+        FM_TEST_ZELLIJ_TAB=fm-ledger-task FM_TEST_ZELLIJ_RECHECK_FAIL="$recheck_fail" FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" \
         run_rendered_fixture "$WRITER" || fail "the writer did not publish the Zellij session observation"
       jq -e --argjson exists "$exists" 'any(.endpoints[]; .id == "ledger-task"
         and .state == "working" and .source == "run-step"

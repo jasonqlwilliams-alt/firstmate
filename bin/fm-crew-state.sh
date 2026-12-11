@@ -652,11 +652,10 @@ nm_run_head_matches_worktree() {
 nm_attributed_full_head() {
   local head full
   head=$(strip_quotes "$(nm_field head)")
+  [[ "$head" =~ ^[0-9a-f]{4,64}$ ]] || return 1
   full=$(strip_quotes "$(nm_field head_sha)")
-  [[ -z "$head" || "$head" =~ ^[0-9a-f]{4,64}$ ]] || return 1
   if [ -z "$full" ]; then
     case "${#head}" in
-      0) return 1 ;;
       40|64) full=$head ;;
       *) full=$(GIT_NO_LAZY_FETCH=1 fm_nm_resolve_commit "$WT" "$head") ;;
     esac
@@ -690,7 +689,7 @@ emit_attributed_run() {
     fi
     if [ "$checkout_current" = true ]; then
       if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-        printf 'run-checkout\t%s\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD" "${5:-}"
+        printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
       fi
     elif [ "$1:$2" != blocked:status-log ]; then
       emit unknown none "worktree changed during run state read" "${4:-}"
@@ -928,20 +927,26 @@ if [ "$HAVE_RUN" = 1 ]; then
       ;;
   esac
 
-  green_head=
   if [ "$RUN_STATE" = "done" ] && [ "$RUN_SOURCE" = full ]; then
     case "$RUN_DETAIL" in
       checks\ green:*)
         if [ -n "$RUN_PR" ]; then
-          RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
-          if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-            green_head=$(nm_attributed_full_head) || green_head=
+          if [ "$STATE_PURPOSE" != action ]; then
+            # shellcheck source=bin/fm-pr-lib.sh
+            . "$SCRIPT_DIR/fm-pr-lib.sh"
+            if fm_pr_poll_closed_recorded "$STATE" "$ID" "$RUN_PR"; then
+              RUN_DETAIL="checks green on attributed run${SEP}PR observed closed without merging"
+            fi
+            if attributed_head=$(nm_attributed_full_head); then
+              RUN_DETAIL="$RUN_DETAIL${SEP}run head: $attributed_head"
+            fi
           fi
+          RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
         fi
         ;;
     esac
   fi
-  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION" "$green_head"
+  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------
