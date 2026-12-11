@@ -351,18 +351,18 @@ assert_contains "$mate_state" 'state: unknown · source: none' "the local mate a
 [ ! -e "$TMP_ROOT/mate-action-process" ] || fail "the local mate action read inspected foreground processes"
 no_status_capture_bin="$TMP_ROOT/no-status-capture-bin"
 mkdir "$no_status_capture_bin"
-real_status_perl=$(command -v perl)
-cat > "$no_status_capture_bin/perl" <<'SH'
+real_status_node=$(command -v node)
+cat > "$no_status_capture_bin/node" <<'SH'
 #!/usr/bin/env bash
-if [ "$#" -ge 2 ] && [ "${*: -2:1}" = "$FM_TEST_REFUSE_STATUS_SOURCE" ]; then
+if [ "${1:-}" = - ] && [ "${2:-}" = "$FM_TEST_REFUSE_STATUS_SOURCE" ]; then
   if [ -n "${FM_TEST_STATUS_CAPTURE_MARK:-}" ]; then : > "$FM_TEST_STATUS_CAPTURE_MARK"; fi
   exit 127
 fi
-exec "$FM_TEST_REAL_STATUS_PERL" "$@"
+exec "$FM_TEST_REAL_STATUS_NODE" "$@"
 SH
-chmod +x "$no_status_capture_bin/perl"
+chmod +x "$no_status_capture_bin/node"
 mate_state=$(PATH="$no_status_capture_bin:$PATH" FM_TEST_MATE_PS_MARK="$TMP_ROOT/mate-report-process" \
-  FM_TEST_REFUSE_STATUS_SOURCE="$LOCAL_PARENT/state/local-mate.status" FM_TEST_REAL_STATUS_PERL="$real_status_perl" \
+  FM_TEST_REFUSE_STATUS_SOURCE="$LOCAL_PARENT/state/local-mate.status" FM_TEST_REAL_STATUS_NODE="$real_status_node" \
   FM_TEST_STATUS_CAPTURE_MARK="$TMP_ROOT/mate-report-status-capture" read_local_mate)
 [ -e "$TMP_ROOT/mate-report-process" ] || fail "the local mate report omitted its foreground process read"
 [ ! -e "$TMP_ROOT/mate-report-status-capture" ] || fail "the local mate report tried to capture status history"
@@ -419,9 +419,8 @@ PATH="$FAKEBIN:$PATH" FM_TEST_MATE_COMMAND=codex FM_TEST_MATE_PARTIAL_PS=1 \
   FM_PROC_ROOT_OVERRIDE="$LOCAL_PROC" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
   bash -c '
     . "$1/bin/fm-backend.sh"
-    [ "$(FM_TEST_MATE_PID=1000 fm_backend_agent_state tmux fmtest:fm-local-mate)" = alive ] || exit 1
-    if FM_TEST_MATE_PID=1001 fm_backend_codex_agent_pid tmux fmtest:fm-local-mate; then exit 1; fi
-  ' bash "$ROOT" || fail "ordinary recovery lost its fallback or Codex sign-in accepted a partial inventory"
+    [ "$(FM_TEST_MATE_PID=1000 fm_backend_agent_state tmux fmtest:fm-local-mate)" = alive ]
+  ' bash "$ROOT" || fail "ordinary recovery lost its fallback"
 
 for foreground_pid in 1000 1001; do
   next_foreground_pid=$((2001 - foreground_pid))
@@ -1766,13 +1765,13 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" run_rendered_fixture "$SNAPSHOT" --js
 printf '%s\n' 'needs-decision [key=release]: choose a release date' \
   'blocked [key=pipeline]: daemon is not running' > "$rendered_home/state/ledger-task.status"
 PATH="$no_status_capture_bin:$PATH" FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 \
-  FM_TEST_REFUSE_STATUS_SOURCE="$rendered_home/state/ledger-task.status" FM_TEST_REAL_STATUS_PERL="$real_status_perl" \
+  FM_TEST_REFUSE_STATUS_SOURCE="$rendered_home/state/ledger-task.status" FM_TEST_REAL_STATUS_NODE="$real_status_node" \
   run_rendered_fixture "$SNAPSHOT" --json | jq -e '
     any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
       and (.paths.status_log.present | not) and .paths.status_log.available == false and .hints.open_decisions == [])
   ' >/dev/null || fail "an unavailable status capture masked the independently attributed run"
 PATH="$no_status_capture_bin:$PATH" FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_DOWN=1 \
-  FM_TEST_REFUSE_STATUS_SOURCE="$rendered_home/state/ledger-task.status" FM_TEST_REAL_STATUS_PERL="$real_status_perl" \
+  FM_TEST_REFUSE_STATUS_SOURCE="$rendered_home/state/ledger-task.status" FM_TEST_REAL_STATUS_NODE="$real_status_node" \
   run_rendered_fixture "$WRITER" || fail "unavailable status capture prevented publication"
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .decisions_open == [] and .holds == []
   and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})

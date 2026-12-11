@@ -353,14 +353,6 @@ fm_backend_tmux_foreground_pids() {  # <target>
       done
 }
 
-fm_backend_tmux_foreground_pids_checked() {  # <target>
-  local target tty processes
-  target=$(fm_tmux_exact_target "$1") || return 0
-  tty=$(tmux display-message -p -t "$target" '#{pane_tty}' 2>/dev/null) || return 0
-  processes=$(fm_backend_tmux_processes_on_tty "$tty") || return 1
-  fm_backend_tmux_foreground_rows "$processes" | cut -d ' ' -f 1
-}
-
 fm_backend_tmux_processes_on_tty() {
   local tty=$1
   [ -n "$tty" ] || return 0

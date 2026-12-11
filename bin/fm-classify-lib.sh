@@ -173,7 +173,7 @@ status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
   note=${fields#*$'\t'}
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
-    'daemon is not running') printf '%s' "$note"; return ;;
+    'daemon is not running'|'daemon not running') printf '%s' "$note"; return ;;
     'no-mistakes daemon '*) lowered=${lowered#'no-mistakes daemon '} ;;
     'no-mistakes daemon:'*)
       lowered=${lowered#'no-mistakes daemon:'}
@@ -181,7 +181,7 @@ status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
     *) return 1 ;;
   esac
   case "$lowered" in
-    'daemon is not running'|'connection refused'*|'connections refused'*|'socket connection refused'*|\
+    'daemon is not running'|'daemon not running'|'connection refused'*|'connections refused'*|'socket connection refused'*|\
     'socket refused connection'*|'socket refuses connection'*|'socket refusing connection'*|\
     'socket missing'*|'socket is missing'*|'missing socket'*) printf '%s' "$note" ;;
     *) return 1 ;;
@@ -596,15 +596,32 @@ status_capture_file() {  # <source> <private-destination>
   local source=$1 destination=$2
   [ -e "$source" ] || [ -L "$source" ] || return 0
   [ ! -L "$source" ] && [ -f "$source" ] && [ -r "$source" ] || return 1
-  command -v perl >/dev/null 2>&1 || return 1
-  perl -MFcntl=O_RDONLY,O_NOFOLLOW,O_NONBLOCK -MFile::Copy=copy -e '
-    my ($source, $destination) = @ARGV;
-    sysopen(my $file, $source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) or exit 1;
-    my @facts = stat($file) or exit 1;
-    exit 1 unless -f _;
-    copy($file, $destination) or exit 1;
-    utime($facts[8], $facts[9], $destination) or exit 1;
-  ' "$source" "$destination" 2>/dev/null && return 0
+  node - "$source" "$destination" 2>/dev/null <<'NODE' && return 0
+const fs = require('node:fs');
+const { pipeline } = require('node:stream');
+const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+const [source, destination] = process.argv.slice(2);
+
+// Open without following links, then validate and read the same descriptor.
+if (!O_NOFOLLOW || !O_NONBLOCK) process.exit(1);
+const descriptor = fs.openSync(source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+const facts = fs.fstatSync(descriptor);
+if (!facts.isFile()) {
+  fs.closeSync(descriptor);
+  process.exit(1);
+}
+pipeline(
+  fs.createReadStream(null, { fd: descriptor }),
+  fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 }),
+  (error) => {
+    if (error) {
+      process.exitCode = 1;
+      return;
+    }
+    fs.utimesSync(destination, facts.atime, facts.mtime);
+  }
+);
+NODE
   rm -f -- "$destination"
   return 1
 }

@@ -3173,10 +3173,10 @@ SH
 }
 
 test_current_state_uses_captured_status_observation() {
-  local home fakebin real_perl worktree json
+  local home fakebin real_node worktree json
   home=$(make_home captured-status-race)
   fakebin=$(make_fakebin "$home")
-  real_perl=$(command -v perl)
+  real_node=$(command -v node)
   worktree="$home/projects/captured-status"
   mkdir -p "$worktree"
   cat > "$home/data/backlog.md" <<'EOF'
@@ -3192,21 +3192,21 @@ EOF
     "harness=claude" "kind=ship" "mode=no-mistakes"
   printf 'working: captured state\n' > "$home/state/captured-status.status"
   record_claude_state "$home/state" captured-status idle
-  cat > "$fakebin/perl" <<'SH'
+  cat > "$fakebin/node" <<'SH'
 #!/usr/bin/env bash
-if [ "$#" -ge 2 ] && [ "${@: -2:1}" = "$RACE_STATUS" ]; then
-  "$REAL_PERL" "$@" || exit
+if [ "${1:-}" = - ] && [ "${2:-}" = "$RACE_STATUS" ]; then
+  "$REAL_NODE" "$@" || exit
   if mkdir "$RACE_ONCE" 2>/dev/null; then
     printf 'needs-decision[new]: appended after capture\n' >> "$RACE_STATUS"
   fi
 else
-  exec "$REAL_PERL" "$@"
+  exec "$REAL_NODE" "$@"
 fi
 SH
-  chmod +x "$fakebin/perl"
+  chmod +x "$fakebin/node"
 
   json=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
-    FM_SNAPSHOT_NOW_EPOCH=1783792800 NET_LOG="$home/net.log" REAL_PERL="$real_perl" \
+    FM_SNAPSHOT_NOW_EPOCH=1783792800 NET_LOG="$home/net.log" REAL_NODE="$real_node" \
     RACE_ONCE="$home/status-race-once" RACE_STATUS="$home/state/captured-status.status" \
     "$ROOT/bin/fm-fleet-snapshot.sh" --json) \
     || fail "fleet snapshot failed during captured status race"
