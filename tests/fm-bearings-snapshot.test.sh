@@ -3254,6 +3254,8 @@ EOF
     "window=fixture:fm-generation-race" "worktree=$worktree" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes" "spawn_gen=old-generation"
   printf 'working: old generation\n' > "$home/state/generation-race.status"
+  mkdir -p "$home/data/generation-race"
+  printf 'Durable scout report\n' > "$home/data/generation-race/report.md"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -e
@@ -3276,8 +3278,6 @@ spawn_gen=new-generation
 EOF
       mv "$tmp" "$RACE_META"
       printf 'needs-decision[replacement]: replacement-only decision https://github.com/acme/firstmate/pull/999\n' > "$RACE_STATUS"
-      mkdir -p "$(dirname "$RACE_REPORT")"
-      printf 'replacement-only report\n' > "$RACE_REPORT"
     fi
     printf '%%1\n'
     ;;
@@ -3288,15 +3288,14 @@ SH
   json=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
     FM_SNAPSHOT_NOW_EPOCH=1783792800 NET_LOG="$home/net.log" \
     RACE_ONCE="$home/relaunch-once" RACE_META="$home/state/generation-race.meta" \
-    RACE_STATUS="$home/state/generation-race.status" \
-    RACE_REPORT="$home/data/generation-race/report.md" RACE_WORKTREE="$worktree" \
+    RACE_STATUS="$home/state/generation-race.status" RACE_WORKTREE="$worktree" \
     "$ROOT/bin/fm-fleet-snapshot.sh" --json) \
     || fail "fleet snapshot failed during endpoint generation race"
   assert_grep 'spawn_gen=new-generation' "$home/state/generation-race.meta" \
     "the pane lookup did not publish a replacement generation"
-  printf '%s' "$json" | jq -e '
-    .tasks[] | select(.id == "generation-race")
-    | .spawn_gen == "old-generation"
+  printf '%s' "$json" | jq -e --arg report "$home/data/generation-race/report.md" '
+    any(.scout_reports[]; .id == "generation-race" and .path == $report and .kind == "ship")
+    and any(.tasks[]; .id == "generation-race" and .spawn_gen == "old-generation"
       and .current_state.state == "unknown"
       and .endpoint.exists == null
       and .endpoint.agent_alive == "unknown"
@@ -3307,7 +3306,7 @@ SH
       and .hints.pending_decision == false
       and .hints.open_decisions == []
       and .hints.scout_report_present == false
-      and .hints.last_event_text == ""
+      and .hints.last_event_text == "")
   ' >/dev/null || fail "replacement live state crossed task generations: $json"
   pass "reused live state is discarded when task generation changes"
 }

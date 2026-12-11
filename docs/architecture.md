@@ -120,12 +120,14 @@ A captain-facing outcome persists as one exact, sequence-keyed visible transcrip
 A registered secondmate's validated home is the authority for bearings current state because it owns the child metadata inventory, each child's current-state result, endpoint observations, backlog holds and dependencies, keyed unresolved decisions, and recent Done baseline.
 The home summary reports a cancelled validation that remains in flight as `terminal_in_flight` when green checks for the exact head are unavailable.
 A historical green event records the PR URL alone and cannot establish green checks for the cancelled head.
-An unheld attributed green run still listed in flight is reported as terminal in flight because saved PR registration cannot verify the forge's current head and state.
+A historical green run still listed in flight without a hold remains terminal in flight.
+An independently attributed live CI monitor remains working after its checks pass or it reports no checks.
+The monitor's run state conveys no assurance about the forge's current head or merge eligibility.
 The original cross-home projection instead treated the secondmate agent as an ordinary parent task, so an idle secondmate's `fm-crew-state` fallback selected the latest append-only parent status event even when structured state in the registered home contradicted it.
 The parent-status contract also required explicit keyed resolution for decisions and blockers but not for a material `working` phase, so a start event could remain unsuperseded after the corresponding home backlog had moved the work to Done.
 Generated secondmate charters reject generic receipt or start acknowledgements, key only supervisor-actionable material phase reports, and close an opened phase with a same-key later state or `resolved` event, while the structured home remains authoritative even if that closure is missing.
 Cross-home reads validate the seeded identity and operational-directory boundaries without reviving a parent event as current work; `bin/fm-fleet-snapshot.sh`'s header owns collection, cache selection, unreadable-home behavior, and which incomplete homes retain trustworthy structured surfaces or report unknown current state.
-Home-summary publication uses current-state observations from [the crew-state command](../bin/fm-crew-state.sh), including attributed run steps and verified harness evidence for ordinary workers.
+Home-summary publication uses attributed run observations from [the crew-state command](../bin/fm-crew-state.sh) for ordinary workers and reports endpoint presence separately.
 Tracked local tmux secondmates have no verified ledger source for current state until a receipt can be attributed to the actual launch.
 The fleet snapshot retains backlog inventory whose eligibility can be established without process observations and reports incomplete counts when evidence is bounded or ambiguous.
 The existing ledger cannot distinguish some queued external holds from in-flight holds selected using worker state, so the launch-unbound projection withholds those entries and reports incomplete queue and hold inventories.
@@ -205,9 +207,9 @@ Every classification returns a verdict of busy, idle, unknown, or dead together 
 
 Each converted adapter reports its own turn lifecycle through a machine-readable contract the vendor already exposes, rather than through rendered footer text: Pi and pi-signed through the Firstmate-owned extension's `agent_start` and `agent_settled` confirmed by `ctx.isIdle()`, omp through its extension's `agent_start` and `agent_end` without `willContinue`, OpenCode through its plugin's semantic `session.status`, Claude through owned `UserPromptSubmit`, `Stop`, `StopFailure`, and `SessionEnd` hooks, Muse through its session log, and Cursor through its conversation transcript.
 Kimi behind Pi inherits Pi's lifecycle.
-Codex and standalone Kimi require verified turn-lifecycle sources, and Grok and Rovo reports can use rendered-tail fallbacks on backends other than Herdr.
-Herdr's native status and rendered output can outlive the process that reported them, so reports leave worker state unknown when those observations are the only evidence of current work.
-Lifecycle control and supervision use their established Herdr native and adapter-specific rendered signals when deciding whether to interrupt before exit or defer action on a busy pane.
+Codex and standalone Kimi require verified turn-lifecycle sources.
+Native status and rendered output can outlive the process that reported them, so Crew State reports withhold turn observations without a binding to the current process or launch.
+Lifecycle control and supervision use their established Herdr native and adapter-specific rendered signals, including the Grok and Rovo fallbacks, when deciding whether to interrupt before exit or defer action on a busy pane.
 
 Missing, malformed, stale, untrusted, or unverified semantic state is unknown, never idle, and unknown is never promoted to busy either.
 Ordinary task-state consumers act only on an exact busy verdict, so an unreadable worker surfaces for a closer look instead of being absorbed as still-working or written off as finished.

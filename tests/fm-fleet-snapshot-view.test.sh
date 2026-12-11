@@ -1176,28 +1176,18 @@ run:
 RUN
   printf 'all CI checks passed - still monitoring until merged or closed\n' > "$home/ci.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and (.tasks[0].current_state.detail | startswith("checks green:")) and (.tasks[0].current_state.detail | endswith("run PR: https://github.com/kunchenguid/firstmate/pull/9")) and .tasks[0].pr.source == "meta" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9" and .backlog.records[0].hold_kind == null' >/dev/null \
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step"
+    and (.tasks[0].current_state.detail | startswith("checks green in attributed run (CI monitor running)"))
+    and .tasks[0].pr.source == "meta" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"
+    and .backlog.records[0].hold_kind == null' >/dev/null \
     || fail "native-shaped current CI run must be attributed to the task: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "native CI history must not exempt terminal work without current forge evidence: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}
+    and any(.active_children[]; .id == "terminal" and .state == "working" and .source == "run-step")' >/dev/null \
+    || fail "an active native CI monitor should stay in flight: $out"
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     printf '%s\n' "$out" > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-native-green-summary.json"
   fi
-  cp "$home/run.txt" "$home/run-with-pr.txt"
-  sed '/^  pr:/d' "$home/run-with-pr.txt" > "$home/run.txt"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a green current run without a PR cannot exempt the terminal task: $out"
-  mv "$home/run-with-pr.txt" "$home/run.txt"
-  sed 's|/pull/9|/pull/10|' "$home/run.txt" > "$home/run-other-pr.txt"
-  mv "$home/run-other-pr.txt" "$home/run.txt"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
-    || fail "fixture must prove a green run with the original PR still registered: $out"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a green run for another PR must not exempt the registered task: $out"
   cat > "$home/run.txt" <<RUN
 run:
   id: "no-checks-run"
@@ -1208,11 +1198,13 @@ run:
 RUN
   printf 'no CI checks reported - still monitoring until merged or closed\n' > "$home/ci.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and (.tasks[0].current_state.detail | contains("no CI checks reported"))' >/dev/null \
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step"
+    and (.tasks[0].current_state.detail | contains("no CI checks reported (CI monitor running)"))' >/dev/null \
     || fail "fixture must prove the current run has no reported checks: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "no reported CI checks must not exempt a registered PR: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}
+    and any(.active_children[]; .id == "terminal" and .state == "working" and .source == "run-step")' >/dev/null \
+    || fail "an active CI monitor should stay in flight with no reported checks: $out"
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     printf '%s\n' "$out" > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-no-checks-summary.json"
   fi

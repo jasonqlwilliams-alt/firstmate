@@ -50,13 +50,10 @@
 #      the ledger has been asked whether a live sibling run exists.
 #      The run-step is AUTHORITATIVE: running/fixing -> working, ci -> working,
 #      awaiting_approval/fix_review -> parked (with gate findings), terminal
-#      passed/checks-passed -> done, failed/cancelled -> failed. EXCEPT: while
-#      the active step is ci, `axi status` alone cannot tell "still waiting on
-#      checks" from "checks green, waiting on merge" (see nm_ci_checks_state) -
-#      a ci-step log-tail check overrides working -> done once checks pass, so
-#      a green PR is never silently read as still-validating. The
-#      "no CI checks reported - still monitoring" marker also reads done as
-#      awaiting merge, but does not claim checks green. A terminal FAILED run
+#      passed/checks-passed -> done, failed/cancelled -> failed. The active CI
+#      step remains working in reports, with its log-tail result in the detail.
+#      Lifecycle actions still read green or no-checks monitoring as done.
+#      A terminal FAILED run
 #      whose only failure is the ci monitor step, after
 #      every substantive step completed and the ci log's last marker reads
 #      checks green, also reads done (held-for-merge), never failed: a monitor
@@ -506,7 +503,11 @@ EOF
 nm_reclassify_failed_run_as_held_green() {
   nm_failed_run_is_green_held_ci || return 1
   RUN_STATE="done"
-  RUN_DETAIL="checks green: PR held for merge (ci monitor ended)"
+  if [ "$STATE_PURPOSE" = action ]; then
+    RUN_DETAIL="checks green: PR held for merge (ci monitor ended)"
+  else
+    RUN_DETAIL="checks green: CI monitor ended"
+  fi
   local pr_url
   pr_url=$(strip_quotes "$(nm_field pr)")
   [ -n "$pr_url" ] && RUN_DETAIL="$RUN_DETAIL: $pr_url"
@@ -647,22 +648,6 @@ nm_run_head_matches_worktree() {
   local run_head
   run_head=$(strip_quotes "$(nm_field head)")
   fm_nm_head_matches_worktree "$WT" "$run_head" "$CREW_HEAD"
-}
-
-nm_attributed_full_head() {
-  local head full
-  head=$(strip_quotes "$(nm_field head)")
-  [[ "$head" =~ ^[0-9a-f]{4,64}$ ]] || return 1
-  full=$(strip_quotes "$(nm_field head_sha)")
-  if [ -z "$full" ]; then
-    case "${#head}" in
-      40|64) full=$head ;;
-      *) full=$(GIT_NO_LAZY_FETCH=1 fm_nm_resolve_commit "$WT" "$head") ;;
-    esac
-  fi
-  [[ "$full" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ && "$full" == "$head"* ]] || return 1
-  case "${#head}" in 40|64) [ "$head" = "$full" ] || return 1 ;; esac
-  printf '%s' "$full"
 }
 
 emit_attributed_run() {
@@ -806,7 +791,13 @@ if [ "$HAVE_RUN" = 1 ]; then
     if [ -n "$outcome" ]; then
       case "$outcome" in
         passed)        RUN_STATE="done"; RUN_DETAIL="run passed: PR merged/closed" ;;
-        checks-passed) RUN_STATE="done"; RUN_DETAIL="checks green: PR ready for review" ;;
+        checks-passed)
+          RUN_STATE=done
+          if [ "$STATE_PURPOSE" = action ]; then
+            RUN_DETAIL="checks green: PR ready for review"
+          else
+            RUN_DETAIL="checks green: validation run ended"
+          fi ;;
         failed)
           if nm_reclassify_failed_run_as_held_green; then :; else
             RUN_STATE=failed; RUN_DETAIL="run failed"
@@ -849,12 +840,20 @@ if [ "$HAVE_RUN" = 1 ]; then
             CI_LOG_STATE=$(nm_ci_checks_state)
             case "$CI_LOG_STATE" in
               green)
-                RUN_STATE="done"
-                RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
+                if [ "$STATE_PURPOSE" = action ]; then
+                  RUN_STATE=done
+                  RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
+                else
+                  RUN_DETAIL="checks green in attributed run (CI monitor running)"
+                fi
                 ;;
               no-checks)
-                RUN_STATE="done"
-                RUN_DETAIL="no CI checks reported: PR awaiting merge"
+                if [ "$STATE_PURPOSE" = action ]; then
+                  RUN_STATE=done
+                  RUN_DETAIL="no CI checks reported: PR awaiting merge"
+                else
+                  RUN_DETAIL="no CI checks reported (CI monitor running)"
+                fi
                 ;;
             esac
             ;;
@@ -873,7 +872,7 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
     DAEMON_OBSERVATION=daemon-reachable
   fi
-  if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
+  if [ "$STATE_PURPOSE" = action ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
       emit_attributed_run "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
     fi
@@ -931,16 +930,6 @@ if [ "$HAVE_RUN" = 1 ]; then
     case "$RUN_DETAIL" in
       checks\ green:*)
         if [ -n "$RUN_PR" ]; then
-          if [ "$STATE_PURPOSE" != action ]; then
-            # shellcheck source=bin/fm-pr-lib.sh
-            . "$SCRIPT_DIR/fm-pr-lib.sh"
-            if fm_pr_poll_closed_recorded "$STATE" "$ID" "$RUN_PR"; then
-              RUN_DETAIL="checks green on attributed run${SEP}PR observed closed without merging"
-            fi
-            if attributed_head=$(nm_attributed_full_head); then
-              RUN_DETAIL="$RUN_DETAIL${SEP}run head: $attributed_head"
-            fi
-          fi
           RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
         fi
         ;;

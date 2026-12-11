@@ -431,17 +431,27 @@ fm_backend_zellij_endpoint_state() {  # <target> <expected-label>
 }
 
 fm_backend_zellij_report_session_state() {  # <session>
-  local sessions status=0
-  if ! sessions=$(zellij list-sessions --short --no-formatting 2>/dev/null); then
-    printf 'unreadable'
+  local sessions status=0 row verdict=missing
+  local row_pattern='^(.+) \[Created .+ ago\]( \((current|EXITED - attach to resurrect)\))? *$'
+  sessions=$(ZELLIJ_SESSION_NAME= zellij list-sessions --no-formatting 2>&1) || status=$?
+  if [ "$status" -ne 0 ]; then
+    if [ "$status" -eq 1 ] && [ "$sessions" = 'No active zellij sessions found.' ]; then
+      printf 'missing'
+    else
+      printf 'unreadable'
+    fi
     return 0
   fi
-  grep -qxF -- "$1" <<< "$sessions" || status=$?
-  case "$status" in
-    0) printf 'present' ;;
-    1) printf 'missing' ;;
-    *) printf 'unreadable' ;;
-  esac
+  while IFS= read -r row; do
+    if ! [[ "$row" =~ $row_pattern ]]; then
+      printf 'unreadable'
+      return 0
+    fi
+    if [ "${BASH_REMATCH[1]}" = "$1" ] && [ "${BASH_REMATCH[3]}" != 'EXITED - attach to resurrect' ]; then
+      verdict=present
+    fi
+  done <<< "$sessions"
+  printf '%s' "$verdict"
 }
 
 fm_backend_zellij_report_endpoint_state() {  # <target> <expected-label>

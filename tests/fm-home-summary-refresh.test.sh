@@ -174,16 +174,13 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
         run_status=running run_outcome=
       fi
       printf 'run:\n  id: fixture-run\n  branch: %s\n  status: %s\n' "${FM_TEST_RUN_BRANCH:-fm/ledger-task}" "$run_status"
-      if [ "${FM_TEST_RUN_HEAD_OMITTED:-0}" = 0 ]; then printf '  head: "%s"\n' "$FM_TEST_ACTIVE_RUN_HEAD"; fi
+      printf '  head: "%s"\n' "$FM_TEST_ACTIVE_RUN_HEAD"
       if [ -n "${FM_TEST_RUN_PR:-}" ]; then printf '  pr: "%s"\n' "$FM_TEST_RUN_PR"; fi
-      if [ -n "${FM_TEST_RUN_FULL_HEAD:-}" ]; then printf '  head_sha: "%s"\n' "$FM_TEST_RUN_FULL_HEAD"; fi
       if [ -n "$run_outcome" ]; then printf '  outcome: %s\n' "$run_outcome"; fi
       if [ "${FM_TEST_RUN_RECENT:-0}" = 1 ]; then
         printf '  active_steps[1]{step,active_for,last_activity,agent_pid,round}:\n    review,1m,8s,44121,fixing\n'
       fi
-      if [ "${FM_TEST_RUN_PIPELINE_OWNED:-0}" = 1 ]; then
-        printf 'branch_sync:\n  state: pipeline_owned\n'
-      fi ;;
+      ;;
     'axi logs')
       if [ "${FM_TEST_RUN_CI_GREEN:-0}" = 1 ]; then
         printf '%s\n' 'all CI checks passed - still monitoring until merged or closed'
@@ -764,7 +761,8 @@ for prior_generation in absent "$old_generation"; do
     record_local_mate "worktree=$LOCAL_MATE" "spawn_gen=$prior_generation"
   fi
   PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_META="$resampled_meta" \
-    FM_SNAPSHOT_PARENT_ACTIVITY_LINES=1 local_parent_snapshot | jq -e --arg prior "$prior_generation" '
+    FM_SNAPSHOT_PARENT_ACTIVITY_LINES=1 local_parent_snapshot | jq -e --arg prior "$prior_generation" \
+      --arg report "$LOCAL_PARENT/data/local-mate/report.md" '
       ([.tasks[] | select(.id == "local-mate")] as $tasks
       | if $prior == "absent" then $tasks == [] else
         any($tasks[]; .spawn_gen == $prior and .current_state.state == "unknown"
@@ -773,7 +771,7 @@ for prior_generation in absent "$old_generation"; do
           and .paths.status_log.present == false and .paths.status_log.last_event == {state:"",note:"",raw:""}
           and .paths.report.present == false and .hints.scout_report_present == false
           and .hints.open_decisions == [] and .hints.last_event_text == "") end)
-      and all(.scout_reports[]; .id != "local-mate")
+      and any(.scout_reports[]; .id == "local-mate" and .path == $report and .kind == "scout")
       and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
         and .reconcile_inventory == null and .active_children == [] and .endpoints == []
         and .parent_event.raw == "" and .parent_event.note == "" and .parent_event.age_seconds == null
@@ -1362,13 +1360,19 @@ done
 cat > "$FAKEBIN/zellij" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
-  'list-sessions --short --no-formatting')
-    if [ "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" = tabs ] && [ -e "${FM_TEST_ZELLIJ_CLOSE_MARK:-}" ]; then
-      printf '%s\n' other-session
-    else
-      printf '%s\n' "${FM_TEST_ZELLIJ_SESSION:-fixture-zellij}"
-      [ "${FM_TEST_ZELLIJ_SESSIONS_FAIL:-0}" = 0 ]
-    fi ;;
+  'list-sessions --no-formatting')
+    case "${FM_TEST_ZELLIJ_SESSIONS:-live}" in
+      failed) printf '%s\n' 'Error occurred: PermissionDenied' >&2; exit 1 ;;
+      empty) printf '%s\n' 'No active zellij sessions found.' >&2; exit 1 ;;
+      absent) printf '%s\n' 'other-session [Created 2m ago] ' ;;
+      exited) printf '%s\n' 'fixture-zellij [Created 2m ago] (EXITED - attach to resurrect)' ;;
+      live)
+        if [ "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" = tabs ] && [ -e "${FM_TEST_ZELLIJ_CLOSE_MARK:-}" ]; then
+          printf '%s\n' 'fixture-zellij [Created 2m ago] (EXITED - attach to resurrect)'
+        else
+          printf '%s\n' 'fixture-zellij [Created 2m ago] '
+        fi ;;
+    esac ;;
   '--session fixture-zellij action list-panes --json')
     if [ -e "${FM_TEST_ZELLIJ_CLOSE_MARK:-}" ]; then
       [ "${FM_TEST_ZELLIJ_CLOSE_DURING:-}" != tabs ] || exit 1
@@ -1392,19 +1396,23 @@ SH
 chmod +x "$FAKEBIN/zellij"
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fixture-zellij:7" \
   "backend=zellij" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
-for observation in matching foreign query-failed session-absent sessions-failed closed-during-tabs vanished-tab; do
-  tab=unrelated-task tabs_fail=0 session=fixture-zellij sessions_fail=0 closing=
+for observation in matching foreign query-failed session-absent session-exited inventory-empty sessions-failed closed-during-tabs vanished-tab; do
+  tab=unrelated-task tabs_fail=0 sessions=live closing=
   case "$observation" in
     matching)
       tab=fm-local-mate
       expected_exists=true
       expected_detail='no current-state source available (endpoint present, agent unverified)' ;;
-    foreign|session-absent)
-      [ "$observation" != session-absent ] || session=other-session
+    foreign|session-absent|session-exited|inventory-empty)
+      case "$observation" in
+        session-absent) sessions=absent ;;
+        session-exited) sessions=exited ;;
+        inventory-empty) sessions=empty ;;
+      esac
       expected_exists=false
       expected_detail='backend target gone: fixture-zellij:7' ;;
     query-failed|sessions-failed)
-      if [ "$observation" = query-failed ]; then tabs_fail=1; else session=other-session sessions_fail=1; fi
+      if [ "$observation" = query-failed ]; then tabs_fail=1; else sessions=failed; fi
       expected_exists=null
       expected_detail='backend unreachable (zellij endpoint state unverified)' ;;
     closed-during-tabs|vanished-tab)
@@ -1414,12 +1422,12 @@ for observation in matching foreign query-failed session-absent sessions-failed 
   esac
   mate_state=$(FM_TEST_ZELLIJ_TAB="$tab" FM_TEST_ZELLIJ_TABS_FAIL="$tabs_fail" \
     FM_TEST_ZELLIJ_CLOSE_DURING="$closing" FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-mate-direct-$observation" \
-    FM_TEST_ZELLIJ_SESSION="$session" FM_TEST_ZELLIJ_SESSIONS_FAIL="$sessions_fail" read_local_mate)
+    FM_TEST_ZELLIJ_SESSIONS="$sessions" read_local_mate)
   [ "$mate_state" = "state: unknown · source: none · $expected_detail" ] \
     || fail "the standalone read did not respect label-bound Zellij presence"
   FM_TEST_ZELLIJ_TAB="$tab" FM_TEST_ZELLIJ_TABS_FAIL="$tabs_fail" \
     FM_TEST_ZELLIJ_CLOSE_DURING="$closing" FM_TEST_ZELLIJ_CLOSE_MARK="$TMP_ROOT/zellij-mate-writer-$observation" \
-    FM_TEST_ZELLIJ_SESSION="$session" FM_TEST_ZELLIJ_SESSIONS_FAIL="$sessions_fail" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+    FM_TEST_ZELLIJ_SESSIONS="$sessions" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
     || fail "the Zellij endpoint blocked summary publication"
   jq -e --argjson exists "$expected_exists" '
     any(.endpoints[]; .id == "local-mate" and .state == "unknown"
@@ -1681,54 +1689,27 @@ FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_R
 jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
   and any(.endpoints[]; .id == "ledger-task" and .state == "failed" and .source == "run-step")' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "an older green event exempted a newer cancelled head"
-for pr_observation in saved closed; do
-  if [ "$pr_observation" = closed ]; then
-    (umask 077; printf '%s\n' "$fixture_pr" > "$rendered_home/state/ledger-task.pr-poll-closed")
-    state=$(FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
-      FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed \
-      run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
-    assert_contains "$state" "state: done · source: run-step · checks green on attributed run · PR observed closed without merging" \
-      "recorded closure should qualify the attributed run verdict"
-  fi
-  FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
-    FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
-    || fail "the writer did not publish the historical green run"
-  jq -e '(.valid | not) and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
-    and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
-    "$rendered_home/state/home-summary.json" >/dev/null \
-    || fail "the writer exempted terminal work using $pr_observation PR evidence"
-done
-unlink "$rendered_home/state/ledger-task.pr-poll-closed"
+FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
+  FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish the historical green run"
+jq -e '(.valid | not) and .invalidity == {kind:"terminal_in_flight",ids:["ledger-task"]}
+  and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "the writer exempted terminal work using saved PR evidence"
+
+cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-live-monitor.meta"
+sed '/^pr=/d; /^pr_head=/d' "$TMP_ROOT/before-live-monitor.meta" > "$rendered_home/state/ledger-task.meta"
+FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_STATUS=ci FM_TEST_RUN_CI_GREEN=1 \
+  run_rendered_fixture "$WRITER" || fail "the writer did not publish the live CI monitor"
+jq -e '.valid and .invalidity == {kind:null,ids:[]}
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
+    and .doing == "checks green in attributed run (CI monitor running)")' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "the writer did not keep the live monitor in flight after checks passed"
+mv "$TMP_ROOT/before-live-monitor.meta" "$rendered_home/state/ledger-task.meta"
 
 git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m next
 next_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
-git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
-git clone -q --no-local "$cancelled_worktree" "$TMP_ROOT/pipeline-green"
-git -C "$TMP_ROOT/pipeline-green" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m pipeline
-native_head=$(git -C "$TMP_ROOT/pipeline-green" rev-parse HEAD)
-if git -C "$cancelled_worktree" cat-file -e "$native_head^{commit}" 2>/dev/null; then
-  fail "the pipeline commit must be absent from the worker's object store"
-fi
-native_short=${native_head:0:8}
-wrong_short=0${native_short:1}
-[ "$wrong_short" != "$native_short" ] || wrong_short=1${native_short:1}
-for native_report in matching conflicting omitted; do
-  short_head=$native_short omitted=0
-  case "$native_report" in
-    conflicting) short_head=$wrong_short ;;
-    omitted) omitted=1 ;;
-  esac
-  state=$(FM_TEST_ACTIVE_RUN_HEAD="$short_head" FM_TEST_RUN_FULL_HEAD="$native_head" FM_TEST_RUN_PR="$fixture_pr" \
-    FM_TEST_RUN_HEAD_OMITTED="$omitted" FM_TEST_RUN_STATUS=ci FM_TEST_RUN_PIPELINE_OWNED=1 FM_TEST_RUN_CI_GREEN=1 \
-    run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
-  assert_contains "$state" "state: done · source: run-step" "native CI evidence remains attributed through pipeline custody"
-  if [ "$native_report" = matching ]; then
-    assert_contains "$state" "run head: $native_head" "retain the corroborated native hash absent from the worker's object store"
-  else
-    assert_not_contains "$state" "run head:" "omit the native hash when the reported head is $native_report"
-  fi
-done
-git -C "$cancelled_worktree" update-ref HEAD "$next_head" "$cancelled_head"
 FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
   FM_TEST_RUN_STATUS=awaiting_approval \
   FM_TEST_RUNS_LIST="running fm/ledger-task ${next_head:0:7} 2026-07-30 22:05" \
