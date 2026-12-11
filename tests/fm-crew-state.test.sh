@@ -1820,7 +1820,20 @@ test_no_run_idle_pane_uses_log() {
   arm_idle_record "$d/state" feat-i
   # An unavailable Perl binary must not mask readable status history.
   printf '#!/usr/bin/env bash\nexit 127\n' > "$d/fakebin/perl"
-  chmod +x "$d/fakebin/perl"
+  ln -s "$ROOT/bin/fm-timeout-lib.sh" "$d/fakebin/timeout-lib.sh"
+  cat > "$d/fakebin/timeout" <<'SH'
+#!/usr/bin/env bash
+. "${0%/*}/timeout-lib.sh"
+signal=TERM
+case "$1" in
+  -s) signal=$2; shift 2 ;;
+  -k) shift 2 ;;
+esac
+seconds=$1
+shift
+fm_run_bash_timeout "$seconds" "$signal" "$@"
+SH
+  chmod +x "$d/fakebin/perl" "$d/fakebin/timeout"
   local out; out=$(run_crew_state "$d" feat-i action)
   assert_contains "$out" "state: parked" "needs-decision log -> parked"
   assert_contains "$out" "source: status-log" "idle pane -> status-log source"

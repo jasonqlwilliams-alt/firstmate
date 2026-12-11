@@ -144,7 +144,7 @@ async function verifyMetadata(samples, concurrency, deadline, library, script) {
   return [...first, ...refreshed].filter(sample => !sample.invalid);
 }
 
-async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, rowsFile, captured, state, files) {
+async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, rowsFile, captured, state, backlogFile, files) {
   const checkouts = await confirmBatches(files.map(file => ({ ...proof(), file })), concurrency, checkoutDeadline,
     sample => confirm(sample, async () => JSON.parse(await readFile(sample.file, "utf8"))));
   const rows = (await readFile(rowsFile, "utf8")).trimEnd().split("\n").filter(Boolean);
@@ -158,9 +158,14 @@ async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, 
     fm_backend_metadata_generation_is_current "$2" "$3" || exit "$?"
     printf 'current\n'
   `);
+  await new Promise((resolve, reject) => {
+    execFile("bash", ["-c", 'backlog_json > "$1"', "fm-report-backlog", backlogFile],
+      error => error ? reject(error) : resolve());
+  });
+  await drainChanges();
   return {
     checkouts: checkouts.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json")),
-    metadata: Object.fromEntries(metadata.map(sample => [sample.id, sample.result])),
+    metadata: Object.fromEntries(metadata.filter(sample => !sample.invalid).map(sample => [sample.id, sample.result])),
   };
 }
 
@@ -212,9 +217,9 @@ try {
     const witness = observe(...args);
     if (witness) process.stdout.write(JSON.stringify(witness));
   } else if (mode === "confirm") {
-    const [concurrency, checkoutDeadline, metadataDeadline, rows, captured, state, ...files] = args;
+    const [concurrency, checkoutDeadline, metadataDeadline, rows, captured, state, backlogFile, ...files] = args;
     const confirmed = await confirmSnapshot(Number(concurrency), Number(checkoutDeadline), Number(metadataDeadline),
-      rows, captured, state, files);
+      rows, captured, state, backlogFile, files);
     writeSync(1, JSON.stringify(confirmed) + "\n");
     process.exit(0);
   } else if (mode === "standalone") {

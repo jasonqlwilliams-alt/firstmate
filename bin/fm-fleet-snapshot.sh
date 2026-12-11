@@ -671,36 +671,23 @@ prefetch_task_observations() {  # <meta> <id>
     backend=$(fm_backend_of_meta "$meta")
     target=$(fm_backend_target_of_meta "$meta")
     case "$backend" in herdr|zellij) agent_alive=unknown ;; esac
-    if [ "$kind" != secondmate ] && [[ "$backend" != herdr && "$backend" != zellij ]]; then
-      crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
-      current_pid=$!
-    fi
-    if [ "$kind" = secondmate ] && [[ "$backend" != tmux && "$backend" != herdr && "$backend" != zellij ]]; then
-      agent_alive=unknown
-    elif [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
-      && snapshot_task_generation_is_current "$meta" "$id"; then
-      if [ "$kind" = secondmate ]; then
-        agent_alive=unknown
-        endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
-          env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
-            . "$1/fm-backend.sh"
-            fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$2" "$3" "$4"
-          ' fm-secondmate-endpoint "$SCRIPT_DIR" "$id" \
-            "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
-        endpoint_observation=${endpoint_sample##*$'\n'}
-        case "$endpoint_observation" in
-          alive) endpoint_exists=true; agent_alive=alive ;;
-          dead) endpoint_exists=true; agent_alive=dead ;;
-          present) endpoint_exists=true ;;
-          missing)
-            endpoint_exists=false
-            [ "$backend" = zellij ] || agent_alive=dead ;;
-          *) endpoint_observation=unverified ;;
-        esac
-      elif [[ "$backend" = herdr || "$backend" = zellij ]]; then
-        endpoint_observation=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
-          fm_backend_run_timed "$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))" \
-            fm_backend_report_endpoint_state "$backend" "$target" "fm-$id") || endpoint_observation=unverified
+    if [ "$kind" != secondmate ] && [[ "$backend" = herdr || "$backend" = zellij ]]; then
+      (
+        if [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+          && snapshot_task_generation_is_current "$meta" "$id"; then
+          endpoint_observation=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
+            fm_backend_run_timed "$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))" \
+              fm_backend_report_endpoint_state "$backend" "$target" "fm-$id") || endpoint_observation=unverified
+        fi
+        printf '%s\n' "$endpoint_observation" > "$endpoint_file" || exit 1
+        printf '%s\n' "$endpoint_observation"
+      ) | (
+        crew_state_json "$id" "$meta" "$status_capture" 3<&0 </dev/null > "$current_file"
+        current_rc=$?
+        IFS= read -r _ || true
+        exit "$current_rc"
+      ) || current_rc=1
+      if IFS= read -r endpoint_observation < "$endpoint_file"; then
         case "$endpoint_observation" in
           present) endpoint_exists=true ;;
           missing)
@@ -708,18 +695,49 @@ prefetch_task_observations() {  # <meta> <id>
             [ "$backend" = zellij ] || agent_alive=dead ;;
         esac
       else
-        presence_rc=0
-        fm_backend_target_exists "$backend" "$target" "fm-$id" \
-          >/dev/null 2>&1 || presence_rc=$?
-        case "$presence_rc:$backend" in
-          0:*) endpoint_exists=true ;;
-          2:tmux) endpoint_exists=null ;;
-          *) endpoint_exists=false ;;
-        esac
+        current_rc=1
       fi
-    fi
-    if [ -z "$current_pid" ]; then
-      crew_state_json "$id" "$meta" "$status_capture" "$endpoint_observation" > "$current_file" || current_rc=1
+    else
+      if [ "$kind" != secondmate ]; then
+        crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
+        current_pid=$!
+      fi
+      if [ "$kind" = secondmate ] && [[ "$backend" != tmux && "$backend" != herdr && "$backend" != zellij ]]; then
+        agent_alive=unknown
+      elif [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+        && snapshot_task_generation_is_current "$meta" "$id"; then
+        if [ "$kind" = secondmate ]; then
+          agent_alive=unknown
+          endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
+            env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
+              . "$1/fm-backend.sh"
+              fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$2" "$3" "$4"
+            ' fm-secondmate-endpoint "$SCRIPT_DIR" "$id" \
+              "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
+          endpoint_observation=${endpoint_sample##*$'\n'}
+          case "$endpoint_observation" in
+            alive) endpoint_exists=true; agent_alive=alive ;;
+            dead) endpoint_exists=true; agent_alive=dead ;;
+            present) endpoint_exists=true ;;
+            missing)
+              endpoint_exists=false
+              [ "$backend" = zellij ] || agent_alive=dead ;;
+            *) endpoint_observation=unverified ;;
+          esac
+        else
+          presence_rc=0
+          fm_backend_target_exists "$backend" "$target" "fm-$id" \
+            >/dev/null 2>&1 || presence_rc=$?
+          case "$presence_rc:$backend" in
+            0:*) endpoint_exists=true ;;
+            2:tmux) endpoint_exists=null ;;
+            *) endpoint_exists=false ;;
+          esac
+        fi
+      fi
+      if [ "$kind" = secondmate ]; then
+        crew_state_json "$id" "$meta" "$status_capture" "$endpoint_observation" > "$current_file" || current_rc=1
+      fi
     fi
   fi
 
@@ -2245,7 +2263,7 @@ snapshot_observe_checkouts() {
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
   local tasks_file=$1 current_file=${2:-} rows no_status='{}' no_activities
   local rows_file="$JSON_TRANSPORT_DIR/acceptance-rows" accepted="$JSON_TRANSPORT_DIR/acceptance.json"
-  local receipt started confirm_deadline
+  local receipt started deadline confirm_deadline
   local -a receipts=()
   local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))
   rows=$(jq -nr \
@@ -2256,20 +2274,22 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
     | unique_by(.[0])[] | @tsv
   ') || return 1
   printf '%s\n' "$rows" > "$rows_file" || return 1
-  printf '{}\n' > "$accepted" || return 1
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
-  if [ -n "$rows" ] && started=$(fm_monotonic_ms); then
-    local reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
-    confirm_deadline=$((started + budget_ms - reserve_ms / 2))
-    snapshot_observe_checkouts "$rows" "$((started + budget_ms - 2 * reserve_ms))" || return 1
-    for receipt in "$JSON_TRANSPORT_DIR/"*.checkout.json; do
-      [ ! -s "$receipt" ] || receipts+=("$receipt")
-    done
-    snapshot_read_checkout "$confirm_deadline" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
+  started=$(fm_monotonic_ms) || return 1
+  local reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
+  deadline=$((started + budget_ms))
+  confirm_deadline=$((deadline - reserve_ms / 2))
+  snapshot_observe_checkouts "$rows" "$((started + budget_ms - 2 * reserve_ms))" || return 1
+  for receipt in "$JSON_TRANSPORT_DIR/"*.checkout.json; do
+    [ ! -s "$receipt" ] || receipts+=("$receipt")
+  done
+  (
+    export -f backlog_json
+    export BACKLOG SNAPSHOT_TODAY SNAPSHOT_NOW FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS
+    snapshot_read_checkout "$deadline" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
       "$((confirm_deadline - reserve_ms / 2))" "$((confirm_deadline - reserve_ms / 8))" \
-      "$rows_file" "$SNAPSHOT_TASK_DIR" "$STATE" ${receipts[@]+"${receipts[@]}"} > "$accepted" \
-      || printf '{}\n' > "$accepted" || return 1
-  fi
+      "$rows_file" "$SNAPSHOT_TASK_DIR" "$STATE" "$BACKLOG_AFTER_JSON_FILE" ${receipts[@]+"${receipts[@]}"}
+  ) > "$accepted" || return 1
   jq -r --rawfile rows "$rows_file" '
     (.metadata // {}) as $verified
     | $rows | split("\n")[] | select(length > 0) | split("\t")[0] as $id
@@ -2389,6 +2409,7 @@ for SNAPSHOT_ATTEMPT in 1 2 3; do
     JSON_TRANSPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.XXXXXX") \
       || { echo "fm-fleet-snapshot: temporary transport directory creation failed" >&2; exit 1; }
     BACKLOG_JSON_FILE="$JSON_TRANSPORT_DIR/backlog.json"
+    BACKLOG_AFTER_JSON_FILE="$JSON_TRANSPORT_DIR/backlog-after.json"
     TASKS_JSON_FILE="$JSON_TRANSPORT_DIR/tasks.json"
     UNVERIFIED_TASK_IDS_FILE="$JSON_TRANSPORT_DIR/unverified-task-ids"
     printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
@@ -2412,8 +2433,7 @@ for SNAPSHOT_ATTEMPT in 1 2 3; do
         || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
     fi
 
-    BACKLOG_AFTER_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
-    [ "$BACKLOG_JSON" != "$BACKLOG_AFTER_JSON" ] || break
+    [ "$BACKLOG_JSON" != "$(<"$BACKLOG_AFTER_JSON_FILE")" ] || break
     cleanup_json_files || exit 1
   fi
   if [ "$SNAPSHOT_ATTEMPT" = 3 ]; then

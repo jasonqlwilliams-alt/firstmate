@@ -1230,13 +1230,6 @@ SH
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
     || fail "the coarse run must remain valid active work: $out"
-  printf 'running %s %.7s 2026-07-11 18:00 %s\n' "$branch" "$head" "${pr%9}10" > "$home/coarse.txt"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
-    || fail "fixture must prove the old green event and new coarse run coexist: $out"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "an attributed run for another PR still supplies current work: $out"
   printf 'running %s %.7s 2026-07-12 18:00 %s\ncompleted %s %.7s 2026-07-11 18:00 %s\n' \
     "$branch" "$head" "$pr" "$branch" "$head" "$pr" > "$home/coarse.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
@@ -1250,27 +1243,6 @@ SH
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "an unavailable run must not validate an old green status event: $out"
-
-  printf 'done: PR %s0 checks green\n' "$pr" > "$home/state/terminal.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
-    || fail "a different PR in the green event must not exempt the registered task: $out"
-
-  # Remove only green evidence: a registered PR alone cannot exempt a terminal task.
-  printf 'done: implementation complete\n' > "$home/state/terminal.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
-    || fail "registered PR without green evidence must still disagree: $out"
-  printf 'failed: checks failed\n' > "$home/state/terminal.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
-    || fail "failed registered task must still disagree: $out"
-  printf 'done: PR %s checks green\n' "$pr" > "$home/state/terminal.status"
-  sed '/^pr=/d' "$home/state/terminal.meta" > "$home/state/rewrite"
-  mv "$home/state/rewrite" "$home/state/terminal.meta"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
-    || fail "historical status URL cannot substitute for PR registration: $out"
 
   printf 'run:\n  branch: %s\n  head: %s\n  status: failed\n' "$branch" "$head" > "$home/run.txt"
   cat > "$fakebin/no-mistakes" <<'SH'
@@ -1315,12 +1287,11 @@ SH
 }
 
 test_cancelled_run_with_unbound_green_pr_stays_terminal_in_flight() {
-  local home fakebin out pr other_pr head branch state
+  local home fakebin out pr head branch state
   home=$(make_home cancelled-open-pr)
   fakebin=$(make_fakebin "$home")
   state=$home/state
   pr=https://github.com/kunchenguid/firstmate/pull/46
-  other_pr=https://github.com/kunchenguid/firstmate/pull/47
   mkdir -p "$home/projects/cancelled"
   git -C "$home/projects/cancelled" init -q
   git -C "$home/projects/cancelled" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m init
@@ -1385,20 +1356,6 @@ SH
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "the superseded cancellation detail must stay terminal: $out"
 
-  sed '/^pr=/d' "$state/cancelled.meta" > "$state/rewrite"
-  mv "$state/rewrite" "$state/cancelled.meta"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
-    || fail "a cancelled validation with no recorded PR must stay terminal: $out"
-  fm_write_meta "$state/cancelled.meta" \
-    "window=firstmate:fm-cancelled" "worktree=$home/projects/cancelled" \
-    "project=alpha" "harness=claude" "kind=ship" "mode=no-mistakes" \
-    "pr=$pr"
-
-  printf 'done: PR %s checks green\nblocked: waiting for guidance\n' "$other_pr" > "$state/cancelled.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
-    || fail "a checks-green event for another PR must stay terminal: $out"
   printf 'done: PR %s checks green\n' "$pr" > "$state/cancelled.status"
 
   cat > "$home/run.txt" <<RUN

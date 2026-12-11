@@ -976,7 +976,7 @@ fi
 
 if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && [[ "$TASK_BACKEND" = herdr || "$TASK_BACKEND" = zellij ]]; then
   if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-    report_endpoint=${FM_CREW_STATE_ENDPOINT_OBSERVATION:-unverified}
+    IFS= read -r report_endpoint <&3 || report_endpoint=unverified
   else
     report_endpoint=$(fm_backend_run_timed "$((10#$ENDPOINT_TIMEOUT * 1000))" \
       fm_backend_report_endpoint_state "$TASK_BACKEND" "$BACKEND_TARGET" "$EXPECTED_LABEL") || report_endpoint=unreadable
