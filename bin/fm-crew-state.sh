@@ -673,7 +673,7 @@ emit_attributed_run() {
     fi
     if [ "$checkout_current" = true ]; then
       if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-        printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
+        printf 'run-checkout\t%s\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD" "${5:-}"
       fi
     elif [ "$1:$2" != blocked:status-log ]; then
       emit unknown none "worktree changed during run state read" "${4:-}"
@@ -911,14 +911,27 @@ if [ "$HAVE_RUN" = 1 ]; then
       ;;
   esac
 
+  green_head=
   if [ "$RUN_STATE" = "done" ] && [ "$RUN_SOURCE" = full ]; then
     case "$RUN_DETAIL" in
       checks\ green:*)
-        [ -z "$RUN_PR" ] || RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
+        if [ -n "$RUN_PR" ]; then
+          RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
+          if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+            green_head=$(strip_quotes "$(nm_field head)")
+            case "$green_head" in
+              ''|*[!0-9a-f]*) green_head= ;;
+              *)
+                if [ "${#green_head}" -ne 40 ] && [ "${#green_head}" -ne 64 ]; then
+                  green_head=$(fm_nm_resolve_commit "$WT" "$green_head")
+                fi ;;
+            esac
+          fi
+        fi
         ;;
     esac
   fi
-  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION"
+  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION" "$green_head"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------

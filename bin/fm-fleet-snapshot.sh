@@ -333,7 +333,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false run_branch= run_head= herdr_endpoint= remaining target
+  local daemon_reachable=false run_branch= run_head= attributed_head= herdr_endpoint= remaining
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -352,7 +352,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   )
   case "$raw" in
     run-checkout$'\t'*$'\n'*)
-      IFS=$'\t' read -r _ run_branch run_head <<< "${raw%%$'\n'*}"
+      IFS=$'\t' read -r _ run_branch run_head attributed_head <<< "${raw%%$'\n'*}"
       raw=${raw#*$'\n'}
       ;;
   esac
@@ -369,14 +369,17 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       raw=${raw#*$'\n'}
       ;;
   esac
-  if [ -z "$herdr_endpoint" ] && [ -n "$run_head" ] \
-    && [ "$(fm_backend_of_meta "$captured_meta")" = herdr ] \
-    && ! fm_backend_endpoint_parked_retained "$captured_meta" "$STATE"; then
+  if [ -z "$herdr_endpoint" ] && [ "$#" -eq 3 ] \
+    && [ "$(fm_backend_of_meta "$captured_meta")" = herdr ]; then
     remaining=$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT - $(date +%s)))
-    target=$(fm_backend_target_of_meta "$captured_meta")
-    if [ "$remaining" -gt 0 ] && [ -n "$target" ]; then
-      herdr_endpoint=$(FM_BACKEND_HERDR_ENDPOINT_META="$captured_meta" \
-        fm_backend_run_timed "$((remaining * 1000))" fm_backend_endpoint_state herdr "$target") || herdr_endpoint=unreadable
+    if [ "$remaining" -gt 0 ]; then
+      herdr_endpoint=$(fm_run_timed --kill "$remaining" env FM_BACKEND_HERDR_ENDPOINT_META="$captured_meta" bash -c '
+        . "$1/fm-backend.sh"
+        fm_backend_metadata_generation_is_current "$2" "$3/$4.meta" || exit 1
+        fm_backend_endpoint_parked_retained "$2" "$3" && exit 1
+        target=$(fm_backend_target_of_meta "$2") && [ -n "$target" ] || exit 1
+        fm_backend_endpoint_state herdr "$target"
+      ' fm-herdr-endpoint "$SCRIPT_DIR" "$captured_meta" "$STATE" "$id" 2>/dev/null) || herdr_endpoint=unreadable
     fi
   fi
   raw=${raw%%$'\n'*}
@@ -397,9 +400,10 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
     --argjson daemon_reachable "$daemon_reachable" --arg branch "$run_branch" --arg head "$run_head" \
+    --arg attributed_head "$attributed_head" \
     --arg herdr_endpoint "$herdr_endpoint" \
     '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}
-     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head}} end
+     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head,attributed_head:$attributed_head}} end
      | if $herdr_endpoint == "" then . else . + {herdr_endpoint:$herdr_endpoint} end'
 }
 
@@ -668,7 +672,7 @@ prefetch_task_observations() {  # <meta> <id>
   local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
   local status_log status_capture report_path report_capture
   local kind='' backend target endpoint_exists=null agent_alive=not_checked generation_status=0 generation_detail
-  local endpoint_sample presence_rc='' observed_agent=unverified
+  local endpoint_sample presence_rc observed_agent=unverified
   [ ! -f "$meta.refused" ] || return 0
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
@@ -710,39 +714,29 @@ prefetch_task_observations() {  # <meta> <id>
         endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
           env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
             . "$1/fm-backend.sh"
-            case "$2" in
-              tmux|herdr) fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$5" "$6" "$7" ;;
-              zellij)
-                presence_rc=0
-                fm_backend_target_exists "$2" "$3" "$4" >/dev/null || presence_rc=$?
-                printf "%s\n" "$presence_rc" ;;
-            esac
-          ' fm-secondmate-endpoint "$SCRIPT_DIR" "$backend" "$target" "fm-$id" "$id" \
+            fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$2" "$3" "$4"
+          ' fm-secondmate-endpoint "$SCRIPT_DIR" "$id" \
             "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
-        presence_rc=${endpoint_sample%%$'\n'*}
         observed_agent=${endpoint_sample##*$'\n'}
         case "$observed_agent" in
-          alive) presence_rc=0; agent_alive=alive ;;
-          dead) presence_rc=0; agent_alive=dead ;;
-          present) presence_rc=0 ;;
-          missing) presence_rc=1; agent_alive=dead ;;
-          unverified) presence_rc=2 ;;
-          *)
-            case "$presence_rc" in
-              0) observed_agent=present ;;
-              *) observed_agent=unverified ;;
-            esac ;;
+          alive) endpoint_exists=true; agent_alive=alive ;;
+          dead) endpoint_exists=true; agent_alive=dead ;;
+          present) endpoint_exists=true ;;
+          missing)
+            endpoint_exists=false
+            [ "$backend" = zellij ] || agent_alive=dead ;;
+          *) observed_agent=unverified ;;
         esac
       else
         presence_rc=0
-        FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "$target" "fm-$id" \
+        fm_backend_target_exists "$backend" "$target" "fm-$id" \
           >/dev/null 2>&1 || presence_rc=$?
+        case "$presence_rc:$backend" in
+          0:*) endpoint_exists=true ;;
+          2:tmux) endpoint_exists=null ;;
+          *) endpoint_exists=false ;;
+        esac
       fi
-      case "$presence_rc:$backend" in
-        0:*) endpoint_exists=true ;;
-        2:tmux|2:herdr|:*) endpoint_exists=null ;;
-        *) endpoint_exists=false ;;
-      esac
     fi
     if [ "$kind" = secondmate ]; then
       crew_state_json "$id" "$meta" "$status_capture" "$observed_agent" > "$current_file" || current_rc=1
@@ -1190,7 +1184,7 @@ FM_GREEN_RUN_PR_JQ='
      | split(" · run PR: ") | select(length == 2 and .[1] != "") | .[1]) // null;
 '
 
-secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json> <registered-prs>
+secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json> <green-run-exemptions>
   jq -n \
     --arg generated "$SNAPSHOT_NOW" \
     --argjson generated_epoch "$SNAPSHOT_EPOCH" \
@@ -1202,8 +1196,8 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
     --argjson checks "$3" \
-    --rawfile registered_prs "$4" \
-    --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS$FM_BACKLOG_INVENTORY_JQ_DEFS$FM_GREEN_RUN_PR_JQ"'
+    --slurpfile green_runs "$4" \
+    --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS$FM_BACKLOG_INVENTORY_JQ_DEFS"'
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
       | any($backlog.records[]?; .structured and .state != "done" and .id == $id
@@ -1211,8 +1205,6 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
     def check_owned: .id as $id | $checks | index($id) != null;
     ($backlog[0]) as $backlog
     | ($tasks[0]) as $tasks
-    | ($registered_prs | split("\n") | map(select(length > 0) | split("\t")
-       | {key:.[0],value:(.[1:] | join("\t"))}) | from_entries) as $prs
     | def trunc($n):
       tostring | gsub("\\s+"; " ")
       | if length > $n then .[:$n] + "…" else . end;
@@ -1273,9 +1265,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <regis
          | select(held_child($backlog) | not)
          | select(transitioning | not)
          | select(.id == $work.id and (.current_state.state == "done" or .current_state.state == "failed"))
-         | select((green_run_pr as $run_pr
-                   | ($prs[.id] // (if .pr.source == "meta" then .pr.url else "" end)) as $registered_pr
-                   | $run_pr != null and ($registered_pr == "" or $registered_pr == $run_pr)) | not)
+         | select(.id as $id | $green_runs[0] | index($id) == null)
          | {id,state:.current_state.state} ]) as $terminal_in_flight
     | ([if $backlog.present != true then
           {kind:"missing_backlog",ids:[],reason:"missing structured backlog"}
@@ -2286,16 +2276,16 @@ snapshot_observe_checkouts() {
   done
 }
 
-snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file] [registered-prs]
-  local tasks_file=$1 current_file=${2:-} registered_prs=${3:-} rows no_status='{}' no_activities
+snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file] [green-run-exemptions]
+  local tasks_file=$1 current_file=${2:-} green_runs=${3:-} rows no_status='{}' no_activities
   local rows_file="$JSON_TRANSPORT_DIR/acceptance-rows" accepted="$JSON_TRANSPORT_DIR/acceptance.json"
   local receipt started confirm_deadline
   local -a receipts=()
   local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))
-  rows=$(jq -nr --arg registered_prs "$registered_prs" \
+  rows=$(jq -nr --arg green_runs "$green_runs" \
     --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" "$FM_GREEN_RUN_PR_JQ"'
     [ ($tasks[0][] | select(.kind != null and .remote == null)
-         | [.id, ($registered_prs != "" and .kind != "secondmate" and green_run_pr != null),
+         | [.id, ($green_runs != "" and .kind != "secondmate" and green_run_pr != null),
             .current_state.run_checkout.branch, .current_state.run_checkout.head]),
       ($current[0].records[]? | select(.remote == false) | [.id,false]) ]
     | unique_by(.[0])[] | @tsv
@@ -2303,7 +2293,6 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
   printf '%s\n' "$rows" > "$rows_file" || return 1
   printf '{}\n' > "$accepted" || return 1
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
-  if [ -n "$registered_prs" ]; then : > "$registered_prs" || return 1; fi
   if [ -n "$rows" ] && started=$(fm_monotonic_ms); then
     local reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
     confirm_deadline=$((started + budget_ms - reserve_ms / 2))
@@ -2321,12 +2310,15 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
     | $rows | split("\n")[] | select(length > 0) | split("\t")[0] as $id
     | select($verified[$id].state != "current") | $id
   ' "$accepted" > "$UNVERIFIED_TASK_IDS_FILE" || return 1
-  if [ -n "$registered_prs" ]; then
-    jq -r --rawfile rows "$rows_file" '
+  if [ -n "$green_runs" ]; then
+    jq --slurpfile tasks "$tasks_file" "$FM_GREEN_RUN_PR_JQ"'
       (.metadata // {}) as $verified
-      | $rows | split("\n")[] | split("\t") | select(.[1] == "true") | .[0] as $id
-      | select($verified[$id].state == "current") | $id + "\t" + $verified[$id].pr
-    ' "$accepted" > "$registered_prs" || return 1
+      | [ $tasks[0][] | green_run_pr as $run_pr | select($run_pr != null)
+          | $verified[.id] as $registration | select($registration.state == "current")
+          | select($registration.pr == "" or $registration.pr == $run_pr)
+          | select($registration.prHead == "" or $registration.prHead == .current_state.run_checkout.attributed_head)
+          | .id ]
+    ' "$accepted" > "$green_runs" || return 1
   fi
   if [ -s "$UNVERIFIED_TASK_IDS_FILE" ]; then
     no_status=$(status_event_json "") || return 1
@@ -2461,10 +2453,10 @@ REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
   || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
 
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
-  REGISTERED_GREEN_RUN_PRS="$JSON_TRANSPORT_DIR/registered-green-run-prs"
-  snapshot_revalidate_task_observations "$TASKS_JSON_FILE" "" "$REGISTERED_GREEN_RUN_PRS" \
+  GREEN_RUN_EXEMPTIONS="$JSON_TRANSPORT_DIR/green-run-exemptions.json"
+  snapshot_revalidate_task_observations "$TASKS_JSON_FILE" "" "$GREEN_RUN_EXEMPTIONS" \
     || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
-  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$REGISTERED_GREEN_RUN_PRS" \
+  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$GREEN_RUN_EXEMPTIONS" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0
 fi

@@ -114,8 +114,8 @@ function readMetadata(timeout, library, script, args) {
       fm_run_timed --kill "$seconds" bash -c "$@"
     `, "fm-report-metadata", library, String(timeout), script, "fm-report-metadata", library, ...args],
     (error, stdout) => {
-      const receipt = !error && /^current\t([^\r\n]*)\n$/.exec(stdout);
-      if (receipt) resolve({ state: "current", pr: receipt[1] });
+      const receipt = !error && /^current\t([^\t\r\n]*)\t([^\t\r\n]*)\n$/.exec(stdout);
+      if (receipt) resolve({ state: "current", pr: receipt[1], prHead: receipt[2] });
       else if (error?.code === 1) resolve({ state: "replaced" });
       else resolve(null);
     });
@@ -158,9 +158,12 @@ async function confirmSnapshot(concurrency, checkoutDeadline, metadataDeadline, 
   const metadata = await verifyMetadata(samples, concurrency, metadataDeadline, dirname(process.argv[1]), `
     . "$1/fm-backend.sh"
     fm_backend_metadata_generation_is_current "$2" "$3" "$4" || exit "$?"
-    pr=
-    if [ -n "$4" ]; then pr=$(fm_meta_get "$4" pr) || exit 2; fi
-    printf 'current\t%s\n' "$pr"
+    pr= pr_head=
+    if [ -n "$4" ]; then
+      pr=$(fm_meta_get "$4" pr) || exit 2
+      pr_head=$(fm_meta_get "$4" pr_head) || exit 2
+    fi
+    printf 'current\t%s\t%s\n' "$pr" "$pr_head"
   `);
   return {
     checkouts: checkouts.filter(sample => !sample.invalid).map(sample => basename(sample.file, ".checkout.json")),
@@ -180,7 +183,7 @@ async function confirmStandalone(deadline, worktree, branch, head, library, live
     [ -f "$2" ] && [ -r "$2" ] || exit 2
     identity=$(fm_backend_endpoint_park_identity "$2") || exit 2
     [ "$identity" = "$3" ] && [ "$(fm_meta_get "$2" worktree)" = "$4" ] || exit 1
-    printf 'current\t\n'
+    printf 'current\t\t\n'
   `);
   if (!launch) return "generation-unverified";
   if (launch.result.state === "replaced") return "generation-replaced";

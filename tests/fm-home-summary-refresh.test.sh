@@ -1353,26 +1353,33 @@ case "$*" in
   '--session fixture-zellij action list-panes --json')
     printf '%s\n' '[{"id":7,"is_plugin":false,"tab_id":3}]' ;;
   '--session fixture-zellij action list-tabs --json')
-    printf '[{"tab_id":3,"name":"%s"}]\n' "$FM_TEST_ZELLIJ_TAB" ;;
+    printf '[{"tab_id":3,"name":"%s"}]\n' "$FM_TEST_ZELLIJ_TAB"
+    [ "${FM_TEST_ZELLIJ_TABS_FAIL:-0}" = 0 ] ;;
   *) exit 1 ;;
 esac
 SH
 chmod +x "$FAKEBIN/zellij"
 fm_write_meta "$LOCAL_PARENT/state/local-mate.meta" "window=fixture-zellij:7" \
   "backend=zellij" "kind=secondmate" "harness=codex" "worktree=$LOCAL_MATE"
-for tab in fm-local-mate unrelated-task; do
-  case "$tab" in
-    fm-local-mate)
+for observation in matching foreign query-failed; do
+  tab=unrelated-task tabs_fail=0
+  case "$observation" in
+    matching)
+      tab=fm-local-mate
       expected_exists=true
       expected_detail='no current-state source available (endpoint present, agent unverified)' ;;
-    *)
+    foreign)
       expected_exists=false
+      expected_detail='backend target gone: fixture-zellij:7' ;;
+    query-failed)
+      tabs_fail=1
+      expected_exists=null
       expected_detail='backend unreachable (zellij endpoint state unverified)' ;;
   esac
-  mate_state=$(FM_TEST_ZELLIJ_TAB="$tab" read_local_mate)
+  mate_state=$(FM_TEST_ZELLIJ_TAB="$tab" FM_TEST_ZELLIJ_TABS_FAIL="$tabs_fail" read_local_mate)
   [ "$mate_state" = "state: unknown · source: none · $expected_detail" ] \
     || fail "the standalone read did not respect label-bound Zellij presence"
-  FM_TEST_ZELLIJ_TAB="$tab" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
+  FM_TEST_ZELLIJ_TAB="$tab" FM_TEST_ZELLIJ_TABS_FAIL="$tabs_fail" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
     || fail "the Zellij endpoint blocked summary publication"
   jq -e --argjson exists "$expected_exists" '
     any(.endpoints[]; .id == "local-mate" and .state == "unknown"
@@ -1643,6 +1650,18 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]}
 
 git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m next
 next_head=$(git -C "$cancelled_worktree" rev-parse HEAD)
+cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/matching-checkout-head.meta"
+sed "s/^pr_head=.*/pr_head=$next_head/" "$TMP_ROOT/matching-checkout-head.meta" > "$rendered_home/state/ledger-task.meta"
+git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
+FM_TEST_ACTIVE_RUN_HEAD="$next_head" FM_TEST_RUN_PR="$fixture_pr" \
+  FM_TEST_RUN_STATUS=completed FM_TEST_RUN_OUTCOME=checks-passed run_rendered_fixture "$WRITER" \
+  || fail "the writer did not publish passed checks for the pipeline's descendant commit"
+jq -e '.valid and .invalidity == {kind:null,ids:[]}
+  and any(.endpoints[]; .id == "ledger-task" and .state == "done" and .source == "run-step")' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "the writer matched the PR head against the checkout instead of the run"
+git -C "$cancelled_worktree" update-ref HEAD "$next_head" "$cancelled_head"
+mv "$TMP_ROOT/matching-checkout-head.meta" "$rendered_home/state/ledger-task.meta"
 FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" \
   FM_TEST_RUN_STATUS=awaiting_approval \
   FM_TEST_RUNS_LIST="running fm/ledger-task ${next_head:0:7} 2026-07-30 22:05" \
@@ -1655,22 +1674,34 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]}
 printf '%s\n' "$socket_event" 'needs-decision [key=api]: choose an API shape' "$vendor_event" \
   >> "$rendered_home/state/ledger-task.status"
 cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.status"
-for phase in daemon-probe daemon-outage registered-check; do
+cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-checkout-race.meta"
+for phase in daemon-probe daemon-outage registered-check herdr-daemon-probe; do
   git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
-  daemon_next_head= check_next_head= daemon_down=0
+  daemon_next_head= check_next_head= pane_mark= daemon_down=0
   case "$phase" in
     daemon-probe) daemon_next_head=$next_head ;;
     daemon-outage) daemon_next_head=$next_head; daemon_down=1 ;;
     registered-check) check_next_head=$next_head ;;
+    herdr-daemon-probe)
+      daemon_next_head=$next_head pane_mark="$TMP_ROOT/herdr-checkout-race-pane"
+      {
+        sed 's/^window=.*/window=fmtest:w1:p7/; s/^backend=tmux$/backend=herdr/' "$TMP_ROOT/before-checkout-race.meta"
+        printf 'herdr_terminal_id=fixture-terminal\n'
+      } > "$rendered_home/state/ledger-task.meta" ;;
   esac
   PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" FM_TEST_REAL_HASH="$real_hash" \
     FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_PR="$fixture_pr" FM_TEST_RUN_STATUS=completed \
     FM_TEST_RUN_OUTCOME=checks-passed FM_TEST_DAEMON_NEXT_HEAD="$daemon_next_head" \
     FM_TEST_DAEMON_DOWN="$daemon_down" \
     FM_TEST_CHECK_WORKTREE="$cancelled_worktree" FM_TEST_CHECK_NEXT_HEAD="$check_next_head" \
+    FM_TEST_WORKER_PANE_MARK="$pane_mark" \
     FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 run_rendered_fixture "$WRITER" || fail "the writer did not publish during $phase"
   [ "$(git -C "$cancelled_worktree" rev-parse HEAD)" = "$next_head" ] \
     || fail "the worker HEAD differed from the fixture checkout for $phase"
+  if [ -n "$pane_mark" ]; then
+    [ -e "$pane_mark" ] && [ ! -e "$pane_mark.duplicate" ] \
+      || fail "the writer did not make one Herdr presence check after withholding the run"
+  fi
   if [ "$phase" = daemon-outage ]; then
     jq -e '.active_children == [] and [.decisions_open[].key] == ["pipeline","api","vendor"]
       and any(.holds[]; .id == "ledger-task" and (.reason | endswith("daemon socket down")))
@@ -1686,6 +1717,7 @@ for phase in daemon-probe daemon-outage registered-check; do
   cmp -s "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race.status" \
     || fail "revalidating the checkout rewrote the source status log"
 done
+mv "$TMP_ROOT/before-checkout-race.meta" "$rendered_home/state/ledger-task.meta"
 
 git -C "$cancelled_worktree" update-ref HEAD "$cancelled_head" "$next_head"
 cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-final-checkout.meta"
@@ -1829,7 +1861,7 @@ fi
 exec "$FM_TEST_REAL_GIT" "$@"
 SH
 chmod +x "$late_probe_bin/git"
-for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green acceptance-stall \
+for phase in final-relaunch pr-metadata pr-replacement-green pr-head-replacement-green pr-relaunch-green acceptance-stall \
     simultaneous-timeouts serial-budget peer-head-change peer-head-change-same-batch peer-head-change-later-batch \
     metadata-head-change metadata-stall metadata-interrupted metadata-unreadable; do
   for projection in fleet writer; do
@@ -1871,12 +1903,16 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
             [ "$phase" != metadata-unreadable ] || decisions='[]' ;;
           pr-metadata)
             metadata_pr="$checkout_mark.meta"
-            sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' \
+            sed -e 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' -e "s/^pr_head=.*/pr_head=$next_head/" \
               "$rendered_home/state/ledger-task.meta" > "$metadata_pr" ;;
         esac
-      elif [ "$phase" = pr-replacement-green ]; then
+      elif [[ "$phase" == pr-replacement-green || "$phase" == pr-head-replacement-green ]]; then
         acceptance_meta="$checkout_mark.meta"
-        sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
+        if [ "$phase" = pr-replacement-green ]; then
+          sed 's@^pr=.*@pr=https://github.com/example/fixture/pull/52@' "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
+        else
+          sed "s/^pr_head=.*/pr_head=$next_head/" "$TMP_ROOT/before-final-checkout.meta" > "$acceptance_meta"
+        fi
         run_status=completed run_outcome=checks-passed run_pr=$fixture_pr
       elif [[ "$phase" == acceptance-stall || "$phase" == peer-head-change* ]]; then
         stall_module="$TMP_ROOT/stalled-checkout-stat.cjs"
@@ -1943,7 +1979,7 @@ for phase in final-relaunch pr-metadata pr-replacement-green pr-relaunch-green a
           and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
           "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer invalidated a run after a PR metadata edit"
       fi
-    elif [ "$phase" = pr-replacement-green ]; then
+    elif [[ "$phase" == pr-replacement-green || "$phase" == pr-head-replacement-green ]]; then
       if [ "$projection" = fleet ]; then
         jq -e --arg run_pr "$fixture_pr" 'any(.tasks[]; .id == "ledger-task"
           and .pr == {source:"meta",url:$run_pr}

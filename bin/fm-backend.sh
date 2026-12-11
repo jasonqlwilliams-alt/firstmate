@@ -1425,26 +1425,27 @@ fm_backend_secondmate_recorded_home() {  # <meta-file>
 }
 
 fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [registry-max-bytes]
-  local meta=$1 id=$2 registry=$3 registry_limit=${4:-} backend target harness home
+  local meta=$1 id=$2 registry=$3 registry_limit=${4:-} backend target harness home status
   [ -f "$meta" ] && [ ! -L "$meta" ] || { printf 'unverified'; return 0; }
   [ "$(fm_backend_meta_exact_value "$meta" kind)" = secondmate ] \
     && [ -z "$(fm_meta_get "$meta" remote_host)" ] || { printf 'unverified'; return 0; }
   backend=$(fm_backend_of_meta "$meta")
   target=$(fm_backend_meta_exact_value "$meta" window) || { printf 'unverified'; return 0; }
   case "$backend" in
-    zellij)
-      if fm_backend_target_exists zellij "$target" "fm-$id"; then
-        printf 'present'
-      else
-        printf 'unverified'
-      fi
-      return 0
-      ;;
-    tmux|herdr) ;;
+    tmux|herdr|zellij) ;;
     *) printf 'unverified'; return 0 ;;
   esac
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
+    zellij)
+      status=0
+      fm_backend_zellij_endpoint_label_match "$target" "fm-$id" >/dev/null || status=$?
+      case "$status" in
+        0) printf 'present' ;;
+        1) printf 'missing' ;;
+        *) printf 'unverified' ;;
+      esac
+      ;;
     tmux)
       harness=$(fm_backend_meta_exact_value "$meta" harness) || harness=
       case "$(fm_backend_tmux_observed_agent_state "$target")" in
