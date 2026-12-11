@@ -787,7 +787,7 @@ prefetch_task_current_states() {
     [ -L "$meta" ] || [ -e "$meta" ] || continue
     id=$(basename "$meta" .meta)
     captured_meta="$SNAPSHOT_TASK_DIR/$id.meta"
-    if [ -L "$meta" ] || [ ! -f "$meta" ]; then
+    if fm_backend_metadata_is_refused "$meta"; then
       : > "$captured_meta.refused" || return 1
     elif ! cp -P -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
       # Teardown may unlink a task after the glob selected it but before cp opens

@@ -193,7 +193,7 @@ async function confirmStandalone(deadline, worktree, branch, head, library, live
   const observations = await verifyMetadata([sample],
     1, deadline, dirname(library), `
     . "$1/fm-backend.sh"
-    [ ! -L "$2" ] || exit 3
+    if fm_backend_metadata_is_refused "$2"; then exit 3; fi
     [ -n "$3" ] && fm_backend_metadata_parent_is_observable "$2" || exit 2
     [ -e "$2" ] || exit 1
     [ -f "$2" ] && [ -r "$2" ] || exit 2

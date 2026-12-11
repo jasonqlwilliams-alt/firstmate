@@ -375,10 +375,16 @@ fm_backend_metadata_parent_is_observable() {  # <metadata-path>
   fi
 }
 
+fm_backend_metadata_is_refused() {  # <metadata-path>
+  [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }
+}
+
 fm_backend_metadata_generation_is_current() {  # <captured-meta> <live-meta>
   local captured_meta=$1 current_meta=$2 captured_gen current_gen captured_contents current_contents
   [ ! -f "$captured_meta.refused" ] || return 3
-  [ ! -L "$captured_meta" ] && [ ! -L "$current_meta" ] || return 3
+  if fm_backend_metadata_is_refused "$captured_meta" || fm_backend_metadata_is_refused "$current_meta"; then
+    return 3
+  fi
   fm_backend_metadata_parent_is_observable "$current_meta" || return 2
   if [ ! -e "$captured_meta" ]; then
     [ ! -e "$current_meta" ]

@@ -622,7 +622,7 @@ test_socket_refusal_over_stale_fixing_run_reports_blocked() {
       || fail "the $mode brief could not be generated"
     template=$(awk -F '`' '{for (i=2; i<=NF; i+=2) if (index($i, "{the daemon error}")) print $i}' \
       "$d/data/fixture-$mode/brief.md")
-    for diagnostic in 'connection refused' 'socket is missing' 'daemon is not running'; do
+    for diagnostic in 'connection refused' 'socket is missing' 'no-mistakes daemon socket refused connections' 'daemon is not running'; do
       if observed=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" "$d/fakebin/no-mistakes" daemon status 2>&1); then
         fail "the daemon fixture did not produce an outage"
       fi

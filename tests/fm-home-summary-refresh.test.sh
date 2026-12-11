@@ -1067,8 +1067,10 @@ if [ -n "${FM_TEST_READ_BACKLOG:-}" ] && [ "${3:-}" = path ] \
       "$FM_TEST_REAL_JQ" "$@" > "$FM_TEST_BACKLOG_OLD_PARSE" || exit 1
       exec cat "$FM_TEST_BACKLOG_OLD_PARSE"
     fi
-    if [ -f "${FM_TEST_BACKLOG_RELAUNCH_META:-}" ]; then
-      mv "$FM_TEST_BACKLOG_RELAUNCH_META" "$FM_HOME/state/${FM_TEST_LATE_TASK_ID:-local-mate}.meta" || exit 1
+    if [ -f "${FM_TEST_BACKLOG_RELAUNCH_META:-}" ] || [ -d "${FM_TEST_BACKLOG_RELAUNCH_META:-}" ]; then
+      live_meta="$FM_HOME/state/${FM_TEST_LATE_TASK_ID:-local-mate}.meta"
+      if [ -d "$FM_TEST_BACKLOG_RELAUNCH_META" ]; then unlink "$live_meta" || exit 1; fi
+      mv "$FM_TEST_BACKLOG_RELAUNCH_META" "$live_meta" || exit 1
     fi
     if [ -n "${FM_TEST_FINAL_BACKLOG_DELAY:-}" ]; then sleep "$FM_TEST_FINAL_BACKLOG_DELAY"; fi
   fi
@@ -1615,7 +1617,7 @@ jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer republished previous tmux work"
 cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-tmux-run-status"
 green_event='done: PR https://github.com/example/fixture/pull/4 checks green'
-socket_event='blocked [key=pipeline]: no-mistakes daemon socket refused connections'
+socket_event='blocked [key=pipeline]: no-mistakes daemon: no-mistakes daemon socket refused connections'
 printf '%s\n' "$green_event" >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$green_event" '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
@@ -1650,7 +1652,7 @@ printf '%s\n' "$vendor_event" >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish the confirmed daemon outage"
 jq -e '.active_children == [] and [.decisions_open[].key] == ["api","access","pipeline","vendor"]
-  and any(.holds[]; .id == "ledger-task" and (.reason | startswith("no-mistakes daemon socket refused connections")))
+  and any(.holds[]; .id == "ledger-task" and (.reason | startswith("no-mistakes daemon: no-mistakes daemon socket refused connections")))
   and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer ignored a confirmed outage for an attributed tmux run"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_RECENT=1 run_rendered_fixture "$WRITER" \
@@ -2162,14 +2164,18 @@ cmp -s "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-checkout-race
   || fail "final checkout revalidation rewrote the source status log"
 
 git -C "$healthy_worktree" update-ref HEAD "$cancelled_head"
-for metadata_change in relaunch pr-only symlink; do
+for metadata_change in relaunch pr-only symlink directory; do
   for projection in fleet writer bearings; do
-    if [ "$projection" = bearings ] && [ "$metadata_change" != symlink ]; then continue; fi
+    if [ "$projection" = bearings ] && [[ "$metadata_change" != symlink && "$metadata_change" != directory ]]; then continue; fi
     worker_meta="$rendered_home/state/ledger-task.meta"
     cp "$TMP_ROOT/before-final-checkout.meta" "$worker_meta"
     checkout_mark="$TMP_ROOT/backlog-$metadata_change-$projection"
-    if [ "$metadata_change" = symlink ]; then
-      ln -s "$TMP_ROOT/before-final-checkout.meta" "$checkout_mark.meta"
+    if [[ "$metadata_change" = symlink || "$metadata_change" = directory ]]; then
+      if [ "$metadata_change" = directory ]; then
+        mkdir "$checkout_mark.meta"
+      else
+        ln -s "$TMP_ROOT/before-final-checkout.meta" "$checkout_mark.meta"
+      fi
       sed '/^- \[ \] ledger-task - /s/$/ (hold: waiting on deployment) (hold-kind: external)/' \
         "$TMP_ROOT/checkout-workers.backlog" > "$rendered_home/data/backlog.md"
     elif [ "$metadata_change" = relaunch ]; then
@@ -2193,9 +2199,13 @@ for metadata_change in relaunch pr-only symlink; do
       || fail "$projection did not publish after a $metadata_change edit during the final backlog read"
     [ ! -e "$checkout_mark.meta" ] && [ "$(<"$checkout_mark.reads")" = 3 ] \
       || fail "the metadata edit did not occur during the third backlog read"
-    if [ "$metadata_change" = symlink ]; then
-      [ -L "$worker_meta" ] && [ ! -L "$checkout_mark.meta" ] \
-        || fail "the held worker did not become a symlink during final acceptance"
+    if [[ "$metadata_change" = symlink || "$metadata_change" = directory ]]; then
+      if [ "$metadata_change" = directory ]; then
+        [ -d "$worker_meta" ] || fail "the held worker did not become a directory during final acceptance"
+      else
+        [ -L "$worker_meta" ] && [ ! -L "$checkout_mark.meta" ] \
+          || fail "the held worker did not become a symlink during final acceptance"
+      fi
       case "$projection" in
         fleet)
           jq -e '(.main_inventory.valid | not) and .main_inventory.refused_metadata == ["ledger-task"]
@@ -2214,7 +2224,16 @@ for metadata_change in relaunch pr-only symlink; do
               and .reason == "task metadata is not a regular file")' \
             "$TMP_ROOT/checkout-projection.json" >/dev/null || fail "default Bearings hid the held worker's late refusal" ;;
       esac
-      unlink "$worker_meta"
+      if [ "$metadata_change" = directory ]; then
+        if [ "$projection" = fleet ]; then
+          state=$(run_rendered_fixture "$ROOT/bin/fm-crew-state.sh" ledger-task)
+          [ "$state" = 'state: unknown · source: none · task metadata is not a regular file' ] \
+            || fail "direct Crew State did not refuse the nonregular record"
+        fi
+        rmdir "$worker_meta"
+      else
+        unlink "$worker_meta"
+      fi
       cp "$TMP_ROOT/checkout-workers.backlog" "$rendered_home/data/backlog.md"
     elif [ "$projection" = fleet ]; then
       jq -e 'any(.tasks[]; .id == "healthy-worker" and .current_state.state == "working"

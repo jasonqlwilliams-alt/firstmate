@@ -154,7 +154,10 @@ emit() {  # <state> <source> [detail] [daemon-reachable]
 
 # --- meta resolution --------------------------------------------------------
 
-[ ! -L "$META" ] && [ ! -L "$LIVE_META" ] || emit unknown none "task metadata is not a regular file"
+if fm_backend_metadata_is_refused "$META" ||
+  { [ "$META" != "$LIVE_META" ] && fm_backend_metadata_is_refused "$LIVE_META"; }; then
+  emit unknown none "task metadata is not a regular file"
+fi
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
 SELECTED_ENDPOINT=$(fm_backend_endpoint_park_identity "$META") || SELECTED_ENDPOINT=
 
@@ -274,7 +277,7 @@ BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
 require_current_launch() {
   local current
-  [ ! -L "$LIVE_META" ] || emit unknown none "task metadata is not a regular file"
+  if fm_backend_metadata_is_refused "$LIVE_META"; then emit unknown none "task metadata is not a regular file"; fi
   current=$(fm_backend_endpoint_park_identity "$LIVE_META") || current=
   [ -n "$SELECTED_ENDPOINT" ] && [ "$current" = "$SELECTED_ENDPOINT" ] \
     || emit unknown none "task generation changed during state read"

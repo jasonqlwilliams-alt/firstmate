@@ -185,10 +185,12 @@ status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [history|qualif
   note=${fields#*$'\t'}
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
-    'no-mistakes daemon '*) lowered=${lowered#'no-mistakes daemon '} ;;
-    'no-mistakes daemon:'*)
-      lowered=${lowered#'no-mistakes daemon:'}
-      lowered=${lowered#"${lowered%%[![:space:]]*}"} ;;
+    'no-mistakes daemon '*|'no-mistakes daemon:'*)
+      while [[ "$lowered" == 'no-mistakes daemon '* || "$lowered" == 'no-mistakes daemon:'* ]]; do
+        lowered=${lowered#'no-mistakes daemon'}
+        lowered=${lowered#:}
+        lowered=${lowered#"${lowered%%[![:space:]]*}"}
+      done ;;
     *)
       case "${2:-}:$key:$lowered" in
         history:default:'daemon is not running'|history:default:'daemon not running'|\
