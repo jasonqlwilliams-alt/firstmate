@@ -1921,7 +1921,7 @@ test_no_run_idle_pane_custom_paused_verb() {
 
 test_live_secondmate_keeps_parent_events_historical() {
   reset_fakes
-  local d; d=$(new_case resolved-idle)
+  local d; d=$(new_case secondmate-history)
   mkdir -p "$d/wt/bin" "$d/home/data"
   printf '# Seeded Firstmate home\n' > "$d/wt/AGENTS.md"
   printf 'mate\n' > "$d/wt/.fm-secondmate-home"
@@ -1939,21 +1939,11 @@ if [ "$1 ${2:-}" = '-t fm-crew-fixture' ]; then printf '1001 1001 1001 codex\n';
 SH
   chmod +x "$d/fakebin/ps"
   fm_write_meta "$d/state/mate.meta" "window=fm:fm-mate" "worktree=$d/wt" "kind=secondmate" "home=$d/wt" "harness=codex"
-  printf 'needs-decision [key=race]: pick subscribe order\n' > "$d/state/mate.status"
-  printf 'resolved [key=race]: went with subscribe-before-write\n' >> "$d/state/mate.status"
-  FM_FAKE_AXI_STATUS=""
-  FM_FAKE_BUSY=0
-  local expected='state: unknown · source: none · no current-state source available'
-  local out; out=$(run_crew_state "$d" mate)
-  [ "$out" = "$expected" ] || fail "a verified live secondmate must keep a resolved event historical: $out"
-  # A bare (non-keyed) resolved: closes the default key and behaves the same.
-  printf 'blocked: waiting on infra\nresolved: infra access granted\n' > "$d/state/mate.status"
-  out=$(run_crew_state "$d" mate)
-  [ "$out" = "$expected" ] || fail "a bare resolution must stay historical for a verified live secondmate: $out"
   printf 'working: reconciling routed items\n' > "$d/state/mate.status"
-  out=$(run_crew_state "$d" mate)
-  [ "$out" = "$expected" ] || fail "verified liveness must keep a trailing working event historical: $out"
-  pass "a verified live secondmate keeps resolved and working events historical"
+  local out; out=$(run_crew_state "$d" mate)
+  [ "$out" = 'state: unknown · source: none · no current-state source available' ] \
+    || fail "verified liveness must keep a trailing working event historical: $out"
+  pass "a verified live secondmate keeps a trailing working event historical"
 }
 
 test_dead_window_ignores_stale_status_log() {

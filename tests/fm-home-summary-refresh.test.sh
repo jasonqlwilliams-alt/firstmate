@@ -882,13 +882,16 @@ local_parent_snapshot | jq -e '
   and .main_inventory.refused_metadata == []
 ' >/dev/null || fail "refused worker metadata covered an in-flight inventory gap"
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_TEST_MATE_MISSING=1 FM_BEARINGS_UNHEALTHY=1 \
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
   "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
-    any(.unhealthy_endpoints[]; .id == "refused-worker" and .exists == null and .agent == "unknown"
-      and .reason == "task metadata is not a regular file")
+    [.unhealthy_endpoints[].id] == ["local-mate"] and .unhealthy_endpoints[0].exists == false
     and all(.in_flight[]; .id != "refused-worker")
-    and any(.gates[]; .id == "(main-inventory)" and .title == "in-flight backlog item has no child metadata")
-  ' >/dev/null || fail "Bearings missed the refused worker inventory gap or endpoint diagnostic"
+    and any(.gates[]; .id == "(main-inventory)"
+      and (.title | contains("in-flight backlog item has no child metadata")
+        and contains("task metadata is not a regular file for refused-worker")))
+    and any(.omitted[]; .surface == "unhealthy_endpoints showing 1 of 2" and .reveal == "--all-unhealthy")
+  ' >/dev/null || fail "the endpoint cap hid the refused worker from the Bearings inventory diagnostic"
 publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" || fail "refused worker metadata prevented summary publication"
 jq -e '(.valid | not) and .invalidity == {kind:"orphan_in_flight",ids:["refused-worker"]}
   and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:null})

@@ -957,7 +957,8 @@ fi
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
 require_current_endpoint
-if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && [ "$TASK_BACKEND" != herdr ]; then
+if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] \
+  && { [ "$TASK_BACKEND" != herdr ] || [[ "$HARNESS" == cursor* || "$HARNESS" == muse* ]]; }; then
   emit unknown pane "harness turn evidence is not bound to the current launch"
 fi
 BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")

@@ -525,6 +525,10 @@ MODEL=$(printf '%s' "$SNAP" | jq \
          | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
          | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),
             exists:.endpoint.exists,agent:.endpoint.agent_alive,reason:null} ]) as $unhealthy_all
+  | (if $all_unhealthy == 1 then ""
+     else [$unhealthy_all[$unhealthy_n:][] | select(.reason != null) | .id]
+          | if length > 0 then "; task metadata is not a regular file for " + join(", ") else "" end
+     end) as $capped_refusal_detail
   | ([ $main_workers[]
        | select(.backlog.current_role != "program")
        | select(.backlog.current_role != "held" or .current_state.state == "working")
@@ -597,7 +601,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | ([ $recorded_prs_all[] | {key:(.id | tostring), value:.url} ] | from_entries) as $meta_prs
   | ((if (.main_inventory.valid == false) then
         [{id:"(main-inventory)",repo:null,
-          title:((.main_inventory.reason // "main inventory invalid") | clean),
+          title:((.main_inventory.reason // "main inventory invalid") + $capped_refusal_detail | clean),
           blocked_by:"-",
           reason:"main inventory",
           owner:"(main)",
@@ -718,7 +722,10 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (if $all_queued == 0 and ($gates_all | length) > $gates_n then {surface:("gates showing \($gates_n) of \($gates_all | length)"), reveal:"--all-queued"} else empty end),
         (if $all_reports == 0 and ($reports_all | length) > $reports_n then {surface:("reports showing \($reports_n) of \($reports_all | length)"), reveal:"--all-reports"} else empty end),
         (if $all_recorded_prs == 0 and ($recorded_prs_all | length) > $recorded_prs_n then {surface:("recorded_prs showing \($recorded_prs_n) of \($recorded_prs_all | length)"), reveal:"--all-recorded-prs"} else empty end),
-        (if $all_unhealthy == 0 and ($unhealthy_all | length) > $unhealthy_n then {surface:("unhealthy_endpoints showing \($unhealthy_n) of \($unhealthy_all | length)"), reveal:"--all-unhealthy"} else empty end),
+        (if $all_unhealthy == 0 and ($unhealthy_all | length) > $unhealthy_n then
+           {surface:("unhealthy_endpoints showing \($unhealthy_n) of \($unhealthy_all | length)"
+              + (if any($shown_gates[]; .id == "(main-inventory)") then "" else $capped_refusal_detail end)),
+            reveal:"--all-unhealthy"} else empty end),
         (if $include_prs == 1 and $pr_repos_total > $pr_repos_shown then {surface:("PR repositories showing \($pr_repos_shown) of \($pr_repos_total)"), reveal:"--all-pr-repos"} else empty end),
         (if $include_prs == 1 and $pr_rows_capped > 0 then {surface:("candidate_prs showing \($candidate_prs | length) of at least \($pr_rows_min_total); capped in \($pr_rows_capped) repo(s)"), reveal:"raise FM_BEARINGS_PR_LIMIT"} else empty end),
         (if $include_prs == 1 then empty else {surface:"live PR discovery + checks", reveal:"--include-prs"} end) ]) }
