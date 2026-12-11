@@ -182,6 +182,10 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
       fi
       ;;
     'axi logs')
+      if [ -n "${FM_TEST_CI_LOG_STALL_MARK:-}" ]; then
+        : > "$FM_TEST_CI_LOG_STALL_MARK"
+        sleep 20
+      fi
       if [ "${FM_TEST_RUN_CI_GREEN:-0}" = 1 ]; then
         printf '%s\n' 'all CI checks passed - still monitoring until merged or closed'
       fi ;;
@@ -1646,14 +1650,17 @@ awk '/^## In flight$/ {print; print "- [ ] watch - Standing check (repo: firstma
 cp "$LOCAL_PARENT/state/watch.check.sh" "$rendered_home/state/watch.check.sh"
 FM_HOME="$rendered_home" "$ROOT/bin/fm-check-register.sh" watch >/dev/null || fail "cannot register the worker check fixture"
 cp "$rendered_home/state/ledger-task.meta" "$TMP_ROOT/before-worker-relaunch.meta"
-for projection in fleet writer; do
+worker_report="$rendered_home/data/ledger-task/report.md"
+mkdir -p "$(dirname "$worker_report")"
+printf 'Durable scout report\n' > "$worker_report"
+for projection in fleet writer bearings; do
   cp "$TMP_ROOT/before-worker-relaunch.meta" "$rendered_home/state/ledger-task.meta"
   sed 's/^spawn_gen=.*/spawn_gen=late-worker-relaunch/' "$TMP_ROOT/before-worker-relaunch.meta" > "$resampled_meta"
-  if [ "$projection" = fleet ]; then
-    projection_args=("$SNAPSHOT" --json)
-  else
-    projection_args=("$WRITER")
-  fi
+  case "$projection" in
+    fleet) projection_args=("$SNAPSHOT" --json) ;;
+    writer) projection_args=("$WRITER") ;;
+    bearings) projection_args=("$ROOT/bin/fm-bearings-snapshot.sh" --json) ;;
+  esac
   PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_REAL_JQ="$real_jq" \
     FM_TEST_REAL_HASH="$real_hash" FM_TEST_MATE_LATE_META="$resampled_meta" FM_TEST_LATE_TASK_ID=ledger-task \
     FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "${projection_args[@]}" > "$TMP_ROOT/worker-projection.json" \
@@ -1662,14 +1669,19 @@ for projection in fleet writer; do
   if [ "$projection" = fleet ]; then
     jq -e 'any(.tasks[]; .id == "ledger-task" and .current_state.state == "unknown"
       and .current_state.detail == "task generation changed during snapshot"
-      and .endpoint.exists == null and .hints.open_decisions == [])' \
+      and .endpoint.exists == null and .hints.open_decisions == [] and .paths.report.present == false
+      and .hints.scout_report_present == false)' \
       "$TMP_ROOT/worker-projection.json" >/dev/null || fail "Fleet retained a superseded worker observation"
-  else
+  elif [ "$projection" = writer ]; then
     jq -e '.invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]} and .active_children == []
       and any(.endpoints[]; .id == "ledger-task" and .state == "unknown" and .endpoint.exists == null)' \
       "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer retained a superseded worker observation"
+  else
+    jq -e --arg path "$worker_report" 'any(.reports[]; .id == "ledger-task" and .path == $path)' \
+      "$TMP_ROOT/worker-projection.json" >/dev/null || fail "default Bearings hid a durable report after the worker relaunched"
   fi
 done
+unlink "$worker_report"
 mv "$TMP_ROOT/before-worker-relaunch.meta" "$rendered_home/state/ledger-task.meta"
 
 cancelled_worktree="$rendered_home/projects/cancelled"
@@ -1706,6 +1718,20 @@ jq -e '.valid and .invalidity == {kind:null,ids:[]}
     and .doing == "checks green in attributed run (CI monitor running)")' \
   "$rendered_home/state/home-summary.json" >/dev/null \
   || fail "the writer did not keep the live monitor in flight after checks passed"
+
+fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" "backend=herdr" \
+  "herdr_terminal_id=fixture-terminal" "harness=claude" "kind=ship" "project=firstmate" \
+  "worktree=$cancelled_worktree" "spawn_gen=cancelled-relaunch"
+ci_log_stall_mark="$TMP_ROOT/ci-log-stall-started"
+FM_TEST_ACTIVE_RUN_HEAD="$cancelled_head" FM_TEST_RUN_STATUS=ci FM_SNAPSHOT_CREW_STATE_TIMEOUT=8 \
+  FM_TEST_CI_LOG_STALL_MARK="$ci_log_stall_mark" run_rendered_fixture "$WRITER" \
+  || fail "a stalled CI log prevented Home Summary publication"
+[ -f "$ci_log_stall_mark" ] || fail "the fixture did not attempt to read the stalled CI log"
+jq -e '.valid and .invalidity == {kind:null,ids:[]}
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step" and .doing == "ci running")
+  and any(.endpoints[]; .id == "ledger-task" and .endpoint.exists == true)' \
+  "$rendered_home/state/home-summary.json" >/dev/null \
+  || fail "a stalled CI log hid the attributed monitor or its endpoint"
 mv "$TMP_ROOT/before-live-monitor.meta" "$rendered_home/state/ledger-task.meta"
 
 git -C "$cancelled_worktree" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m next

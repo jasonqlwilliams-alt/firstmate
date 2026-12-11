@@ -476,7 +476,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | ($done | map(.id)) as $done_ids
   | ([.tasks[] | select(.kind != null and .kind != "secondmate")]) as $main_workers
   | ([$main_workers[] | select(.current_state.state == "working") | .id]) as $working_ids
-  | ([$main_workers[] | select(.paths.report.present == true) | .id] + $done_ids) as $rel_ids
+  | ([$main_workers[].id] + $done_ids) as $rel_ids
   | ([ (.secondmate_current.records // [])[]
        | ([.decisions_open[]? | select(.source == "backlog" and .verb == "captain-hold"
             and live_captain_call)]) as $captain_holds

@@ -94,9 +94,11 @@ For other daemon, timeout, or unreachability claims, a running or fixing run wit
 [`bin/fm-nm-run-lib.sh`](../bin/fm-nm-run-lib.sh)'s header owns the exact branch, head, pipeline-custody, and newest-first attribution rules.
 It also owns which binding run wins when more than one recorded run binds to the same worktree: a live run outranks a terminal one, so a crashed run sitting at the worktree's own commit never reports a healthy task as failed while its live successor is still validating.
 A run head the task copy cannot resolve locally is attributed only when the pipeline's own runs ledger proves it is an active continuation of the submitted head, so a pipeline fix round never reads as an older failed run.
-During no-mistakes' `ci` monitor phase, it also reads the ci step log tail because `axi status` reports both "still waiting on checks" and "checks green, waiting on merge" as `ci,running`.
-The most recent recognized ci log marker wins, so checks-green monitoring reports done while a later re-arm, failed-check, or issue marker returns the crew to working.
-A terminal failed run whose only failure is the ci monitor step, after every substantive step completed and the same marker reads checks green, also reports done with the run's PR URL, because a monitor whose only remaining job is to observe a human merge decision must not convert the absence of that decision into a failure verdict.
+An independently attributed live CI monitor reports working, including after checks pass or the monitor reports no checks.
+The bounded CI log read supplies detail about the observed run and leaves its active verdict intact if the log is unavailable.
+Lifecycle actions can read green or no-checks monitoring as done under the action contract in [`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh).
+A historical run whose only failure was the CI monitor still reports done when all other steps completed and the latest recognized CI log marker records green checks.
+These run observations convey no assurance about the forge's current head or merge eligibility.
 In the coarse runs-ledger fallback, which has no steps table and no ci log, a terminal failed record whose daemon an explicit `daemon status` probe proves down reports unknown as unverified instead: an instrument failure must never read as work failure.
 The fallback rules for consulting the recorded endpoint or status log live in [`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh).
 Decision-only events such as `resolved` never become current state or leak their prose into the current-state detail.
@@ -118,11 +120,7 @@ A captain-facing outcome persists as one exact, sequence-keyed visible transcrip
 ### Registered secondmate current state
 
 A registered secondmate's validated home is the authority for bearings current state because it owns the child metadata inventory, each child's current-state result, endpoint observations, backlog holds and dependencies, keyed unresolved decisions, and recent Done baseline.
-The home summary reports a cancelled validation that remains in flight as `terminal_in_flight` when green checks for the exact head are unavailable.
-A historical green event records the PR URL alone and cannot establish green checks for the cancelled head.
-A historical green run still listed in flight without a hold remains terminal in flight.
-An independently attributed live CI monitor remains working after its checks pass or it reports no checks.
-The monitor's run state conveys no assurance about the forge's current head or merge eligibility.
+The home summary reports unheld terminal children still listed in flight as `terminal_in_flight`, including cancelled validations and historical green runs.
 The original cross-home projection instead treated the secondmate agent as an ordinary parent task, so an idle secondmate's `fm-crew-state` fallback selected the latest append-only parent status event even when structured state in the registered home contradicted it.
 The parent-status contract also required explicit keyed resolution for decisions and blockers but not for a material `working` phase, so a start event could remain unsuperseded after the corresponding home backlog had moved the work to Done.
 Generated secondmate charters reject generic receipt or start acknowledgements, key only supervisor-actionable material phase reports, and close an opened phase with a same-key later state or `resolved` event, while the structured home remains authoritative even if that closure is missing.

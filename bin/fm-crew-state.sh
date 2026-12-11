@@ -525,15 +525,22 @@ nm_daemon_probe_down() {
   return 1
 }
 
-nm_observe_socket_blocker() {
-  local probe_budget=$NM_TIMEOUT remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
-  [ -s "$LOG" ] || return 1
+nm_report_probe_budget() {  # <reserved-seconds>
+  local budget=$((10#$NM_TIMEOUT)) now remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
   if [ -n "$deadline" ]; then
-    remaining=$((deadline - $(date +%s) - 2))
+    now=$(date +%s) || return 1
+    remaining=$((deadline - now - $1))
     [ "$remaining" -gt 0 ] || return 1
-    [ "$remaining" -ge "$probe_budget" ] || probe_budget=$remaining
+    [ "$remaining" -ge "$budget" ] || budget=$remaining
   fi
-  [ "$probe_budget" -gt 0 ] || return 1
+  [ "$budget" -gt 0 ] || return 1
+  printf '%s' "$budget"
+}
+
+nm_observe_socket_blocker() {
+  local probe_budget
+  [ -s "$LOG" ] || return 1
+  probe_budget=$(nm_report_probe_budget 2) || return 1
   fm_run_timed "$probe_budget" bash -c '
     . "$1/fm-classify-lib.sh"
     decisions=$(status_open_decisions "$2") || exit 1
@@ -579,25 +586,19 @@ nm_effective_ci_step_status() {
   fi
 }
 
-# Root cause of the PR #252 incident (2026-07): for a repo where merge is left
-# to the captain, no-mistakes' ci step (and therefore top-level status/outcome)
-# stays "running" for the ENTIRE CI-monitor phase, including long after GitHub
-# reports every check green - it only reaches outcome=passed once the PR is
-# actually merged (or failed/cancelled if closed). `axi status`'s steps[] table
-# never distinguishes "still waiting on checks" from "checks green, waiting on
-# merge": both read as plain `ci,running,...`. The only place that transition is
-# recorded is the ci step's own log text, e.g. "all CI checks passed - still
-# monitoring until merged or closed" (verified against 360+ real run logs under
-# ~/.no-mistakes/logs/*/ci.log on the installed v1.32.2 binary, including the
-# actual PR #252 run). Reads the ci step's log tail via `axi logs` and scans it
-# for the MOST RECENT recognized marker (the log is append-only/chronological,
-# so the last match is current): passed checks mean CI is green right now,
-# still only waiting on merge/close.
+# The latest recognized CI log marker describes the attributed run's checks.
+# The same ci,running status covers both pending checks and green monitoring.
 nm_ci_checks_state() {
-  local run_id log_tail marker
+  local run_id log_tail marker log_budget
   run_id=$(strip_quotes "$(nm_field id)")
   [ -n "$run_id" ] || { printf 'unknown'; return; }
-  log_tail=$(nm_run axi logs --step ci --run "$run_id") || true
+  if [ "$STATE_PURPOSE" = action ]; then
+    log_tail=$(nm_run axi logs --step ci --run "$run_id") || true
+  elif log_budget=$(nm_report_probe_budget 4); then
+    log_tail=$(cd "$WT" && fm_run_timed --kill "$log_budget" no-mistakes axi logs --step ci --run "$run_id" 2>/dev/null) || log_tail=
+  else
+    log_tail=
+  fi
   [ -n "$log_tail" ] || { printf 'unknown'; return; }
   marker=$(printf '%s\n' "$log_tail" \
     | grep -E 'CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout' \

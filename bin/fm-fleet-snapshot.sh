@@ -102,13 +102,7 @@
 #     schemas; a live ledger or cached copy missing either declaration or declaring
 #     an unsupported version is unavailable even when it contains no captain holds.
 #     These schemas also accept v1 summaries from older producers.
-#     A done in-flight child can remain valid when its attributed current run-step
-#     reports passed checks and an exact run PR URL. If task metadata registers
-#     a PR, it must match that URL; absent metadata PR does not erase current
-#     run attribution. No-checks, another PR, or a later pending run cannot
-#     inherit an older green verdict through that run-step check.
-#     Regression coverage lives in tests/fm-fleet-snapshot-view.test.sh.
-#     Other terminal in-flight children remain contradictions unless the task
+#     Terminal in-flight children remain contradictions unless the task
 #     has both a hold reason and hold kind. Held children stay visible but do
 #     not invalidate the home for terminal, unowned, or unknown child state.
 #     A validated pending-close receipt is instead disclosed as unavailable for
