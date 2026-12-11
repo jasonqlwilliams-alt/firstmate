@@ -333,7 +333,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoint-observation]
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
-  local daemon_reachable=false run_branch= run_head= attributed_head= herdr_endpoint= remaining
+  local daemon_reachable=false run_branch= run_head= attributed_head= green_push_base= report_endpoint= remaining backend
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -352,7 +352,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   )
   case "$raw" in
     run-checkout$'\t'*$'\n'*)
-      IFS=$'\t' read -r _ run_branch run_head attributed_head <<< "${raw%%$'\n'*}"
+      IFS=$'\t' read -r _ run_branch run_head attributed_head green_push_base <<< "${raw%%$'\n'*}"
       raw=${raw#*$'\n'}
       ;;
   esac
@@ -363,23 +363,24 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
       ;;
   esac
   case "$raw" in
-    herdr-report-endpoint$'\t'*$'\n'*)
-      herdr_endpoint=${raw%%$'\n'*}
-      herdr_endpoint=${herdr_endpoint#*$'\t'}
+    report-endpoint$'\t'*$'\n'*)
+      report_endpoint=${raw%%$'\n'*}
+      report_endpoint=${report_endpoint#*$'\t'}
       raw=${raw#*$'\n'}
       ;;
   esac
-  if [ -z "$herdr_endpoint" ] && [ "$#" -eq 3 ] \
-    && [ "$(fm_backend_of_meta "$captured_meta")" = herdr ]; then
+  if [ -z "$report_endpoint" ] && [ "$#" -eq 3 ] \
+    && backend=$(fm_backend_of_meta "$captured_meta") \
+    && [[ "$backend" = herdr || "$backend" = zellij ]]; then
     remaining=$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT - $(date +%s)))
     if [ "$remaining" -gt 0 ]; then
-      herdr_endpoint=$(fm_run_timed --kill "$remaining" env FM_BACKEND_HERDR_ENDPOINT_META="$captured_meta" bash -c '
+      report_endpoint=$(fm_run_timed --kill "$remaining" env FM_BACKEND_HERDR_ENDPOINT_META="$captured_meta" bash -c '
         . "$1/fm-backend.sh"
         fm_backend_metadata_generation_is_current "$2" "$3/$4.meta" || exit 1
         fm_backend_endpoint_parked_retained "$2" "$3" && exit 1
         target=$(fm_backend_target_of_meta "$2") && [ -n "$target" ] || exit 1
-        fm_backend_endpoint_state herdr "$target"
-      ' fm-herdr-endpoint "$SCRIPT_DIR" "$captured_meta" "$STATE" "$id" 2>/dev/null) || herdr_endpoint=unreadable
+        fm_backend_report_endpoint_state "$5" "$target" "fm-$4"
+      ' fm-report-endpoint "$SCRIPT_DIR" "$captured_meta" "$STATE" "$id" "$backend" 2>/dev/null) || report_endpoint=unreadable
     fi
   fi
   raw=${raw%%$'\n'*}
@@ -400,11 +401,11 @@ crew_state_json() {  # <id> <captured-meta> <captured-status> [secondmate-endpoi
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
     --argjson daemon_reachable "$daemon_reachable" --arg branch "$run_branch" --arg head "$run_head" \
-    --arg attributed_head "$attributed_head" \
-    --arg herdr_endpoint "$herdr_endpoint" \
+    --arg attributed_head "$attributed_head" --arg green_push_base "$green_push_base" \
+    --arg report_endpoint "$report_endpoint" \
     '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}
-     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head,attributed_head:$attributed_head}} end
-     | if $herdr_endpoint == "" then . else . + {herdr_endpoint:$herdr_endpoint} end'
+     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head,attributed_head:$attributed_head,green_push_base:$green_push_base}} end
+     | if $report_endpoint == "" then . else . + {report_endpoint:$report_endpoint} end'
 }
 
 open_decision_rows_json() {
@@ -699,14 +700,14 @@ prefetch_task_observations() {  # <meta> <id>
     kind=$(meta_value "$meta" kind)
     backend=$(fm_backend_of_meta "$meta")
     target=$(fm_backend_target_of_meta "$meta")
-    [ "$backend" != herdr ] || agent_alive=unknown
+    case "$backend" in herdr|zellij) agent_alive=unknown ;; esac
     if [ "$kind" != secondmate ]; then
       crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
       current_pid=$!
     fi
     if [ "$kind" = secondmate ] && [[ "$backend" != tmux && "$backend" != herdr && "$backend" != zellij ]]; then
       agent_alive=unknown
-    elif { [ "$backend" != herdr ] || [ "$kind" = secondmate ]; } \
+    elif { [[ "$backend" != herdr && "$backend" != zellij ]] || [ "$kind" = secondmate ]; } \
       && [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
       && snapshot_task_generation_is_current "$meta" "$id"; then
       if [ "$kind" = secondmate ]; then
@@ -830,7 +831,7 @@ task_json_one() {  # <captured-meta>
   local remote_host remote_root current_file endpoint_file observation_line
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source pending_decision blocked_event report_present=0 pr_from_status
-  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable herdr_endpoint
+  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable report_endpoint
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -884,9 +885,9 @@ task_json_one() {  # <captured-meta>
   }
   event_json=$(status_event_json "$status_log" "$STATE/$id.status")
   last_event_raw=$(printf '%s' "$event_json" | jq -r '.last_event.raw // ""')
-  IFS=$'\t' read -r current_state current_source daemon_reachable herdr_endpoint < <(
+  IFS=$'\t' read -r current_state current_source daemon_reachable report_endpoint < <(
     printf '%s' "$current_json" | jq -r '
-      [.state // "", .source // "", (.daemon_reachable == true), .herdr_endpoint // "none"] | @tsv'
+      [.state // "", .source // "", (.daemon_reachable == true), .report_endpoint // "none"] | @tsv'
   )
 
   # Durable keyed open-decision set: fold the WHOLE status stream
@@ -900,7 +901,7 @@ task_json_one() {  # <captured-meta>
   # non-authoritative status-log/none read on a still-live task, keeps the fold's
   # open decision surfacing.
   if [ "$kind" != secondmate ] && [ -z "$remote_host" ] \
-    && { [ "$backend" = herdr ] || ! status_requires_current_launch_evidence "$backend" "$spawn_gen"; }; then
+    && { [ "$backend" = herdr ] || ! status_requires_current_launch_evidence "$backend"; }; then
     open_decisions_tsv=$(status_open_decisions "$status_log" with-outage-history)
     outage_history=${open_decisions_tsv%%$'\n'*}
     open_decisions_tsv=${open_decisions_tsv#"$outage_history"}
@@ -913,7 +914,7 @@ task_json_one() {  # <captured-meta>
   open_decisions_json=$durable_decisions_json
   if [ "$kind" != secondmate ] && [ "$daemon_reachable" != true ] && [ "$outage_history" = no ] \
     && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \
-      || ! status_requires_current_launch_evidence "$backend" "$spawn_gen"; }; then
+      || ! status_requires_current_launch_evidence "$backend"; }; then
     case "$backend:$current_source:$current_state" in
       *:run-step:unknown|herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
       *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_json='[]' ;;
@@ -933,8 +934,10 @@ task_json_one() {  # <captured-meta>
   done < "$endpoint_file" || {
     return 1
   }
-  case "$herdr_endpoint" in
-    missing) endpoint_exists=false; agent_alive=dead ;;
+  case "$report_endpoint" in
+    missing)
+      endpoint_exists=false
+      [ "$backend" = zellij ] || agent_alive=dead ;;
     present) endpoint_exists=true; agent_alive=unknown ;;
     unreadable|replaced) endpoint_exists=null; agent_alive=unknown ;;
   esac
@@ -1001,7 +1004,7 @@ task_json_one() {  # <captured-meta>
         report:$report
       },
       secondmate_projects:($projects | if . == "" then [] else split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; "")) | map(select(. != "")) end),
-      current_state:($current_state | del(.daemon_reachable,.herdr_endpoint)
+      current_state:($current_state | del(.daemon_reachable,.report_endpoint)
         + {observed_at:$observed_at,freshness:"fresh",durable_decisions:$durable_decisions}),
       endpoint:{target:($target | if . == "" then null else . end),exists:$endpoint_exists,agent_alive:$agent_alive,
         status:(if $endpoint_exists == false then "absent"
@@ -2316,7 +2319,9 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
       | [ $tasks[0][] | green_run_pr as $run_pr | select($run_pr != null)
           | $verified[.id] as $registration | select($registration.state == "current")
           | select($registration.pr == "" or $registration.pr == $run_pr)
-          | select($registration.prHead == "" or $registration.prHead == .current_state.run_checkout.attributed_head)
+          | .current_state.run_checkout as $run
+          | select(($registration.pr == $run_pr and $registration.prHead != "" and $registration.prHead == $run.attributed_head)
+                or ($run.green_push_base != "" and $registration.prHead == (if $run.green_push_base == "none" then "" else $run.green_push_base end)))
           | .id ]
     ' "$accepted" > "$green_runs" || return 1
   fi

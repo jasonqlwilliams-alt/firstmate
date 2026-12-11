@@ -150,7 +150,7 @@ emit() {  # <state> <source> [detail] [daemon-reachable]
   [ -n "${3:-}" ] && line="$line${SEP}$3"
   if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
     if [ "${4:-}" = daemon-reachable ]; then printf '%s\n' daemon-reachable; fi
-    if [ -n "${HERDR_REPORT_ENDPOINT:-}" ]; then printf 'herdr-report-endpoint\t%s\n' "$HERDR_REPORT_ENDPOINT"; fi
+    if [ -n "${REPORT_ENDPOINT:-}" ]; then printf 'report-endpoint\t%s\n' "$REPORT_ENDPOINT"; fi
   fi
   printf '%s\n' "$line"
   exit 0
@@ -182,7 +182,7 @@ fi
 REQUIRE_LAUNCH_EVIDENCE=false
 if [ -z "$REMOTE_HOST" ]; then
   TASK_BACKEND=$(fm_backend_of_meta "$META")
-  if [ "$STATE_PURPOSE" != action ] && status_requires_current_launch_evidence "$TASK_BACKEND" "$(meta_value spawn_gen)"; then
+  if [ "$STATE_PURPOSE" != action ] && status_requires_current_launch_evidence "$TASK_BACKEND"; then
     REQUIRE_LAUNCH_EVIDENCE=true
   fi
 fi
@@ -292,7 +292,7 @@ require_current_endpoint() {
 pane_readable() {  # <target>
   case "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" in
     tmux:*) fm_backend_target_exists tmux "$1" ;;
-    zellij:true|cmux:true) fm_backend_target_exists "$TASK_BACKEND" "$1" "$EXPECTED_LABEL" ;;
+    cmux:true) fm_backend_target_exists "$TASK_BACKEND" "$1" "$EXPECTED_LABEL" ;;
     *) fm_backend_capture "$TASK_BACKEND" "$1" 1 "$EXPECTED_LABEL" >/dev/null 2>&1 ;;
   esac
 }
@@ -447,6 +447,18 @@ nm_steps_rows() {
       if (RSTART <= hdr) { inblock = 0; next }
       print
     }
+  '
+}
+
+nm_run_published_pr() {
+  nm_steps_rows | awk -F, '
+    { gsub(/[[:space:]"]/, "", $1); gsub(/[[:space:]"]/, "", $2) }
+    $1 == "push" || $1 == "pr" {
+      count[$1]++
+      if ($2 == "completed") completed[$1]++
+    }
+    END { exit !(count["push"] == 1 && completed["push"] == 1 &&
+                 count["pr"] == 1 && completed["pr"] == 1) }
   '
 }
 
@@ -673,7 +685,7 @@ emit_attributed_run() {
     fi
     if [ "$checkout_current" = true ]; then
       if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-        printf 'run-checkout\t%s\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD" "${5:-}"
+        printf 'run-checkout\t%s\t%s\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD" "${5:-}" "${6:-}"
       fi
     elif [ "$1:$2" != blocked:status-log ]; then
       emit unknown none "worktree changed during run state read" "${4:-}"
@@ -911,7 +923,7 @@ if [ "$HAVE_RUN" = 1 ]; then
       ;;
   esac
 
-  green_head=
+  green_head= green_push_base=
   if [ "$RUN_STATE" = "done" ] && [ "$RUN_SOURCE" = full ]; then
     case "$RUN_DETAIL" in
       checks\ green:*)
@@ -926,12 +938,24 @@ if [ "$HAVE_RUN" = 1 ]; then
                   green_head=$(fm_nm_resolve_commit "$WT" "$green_head")
                 fi ;;
             esac
+            if [ -n "$green_head" ] && nm_run_published_pr; then
+              registered_pr=$(fm_meta_get "$META" pr)
+              registered_head=$(fm_meta_get "$META" pr_head)
+              if [ -z "$registered_pr" ] || [ "$registered_pr" = "$RUN_PR" ]; then
+                if [ -z "$registered_head" ]; then
+                  green_push_base=none
+                elif [[ "$registered_head" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+                  && GIT_NO_LAZY_FETCH=1 git -C "$WT" merge-base --is-ancestor "$registered_head" "$green_head" 2>/dev/null; then
+                  green_push_base=$registered_head
+                fi
+              fi
+            fi
           fi
         fi
         ;;
     esac
   fi
-  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION" "$green_head"
+  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION" "$green_head" "$green_push_base"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------
@@ -970,21 +994,21 @@ if [ "$KIND" = secondmate ]; then
   emit unknown none "no current-state source available"
 fi
 
-if [ "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" = herdr:true ]; then
+if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && [[ "$TASK_BACKEND" = herdr || "$TASK_BACKEND" = zellij ]]; then
   if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-    report_endpoint=$(fm_backend_endpoint_state herdr "$BACKEND_TARGET")
+    report_endpoint=$(fm_backend_report_endpoint_state "$TASK_BACKEND" "$BACKEND_TARGET" "$EXPECTED_LABEL")
   else
     report_endpoint=$(fm_backend_run_timed "$((10#$ENDPOINT_TIMEOUT * 1000))" \
-      fm_backend_endpoint_state herdr "$BACKEND_TARGET") || report_endpoint=unreadable
+      fm_backend_report_endpoint_state "$TASK_BACKEND" "$BACKEND_TARGET" "$EXPECTED_LABEL") || report_endpoint=unreadable
   fi
   require_current_endpoint
-  HERDR_REPORT_ENDPOINT=$report_endpoint
-  case "$HERDR_REPORT_ENDPOINT" in
+  REPORT_ENDPOINT=$report_endpoint
+  case "$REPORT_ENDPOINT" in
     present) ;;
     missing)
       emit unknown none "backend target gone: $BACKEND_TARGET"
       ;;
-    *) emit unknown none "backend unreachable (herdr endpoint state unverified)" ;;
+    *) emit unknown none "backend unreachable ($TASK_BACKEND endpoint state unverified)" ;;
   esac
 elif ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can

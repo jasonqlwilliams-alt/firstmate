@@ -430,6 +430,25 @@ fm_backend_zellij_endpoint_state() {  # <target> <expected-label>
   fi
 }
 
+fm_backend_zellij_report_endpoint_state() {  # <target> <expected-label>
+  local target=$1 expected_label=$2 sessions status=0
+  if ! fm_backend_zellij_parse_target "$target" \
+    || ! sessions=$(zellij list-sessions --short --no-formatting 2>/dev/null); then
+    printf 'unreadable'
+    return 0
+  fi
+  if ! grep -qxF -- "$FM_BACKEND_ZELLIJ_SESSION" <<< "$sessions"; then
+    printf 'missing'
+    return 0
+  fi
+  fm_backend_zellij_endpoint_label_match "$target" "$expected_label" >/dev/null || status=$?
+  case "$status" in
+    0) printf 'present' ;;
+    1) printf 'missing' ;;
+    *) printf 'unreadable' ;;
+  esac
+}
+
 # fm_backend_zellij_current_path: the live pane's cwd, or empty on any error.
 # Mirrors tmux's pane_current_path poll used for worktree-path discovery after
 # `treehouse get`.

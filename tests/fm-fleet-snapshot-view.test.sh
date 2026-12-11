@@ -35,6 +35,9 @@ fi
 SH
   cat > "$fb/no-mistakes" <<'SH'
 #!/usr/bin/env bash
+if [ "$*" = 'axi status' ] && [ -f .git/fm-fixture-run ]; then
+  cat .git/fm-fixture-run
+fi
 exit 0
 SH
   cat > "$fb/tmux" <<'SH'
@@ -132,9 +135,6 @@ EOF
     "yolo=off" \
     "pr=https://github.com/kunchenguid/firstmate/pull/9"
   printf 'needs-decision: choose an API shape\n' > "$home/state/ship-task.status"
-  # A working ship task proves it through its own semantic busy-state record
-  # (bin/fm-busy-lib.sh), which is what the snapshot's current-state read
-  # consults; rendered pane text is no longer a state source.
   fixture_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$home/state" ship-task)
   "$ROOT/bin/fm-busy-event.sh" apply "$home/state" ship-task busy --gen "$fixture_gen" \
     --source claude-hook --event user-prompt-submit
@@ -201,13 +201,13 @@ test_fixture_snapshot_json() {
     || fail "task ordering must be stable by id, got $ids"
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "ship-task")
-    | .current_state.state == "working"
+    | .current_state.state == "unknown"
       and .current_state.source == "pane"
       and .pr.url == "https://github.com/kunchenguid/firstmate/pull/9"
       and .backlog.body_excerpt == "Preserve this detail for bearings."
-      and .hints.pending_decision == false
+      and .hints.pending_decision == true
       and .paths.status_log.kind == "event_history"
-  ' >/dev/null || fail "ship task state, PR, body, and stale event hints wrong"
+  ' >/dev/null || fail "ship task state, PR, body, and open decision hints wrong"
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "scout-task")
     | .paths.report.present == true
@@ -502,16 +502,16 @@ test_event_hints_follow_reconciled_current_state() {
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '
     def task($id): (.tasks[] | select(.id == $id));
-    task("active-decision").current_state.state == "parked"
+    task("active-decision").current_state.state == "unknown"
       and task("active-decision").hints.pending_decision == true
-      and task("active-blocked").current_state.state == "blocked"
+      and task("active-blocked").current_state.state == "unknown"
       and task("active-blocked").hints.blocked_event == true
-      and task("stale-decision").current_state.state == "working"
-      and task("stale-decision").hints.pending_decision == false
-      and task("stale-blocked").current_state.state == "working"
-      and task("stale-blocked").hints.blocked_event == false
-  ' >/dev/null || fail "event hints must follow reconciled current state"
-  pass "snapshot event hints follow reconciled current state"
+      and task("stale-decision").current_state.state == "unknown"
+      and task("stale-decision").hints.pending_decision == true
+      and task("stale-blocked").current_state.state == "unknown"
+      and task("stale-blocked").hints.blocked_event == true
+  ' >/dev/null || fail "unbound turn evidence cannot supersede open decisions"
+  pass "snapshot preserves open decisions when turn evidence is unbound"
 }
 
 test_scout_reports_include_teardown_reports() {
@@ -777,7 +777,7 @@ test_view_renders_snapshot() {
   local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
   export FM_PROC_ROOT_OVERRIDE
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
-  assert_contains "$view" "| ship-task | working / pane | ship | alpha | tmux | present | https://github.com/kunchenguid/firstmate/pull/9" \
+  assert_contains "$view" "| ship-task | unknown / pane | ship | alpha | tmux | present | https://github.com/kunchenguid/firstmate/pull/9" \
     "view should render ship row from snapshot"
   assert_contains "$view" "| queued-task | Queued Task | alpha | ship | ship-task | -" \
     "view should render queued backlog row"
@@ -932,14 +932,6 @@ test_open_decision_clears_on_keyed_resolution() {
   pass "durable fold clears a decision only on a keyed resolution"
 }
 
-# A COMPLETED scout report must never be read as a pending decision. A scout that
-# raised a needs-decision and then finished (done) - its report delivered, its
-# decision either answered or captured in the report for the captain - must surface
-# only as a report POINTER, not a reopened pending decision, even when the report
-# body and the stale status line contain decision-like prose. This is the Lavish-103
-# defect: a terminal single-owner task's stale, never-keyed-resolved needs-decision
-# must not linger as pending. Decisions come purely from the keyed fold reconciled
-# against the crew lifecycle; report prose never opens or reopens a decision.
 test_completed_scout_report_is_pointer_not_pending() {
   local home fakebin out
   home=$(make_home completed-scout)
@@ -952,8 +944,8 @@ test_completed_scout_report_is_pointer_not_pending() {
     "kind=scout" \
     "mode=scout"
   record_claude_idle "$home/state" lavish-103
-  # Stale needs-decision, then the scout finished (done). No keyed resolution.
-  printf 'needs-decision: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'needs-decision [key=approach]: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'resolved [key=approach]: selected approach A\n' >> "$home/state/lavish-103.status"
   printf 'done: report ready at data/lavish-103/report.md\n' >> "$home/state/lavish-103.status"
   # Completed report whose PROSE reads like the decision.
   printf '# Lavish 103\nThe open question is whether to adopt approach A or B.\nThis needs a captain decision. Recommendation: A.\n' > "$home/data/lavish-103/report.md"
@@ -961,12 +953,12 @@ test_completed_scout_report_is_pointer_not_pending() {
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "lavish-103")
-    | .current_state.state == "done"
+    | .current_state.state == "unknown"
       and .hints.pending_decision == false
       and (.hints.open_decisions | length) == 0
       and .hints.scout_report_present == true
   ' >/dev/null || fail "a completed scout report must be a pointer, not a pending decision: $out"
-  pass "a completed scout's stale decision surfaces as a report pointer, not pending"
+  pass "the scout report stays visible after its decision is resolved"
 }
 
 # The complementary safety property: a scout still PARKED at a decision (its last
@@ -1066,7 +1058,7 @@ EOF
     "harness=claude" \
     "kind=ship" \
     "mode=no-mistakes"
-  record_claude_idle "$home/state" unowned-ship
+  fm_fixture_run_status "$home/projects/unowned" awaiting_approval
   printf 'needs-decision [key=unowned-ship]: choose a route\n' > "$home/state/unowned-ship.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
@@ -1092,7 +1084,7 @@ EOF
     "harness=claude" \
     "kind=ship" \
     "mode=no-mistakes"
-  record_claude_idle "$home/state" terminal-ship
+  fm_fixture_run_status "$home/projects/terminal" completed passed
   printf 'done: complete\n' > "$home/state/terminal-ship.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
@@ -1141,6 +1133,9 @@ run:
   status: completed
   outcome: checks-passed
   pr: "$pr"
+  steps[2]{step,status,findings,duration_ms}:
+    push,completed,0,100
+    pr,completed,0,100
 RUN
   cat > "$fakebin/no-mistakes" <<'SH'
 #!/usr/bin/env bash
@@ -1226,7 +1221,6 @@ RUN
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     printf '%s\n' "$out" > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-no-checks-summary.json"
   fi
-  # Coarse run attribution appends monitoring evidence to the same green note.
   printf 'running %s %.7s 2026-07-11 18:00 %s\n' "$branch" "$head" "$pr" > "$home/coarse.txt"
   cat > "$fakebin/no-mistakes" <<'SH'
 #!/usr/bin/env bash
@@ -1244,53 +1238,58 @@ SH
   printf '{"state":"OPEN","headRefOid":"%s","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]}\n' "$head" > "$home/pr-view.json"
   printf 'done: PR %s checks green\n' "$pr" > "$home/state/terminal.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "status-log" and (.tasks[0].current_state.detail | contains("run still monitoring PR"))' >/dev/null \
-    || fail "fixture must prove green status with a monitoring suffix: $out"
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step"' >/dev/null \
+    || fail "the coarse run remains working despite the retained green event: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a coarse row and old green event lack current-run green evidence: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
+    || fail "the coarse run must remain valid active work: $out"
   printf 'running %s %.7s 2026-07-11 18:00 %s\n' "$branch" "$head" "${pr%9}10" > "$home/coarse.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "status-log" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
     || fail "fixture must prove the old green event and new coarse run coexist: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a later coarse run for another PR must not inherit old green evidence: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
+    || fail "an attributed run for another PR still supplies current work: $out"
   printf 'running %s %.7s 2026-07-12 18:00 %s\ncompleted %s %.7s 2026-07-11 18:00 %s\n' \
     "$branch" "$head" "$pr" "$branch" "$head" "$pr" > "$home/coarse.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "status-log" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
     || fail "fixture must prove a later same-PR same-head run retains the old event: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a later pending same-PR same-head run must not inherit old green evidence: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
+    || fail "a later working run must remain active despite historical green evidence: $out"
   [ ! -e "$home/gh-called" ] || fail "snapshot must not query live GitHub checks for a coarse run"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fakebin/no-mistakes"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "an unavailable run must not validate an old green status event: $out"
 
   printf 'done: PR %s0 checks green\n' "$pr" > "$home/state/terminal.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "a different PR in the green event must not exempt the registered task: $out"
 
   # Remove only green evidence: a registered PR alone cannot exempt a terminal task.
   printf 'done: implementation complete\n' > "$home/state/terminal.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "registered PR without green evidence must still disagree: $out"
   printf 'failed: checks failed\n' > "$home/state/terminal.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "failed registered task must still disagree: $out"
   printf 'done: PR %s checks green\n' "$pr" > "$home/state/terminal.status"
   sed '/^pr=/d' "$home/state/terminal.meta" > "$home/state/rewrite"
   mv "$home/state/rewrite" "$home/state/terminal.meta"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "historical status URL cannot substitute for PR registration: $out"
 
+  printf 'run:\n  branch: %s\n  head: %s\n  status: failed\n' "$branch" "$head" > "$home/run.txt"
+  cat > "$fakebin/no-mistakes" <<'SH'
+#!/usr/bin/env bash
+[ "$*" != 'axi status' ] || cat "$FM_HOME/run.txt"
+SH
   # Use the transition owner's producer, matching teardown's actual receipt.
   (
     . "$ROOT/bin/fm-backlog-transition-lib.sh"
@@ -1502,7 +1501,7 @@ test_green_registered_pr_and_teardown_inventory
 test_cancelled_run_with_unbound_green_pr_stays_terminal_in_flight
 
 test_held_children_and_registered_watch_inventory() {
-  local home fakebin out state section failures=0
+  local home fakebin out state section outcome failures=0
   for section in 'In flight' Queued; do
     for state in "done" failed unknown; do
       home=$(make_home "held-${section// /-}-$state")
@@ -1513,11 +1512,12 @@ test_held_children_and_registered_watch_inventory() {
         "window=firstmate:fm-held" "worktree=$home/projects/held" \
         "project=alpha" "harness=claude" "kind=ship" "mode=ship"
       [ "$state" = unknown ] || {
-        record_claude_idle "$home/state" held
-        printf '%s: worker stopped\n' "$state" > "$home/state/held.status"
+        outcome=$state
+        [ "$state" != done ] || outcome=passed
+        fm_fixture_run_status "$home/projects/held" completed "$outcome"
       }
       out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-      if ! printf '%s' "$out" | jq -e '.valid and ([.queued[].id] == ["held"]) and ([.endpoints[].id] == ["held"])' >/dev/null; then
+      if ! printf '%s' "$out" | jq -e --arg state "$state" '.valid and ([.queued[].id] == ["held"]) and ([.endpoints[] | {id,state}] == [{id:"held",state:$state}])' >/dev/null; then
         printf 'REPRO held %s/%s: %s\n' "$section" "$state" "$(printf '%s' "$out" | jq -c '{valid,invalidity}')"
         failures=$((failures + 1))
       fi

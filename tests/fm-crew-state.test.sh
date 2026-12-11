@@ -217,8 +217,8 @@ make_no_timeout_toolbin() {  # <dir> -> echoes toolbin path
 
 # Run the helper for one case dir. FM_FAKE_* env (run output, busy flag) are read
 # from the caller's environment by the fakes above.
-run_crew_state() {  # <case-dir> <id>
-  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "$2"
+run_crew_state() {  # <case-dir> <id> [purpose]
+  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "${@:2}"
 }
 
 new_case() {  # <name> -> echoes case dir with an empty state/
@@ -595,7 +595,7 @@ test_daemon_claim_over_live_run_reads_run_alive() {
   printf 'blocked: no-mistakes daemon unreachable, drive run: read response: i/o timeout\n' \
     > "$d/state/feat-dl.status"
   FM_FAKE_AXI_STATUS="$(run_fixing_active_recent fm/feat-dl)"
-  local out; out=$(run_crew_state "$d" feat-dl)
+  local out; out=$(run_crew_state "$d" feat-dl action)
   assert_contains "$out" "state: working" "live run beats the crew's death claim"
   assert_contains "$out" "source: run-step" "live run -> run-step source"
   assert_contains "$out" "run alive" "daemon claim over a live run is named as run alive"
@@ -733,7 +733,7 @@ test_genuine_daemon_down_reports_blocked() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-dd
-  local out; out=$(run_crew_state "$d" feat-dd)
+  local out; out=$(run_crew_state "$d" feat-dd action)
   assert_contains "$out" "state: blocked" "a genuine daemon-down claim with no run stays blocked"
   assert_contains "$out" "source: status-log" "no run -> status-log source"
   assert_not_contains "$out" "run alive" "nothing is alive to report"
@@ -800,7 +800,7 @@ test_ci_ready_done_log_beats_monitoring_run() {
   fm_write_meta "$d/state/feat-ci.meta" "window=fm:fm-feat-ci" "worktree=$d/wt" "kind=ship"
   printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-ci.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-ci)"
-  local out; out=$(run_crew_state "$d" feat-ci)
+  local out; out=$(run_crew_state "$d" feat-ci action)
   assert_contains "$out" "state: done" "ci-ready status log -> done"
   assert_contains "$out" "source: status-log" "ci-ready state comes from the status log"
   assert_contains "$out" "checks green" "ci-ready detail preserves the report"
@@ -1415,7 +1415,7 @@ test_coarse_run_does_not_probe_other_branch_ci_log_for_ready_status() {
 EOF
 )"
   FM_FAKE_CI_LOGS="CI checks running, waiting for results..."
-  local out; out=$(run_crew_state "$d" feat-coarseready)
+  local out; out=$(run_crew_state "$d" feat-coarseready action)
   assert_contains "$out" "state: done" "coarse ready status -> done"
   assert_contains "$out" "source: status-log" "coarse ready status remains status-log sourced"
   assert_not_contains "$out" "state: working" "coarse ready status must not be suppressed by another branch log"
@@ -1440,12 +1440,10 @@ EOF
   arm_idle_record "$d/state" feat-g
   local out; out=$(run_crew_state "$d" feat-g)
   assert_not_contains "$out" "source: run-step" "another branch's run not misattributed"
-  assert_contains "$out" "source: status-log" "no own run -> falls back to status-log"
-  assert_contains "$out" "state: done" "falls back to the log verb"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "another branch's run is ignored, falls back"
 }
 
-# (f) no run for this crew + a busy pane -> working via pane
 test_no_run_busy_pane() {
   reset_fakes
   local d; d=$(new_case busy)
@@ -1461,6 +1459,8 @@ test_no_run_busy_pane() {
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-h busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
   local out; out=$(run_crew_state "$d" feat-h)
+  assert_contains "$out" "state: unknown · source: pane" "the retained hook cannot establish current work"
+  out=$(run_crew_state "$d" feat-h action)
   assert_contains "$out" "state: working" "busy record -> working"
   assert_contains "$out" "source: pane" "busy record -> pane source"
   assert_contains "$out" "claude-hook" "the working verdict names its semantic source"
@@ -1480,7 +1480,7 @@ test_no_run_footer_text_alone_is_not_working() {
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=1
   printf 'done: stale completion event\n' > "$d/state/feat-h2.status"
-  local out; out=$(run_crew_state "$d" feat-h2)
+  local out; out=$(run_crew_state "$d" feat-h2 action)
   assert_not_contains "$out" "state: working" "a footer alone must not read working for a converted adapter"
   assert_contains "$out" "state: unknown" "no semantic record -> unknown"
   assert_not_contains "$out" "source: status-log" "unknown semantic state must not fall through to a stale log"
@@ -1501,7 +1501,7 @@ test_no_run_grok_uses_isolated_fallback() {
   FM_FAKE_BUSY=1
   FM_FAKE_BUSY_TEXT='Ctrl+c:cancel'
   export FM_FAKE_BUSY_TEXT
-  local out; out=$(run_crew_state "$d" feat-h3)
+  local out; out=$(run_crew_state "$d" feat-h3 action)
   assert_contains "$out" "state: working" "grok busy tail -> working"
   assert_contains "$out" "grok-regex" "the grok verdict names its isolated fallback source"
   pass "grok still reads working through its isolated rendered-tail fallback"
@@ -1828,13 +1828,13 @@ test_no_run_idle_pane_uses_log() {
   # An unavailable Perl binary must not mask readable status history.
   printf '#!/usr/bin/env bash\nexit 127\n' > "$d/fakebin/perl"
   chmod +x "$d/fakebin/perl"
-  local out; out=$(run_crew_state "$d" feat-i)
+  local out; out=$(run_crew_state "$d" feat-i action)
   assert_contains "$out" "state: parked" "needs-decision log -> parked"
   assert_contains "$out" "source: status-log" "idle pane -> status-log source"
   local real_node real_grep
   real_node=$(command -v node)
   real_grep=$(command -v grep)
-  printf 'blocked: foreign status note\n' > "$d/foreign.status"
+  printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' > "$d/foreign.status"
   cat > "$d/fakebin/replace-status" <<'SH'
 #!/usr/bin/env bash
 for arg in "$@"; do
@@ -1851,11 +1851,12 @@ SH
   chmod +x "$d/fakebin/replace-status"
   ln -s replace-status "$d/fakebin/grep"
   ln -s replace-status "$d/fakebin/node"
-  out=$(FM_TEST_STATUS_SOURCE="$d/state/feat-i.status" FM_TEST_FOREIGN_STATUS="$d/foreign.status" \
+  FM_FAKE_AXI_STATUS="$(run_running fm/feat-i)"
+  out=$(FM_FAKE_DAEMON_DOWN=1 FM_TEST_STATUS_SOURCE="$d/state/feat-i.status" FM_TEST_FOREIGN_STATUS="$d/foreign.status" \
     FM_TEST_REAL_NODE="$real_node" FM_TEST_REAL_GREP="$real_grep" run_crew_state "$d" feat-i)
   [ -L "$d/state/feat-i.status" ] || fail "the standalone status path was not replaced during capture"
-  assert_contains "$out" "state: unknown · source: none" "refusing the replacement leaves no status fallback"
-  assert_not_contains "$out" "foreign status note" "a replacement symlink cannot supply the latest status event"
+  assert_contains "$out" "state: working · source: run-step" "the foreign blocker cannot override an attributed run"
+  assert_not_contains "$out" "daemon socket down" "a replacement symlink cannot supply the latest status event"
   pass "no run + idle pane uses the status-log verb"
 }
 
@@ -1869,7 +1870,7 @@ test_no_run_idle_pane_uses_keyed_log() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-keyed
-  local out; out=$(run_crew_state "$d" feat-keyed)
+  local out; out=$(run_crew_state "$d" feat-keyed action)
   assert_contains "$out" "state: parked" "keyed needs-decision log -> parked"
   assert_contains "$out" "which database?" "key token is excluded from status detail"
   pass "no run + idle pane parses keyed status syntax"
@@ -1888,7 +1889,7 @@ test_no_run_idle_pane_paused() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-pause
-  local out; out=$(run_crew_state "$d" feat-pause)
+  local out; out=$(run_crew_state "$d" feat-pause action)
   assert_contains "$out" "state: paused" "paused log -> paused"
   assert_contains "$out" "source: status-log" "idle pause -> status-log source"
   assert_contains "$out" "holding for the upstream tool release" "the pause reason is carried in the detail"
@@ -1905,12 +1906,12 @@ test_no_run_idle_pane_custom_paused_verb() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-custom-pause
-  local out; out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause)
+  local out; out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause action)
   assert_contains "$out" "state: paused" "custom paused verb -> paused"
   assert_contains "$out" "source: status-log" "custom paused verb -> status-log source"
   assert_contains "$out" "vendor maintenance window" "custom pause preserves its reason"
   printf 'paused: default verb no longer selected\n' > "$d/state/feat-custom-pause.status"
-  out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause)
+  out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause action)
   assert_contains "$out" "state: unknown" "custom paused verb replaces the default"
   pass "no run + idle pane honors the configured paused verb"
 }
@@ -2050,7 +2051,7 @@ SH
   start=$SECONDS
   out=$(FM_FAKE_NM_CALLS="$calls_file" PATH="$d/fakebin:$toolbin" FM_STATE_OVERRIDE="$d/state" FM_CREW_STATE_NM_TIMEOUT=1 "$CREW_STATE" feat-timeout)
   elapsed=$((SECONDS - start))
-  assert_contains "$out" "state: working" "timed-out no-mistakes falls back to pane"
+  assert_contains "$out" "state: unknown" "timed-out no-mistakes leaves current work unverified"
   assert_contains "$out" "source: pane" "timed-out no-mistakes -> pane source"
   [ "$elapsed" -lt 5 ] || fail "perl timeout did not bound no-mistakes calls (elapsed ${elapsed}s)"
   calls=$(awk 'END { print NR + 0 }' "$calls_file" 2>/dev/null || echo 0)
@@ -2074,7 +2075,7 @@ test_scout_skips_run_lookup() {
     --source claude-hook --event user-prompt-submit
   local out; out=$(run_crew_state "$d" scout-j)
   assert_not_contains "$out" "source: run-step" "scout ignores no-mistakes run-step"
-  assert_contains "$out" "source: pane" "scout reads its semantic busy state"
+  assert_contains "$out" "state: unknown · source: pane" "a retained scout hook cannot establish current work"
   printf 'spawn_gen=scout-fixture\n' >> "$d/state/scout-j.meta"
   printf 'done: report ready\n' > "$d/state/scout-j.status"
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" scout-j idle --gen "$gen" --source claude-hook --event stop
@@ -2293,8 +2294,7 @@ test_historical_same_branch_rewritten_head_not_current() {
   out=$(run_crew_state "$d" wishlist)
   assert_not_contains "$out" "source: run-step" "historical rewritten head must not use run-step"
   assert_not_contains "$out" "parked at" "historical parked run must not mask current state"
-  assert_contains "$out" "source: status-log" "falls back to status-log after head mismatch"
-  assert_contains "$out" "state: working" "status-log working: remains current"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "historical same-branch rewritten head is not attributed as current"
 }
 
@@ -2337,8 +2337,7 @@ test_local_advanced_past_run_head_invalidates() {
   arm_idle_record "$d/state" adv
   out=$(run_crew_state "$d" adv)
   assert_not_contains "$out" "source: run-step" "local-advanced tip must not use historical run"
-  assert_contains "$out" "source: status-log" "falls back after local advanced past run"
-  assert_contains "$out" "state: working" "status-log working: is current"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "local work advanced past run head invalidates attribution"
 }
 
@@ -2471,8 +2470,7 @@ EOF
   local out; out=$(run_crew_state "$d" feat-f10g)
   assert_not_contains "$out" "state: failed" "a mismatched anchor must not fall to the older failed row"
   assert_not_contains "$out" "source: run-step" "unknown attribution must not bind a run"
-  assert_contains "$out" "state: working" "the busy crew still reads working through the pane fallback"
-  assert_contains "$out" "source: pane" "without an exact anchor the pane answers, not the runs rows"
+  assert_contains "$out" "state: unknown · source: pane" "the retained busy record cannot establish current work"
   pass "coarse scan with a mismatched anchor stays unknown and lets the pane answer"
 }
 
@@ -2491,7 +2489,7 @@ test_non_pipeline_owned_unresolvable_head_not_attributed() {
   arm_idle_record "$d/state" feat-f10d
   local out; out=$(run_crew_state "$d" feat-f10d)
   assert_not_contains "$out" "source: run-step" "a non-pipeline-owned unresolvable head must not bind"
-  assert_contains "$out" "source: status-log" "falls back to the status log without the exemption"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "the exemption requires branch_sync.state=pipeline_owned"
 }
 
@@ -2512,7 +2510,7 @@ outcome: failed"
   arm_idle_record "$d/state" feat-f10e
   local out; out=$(run_crew_state "$d" feat-f10e)
   assert_not_contains "$out" "source: run-step" "a terminal run must not bind through the exemption"
-  assert_contains "$out" "source: status-log" "falls back to the status log for a terminal unresolvable head"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "the exemption never applies to a terminal run"
 }
 
@@ -2530,8 +2528,7 @@ test_missing_run_head_falls_back_to_current_state() {
   arm_idle_record "$d/state" no-head
   out=$(run_crew_state "$d" no-head)
   assert_not_contains "$out" "source: run-step" "missing run head must not permit branch-only attribution"
-  assert_contains "$out" "source: status-log" "missing run head falls back to current state sources"
-  assert_contains "$out" "state: working" "status-log remains current after missing run head"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "missing run head falls back instead of matching by branch"
 }
 
@@ -2614,8 +2611,7 @@ EOF
   arm_idle_record "$d/state" noanchor
   out=$(run_crew_state "$d" noanchor)
   assert_not_contains "$out" "source: run-step" "an unanchored unverifiable active row must not match"
-  assert_contains "$out" "source: status-log" "historical fallback preserved when no active run is proven"
-  assert_contains "$out" "state: failed" "status-log answers, not the runs rows"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "unanchored unverifiable active row is never attributed"
 }
 
@@ -2646,8 +2642,7 @@ EOF
   arm_idle_record "$d/state" hist
   out=$(run_crew_state "$d" hist)
   assert_not_contains "$out" "source: run-step" "an unresolvable terminal row is history, not current state"
-  assert_contains "$out" "source: status-log" "historical fallback answers after an unresolvable terminal row"
-  assert_contains "$out" "state: working" "the rewritten worktree's own log stays current"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "unresolvable terminal row never reads as current"
 }
 

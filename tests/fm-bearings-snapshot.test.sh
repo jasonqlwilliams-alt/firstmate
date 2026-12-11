@@ -33,6 +33,14 @@ make_fakebin() {  # <dir>
   cat > "$fb/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 [ "${FAKE_NM_SLEEP:-0}" = 1 ] && sleep 30
+case "$*" in
+  'axi status') [ ! -f .git/fm-fixture-run ] || cat .git/fm-fixture-run ;;
+  'daemon status')
+    if [ "${FM_FIXTURE_DAEMON_DOWN:-0}" = 1 ]; then
+      printf 'connection refused\n' >&2
+      exit 1
+    fi ;;
+esac
 exit 0
 SH
   cat > "$fb/tmux" <<'SH'
@@ -91,16 +99,11 @@ make_home() {  # <name>
   printf '%s\n' "$home"
 }
 
-record_claude_state() {  # <state-dir> <id> <busy|idle>
-  local state=$1 id=$2 semantic_state=$3 gen event
-  case "$semantic_state" in
-    busy) event=user-prompt-submit ;;
-    idle) event=stop ;;
-    *) fail "unsupported semantic fixture state: $semantic_state" ;;
-  esac
+record_claude_idle() {  # <state-dir> <id>
+  local state=$1 id=$2 gen
   gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" "$id")
-  "$ROOT/bin/fm-busy-event.sh" apply "$state" "$id" "$semantic_state" --gen "$gen" \
-    --source claude-hook --event "$event"
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" "$id" idle --gen "$gen" \
+    --source claude-hook --event stop
 }
 
 fixture_mate_home() {  # <parent-home>
@@ -140,7 +143,7 @@ EOF
     "kind=ship" \
     "mode=no-mistakes" \
     "pr=https://github.com/kunchenguid/firstmate/pull/9"
-  record_claude_state "$home/state" ship-task busy
+  fm_fixture_run_status "$home/projects/ship-wt" running
   printf 'working: building the thing\n' > "$home/state/ship-task.status"
   fm_write_meta "$home/state/scout-x.meta" \
     "window=firstmate:fm-scout-x" \
@@ -149,7 +152,7 @@ EOF
     "harness=claude" \
     "kind=scout" \
     "mode=scout"
-  record_claude_state "$home/state" scout-x idle
+  record_claude_idle "$home/state" scout-x
   printf 'done: report ready\n' > "$home/state/scout-x.status"
   fm_write_meta "$home/state/external-wait.meta" \
     "window=firstmate:fm-external-wait" \
@@ -158,7 +161,7 @@ EOF
     "harness=claude" \
     "kind=ship" \
     "mode=no-mistakes"
-  record_claude_state "$home/state" external-wait idle
+  record_claude_idle "$home/state" external-wait
   printf 'paused: declared external-wait for upstream release\n' > "$home/state/external-wait.status"
   # The secondmate's OWN home backlog records a merge it managed. This lands in the
   # secondmate home, never the main backlog, so landed-work views only see it via the
@@ -177,7 +180,7 @@ EOF
   fm_write_meta "$mate/state/mate.meta" \
     "window=firstmate:fm-mate" "worktree=$mate/projects/mate" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" mate idle
+  record_claude_idle "$mate/state" mate
   printf 'needs-decision [key=race]: pick subscribe order\n' > "$mate/state/mate.status"
 }
 
@@ -527,7 +530,7 @@ EOF
   fm_write_meta "$mate/state/phase8.meta" \
     "window=firstmate:fm-phase8" "worktree=$mate/projects/phase8" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" phase8 idle
+  record_claude_idle "$mate/state" phase8
   printf 'needs-decision [key=release]: choose release A or B\n' > "$mate/state/phase8.status"
   fakebin=$(make_fakebin "$home")
   json=$(run "$home" "$fakebin" --json)
@@ -786,7 +789,7 @@ test_secondmate_and_child_bounds_are_disclosed() {
     fm_write_meta "$mate/state/$child.meta" \
       "window=firstmate:fm-$child" "worktree=$mate/projects/$child" "project=sample" \
       "harness=claude" "kind=ship" "mode=no-mistakes"
-    record_claude_state "$mate/state" "$child" busy
+    fm_fixture_run_status "$mate/projects/$child" running
     printf 'working [key=%s]: active child %s\n' "$child" "$i" > "$mate/state/$child.status"
     i=$((i + 1))
   done
@@ -900,7 +903,7 @@ EOF
   fm_write_meta "$decision/state/$child.meta" \
     "window=firstmate:fm-phase8" "worktree=$decision/projects/$child" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$decision/state" "$child" idle
+  fm_fixture_run_status "$decision/projects/$child" awaiting_approval
   printf 'needs-decision [key=live-route]: choose the current route\n' > "$decision/state/$child.status"
   fakebin=$(make_fakebin "$home")
   refresh_local_secondmate_ledgers "$home"
@@ -977,7 +980,7 @@ EOF
   fm_write_meta "$mate/state/parked.meta" \
     "window=firstmate:fm-parked" "worktree=$mate/projects/parked" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" parked idle
+  fm_fixture_run_status "$mate/projects/parked" awaiting_approval
   printf 'needs-decision [key=parked]: choose a route\n' > "$mate/state/parked.status"
   fakebin=$(make_fakebin "$home")
   refresh_local_secondmate_ledgers "$home"
@@ -1024,8 +1027,8 @@ EOF
   fm_write_meta "$mate/state/failed.meta" \
     "window=firstmate:fm-failed" "worktree=$mate/projects/failed" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" "done" idle
-  record_claude_state "$mate/state" failed idle
+  fm_fixture_run_status "$mate/projects/done" completed passed
+  fm_fixture_run_status "$mate/projects/failed" failed
   printf 'done: complete\n' > "$mate/state/done.status"
   printf 'failed: stopped\n' > "$mate/state/failed.status"
   rm "$mate/state/parked.meta" "$mate/state/parked.status"
@@ -1692,10 +1695,6 @@ test_projection_and_toon_fail_closed() {
   pass "projection and TOON rendering failures exit nonzero with diagnostics"
 }
 
-# The Lavish-103 defect, end to end: a COMPLETED scout that raised a decision and
-# then finished (done), whose report body reads like that decision, must surface as
-# a report POINTER only - never in decisions_open. Report prose must never open or
-# reopen a pending decision; only the keyed durable state does.
 test_completed_scout_report_not_pending() {
   local home fakebin json
   home=$(make_home completed-scout); write_fixture "$home"
@@ -1708,7 +1707,8 @@ test_completed_scout_report_not_pending() {
     "harness=codex" \
     "kind=scout" \
     "mode=scout"
-  printf 'needs-decision: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'needs-decision [key=approach]: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'resolved [key=approach]: selected approach A\n' >> "$home/state/lavish-103.status"
   printf 'done: report ready at data/lavish-103/report.md\n' >> "$home/state/lavish-103.status"
   printf '# Lavish 103\nThe open question is whether to adopt approach A or B; this needs a captain decision.\n' > "$home/data/lavish-103/report.md"
   json=$(run "$home" "$fakebin" --json)
@@ -2182,10 +2182,9 @@ $(printf 'mate-landed-%02d' "$i")"
 test_live_blocker_is_not_charted_queue_work() {
   local home fakebin json
   home=$(make_home live-blocker); write_fixture "$home"
-  printf 'blocked [key=synthetic-dependency]: firstmate can refresh the synthetic token\n' > "$home/state/ship-task.status"
-  record_claude_state "$home/state" ship-task idle
+  printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' > "$home/state/ship-task.status"
   fakebin=$(make_fakebin "$home")
-  json=$(run "$home" "$fakebin" --json)
+  json=$(FM_FIXTURE_DAEMON_DOWN=1 run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
     (.in_flight | any(.[]; .id == "ship-task" and .state == "blocked"))
       and (.decisions_open | any(.[]; .id == "ship-task") | not)
@@ -2362,7 +2361,7 @@ seed_working_child() {  # <mate-home> <id> <doing> [repo]
   fm_write_meta "$mate/state/$id.meta" \
     "window=firstmate:fm-$id" "worktree=$mate/projects/$id" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" "$id" busy
+  fm_fixture_run_status "$mate/projects/$id" running
   printf 'working: %s\n' "$doing" > "$mate/state/$id.status"
 }
 
@@ -2397,7 +2396,7 @@ EOF
       fm_write_meta "$home/state/$id.meta" \
         "window=firstmate:fm-$id" "worktree=$home/projects/$id" "project=sample" \
         "harness=claude" "kind=ship" "mode=no-mistakes"
-      record_claude_state "$home/state" "$id" busy
+      fm_fixture_run_status "$home/projects/$id" running
       printf 'working: active held work\n' > "$home/state/$id.status"
     done
   done
@@ -2628,7 +2627,7 @@ EOF
   fm_write_meta "$home/state/main-ship.meta" \
     "window=firstmate:fm-main-ship" "worktree=$home/projects/main-wt" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$home/state" main-ship busy
+  fm_fixture_run_status "$home/projects/main-wt" running
   printf 'working: no-mistakes review round 2\n' > "$home/state/main-ship.status"
 
   printf '## In flight\n' > "$mate/data/backlog.md"
@@ -2639,7 +2638,7 @@ EOF
   fm_write_meta "$mate/state/mate-child.meta" \
     "window=firstmate:fm-mate-child" "worktree=$mate/projects/mate-child" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" mate-child busy
+  fm_fixture_run_status "$mate/projects/mate-child" running
   printf 'working: waiting on the pipeline\n' > "$mate/state/mate-child.status"
 
   fakebin=$(make_fakebin "$home")
@@ -2811,7 +2810,7 @@ EOF
   fm_write_meta "$hibit/state/hibit-worker.meta" \
     "window=firstmate:fm-hibit-worker" "worktree=$hibit/projects/worker" "project=hibit" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$hibit/state" hibit-worker busy
+  fm_fixture_run_status "$hibit/projects/worker" running
   printf 'working: finalizing progress\n' > "$hibit/state/hibit-worker.status"
 
   cat > "$wheel/data/backlog.md" <<'EOF'
@@ -2826,7 +2825,7 @@ EOF
   fm_write_meta "$wheel/state/wheel-worker.meta" \
     "window=firstmate:fm-wheel-worker" "worktree=$wheel/projects/worker" "project=wheelhouse" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$wheel/state" wheel-worker busy
+  fm_fixture_run_status "$wheel/projects/worker" running
   printf 'working: active validation\n' > "$wheel/state/wheel-worker.status"
 
   cat > "$sshhip/data/backlog.md" <<'EOF'
@@ -2856,7 +2855,7 @@ EOF
   fm_write_meta "$ha/state/prep.meta" \
     "window=firstmate:fm-prep" "worktree=$ha/projects/prep" "project=home-assistant" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$ha/state" prep busy
+  fm_fixture_run_status "$ha/projects/prep" running
   printf 'working: preparing canary\n' > "$ha/state/prep.status"
 
   fakebin=$(make_fakebin "$home")
@@ -2963,7 +2962,7 @@ EOF
   fm_write_meta "$wheel/state/production-observation.meta" \
     "window=firstmate:fm-production-observation" "worktree=$wheel/projects/worker" "project=wheelhouse" \
     "harness=claude" "kind=scout" "mode=scout"
-  record_claude_state "$wheel/state" production-observation idle
+  record_claude_idle "$wheel/state" production-observation
   printf 'paused: observation is deliberately held\n' > "$wheel/state/production-observation.status"
   refresh_local_secondmate_ledgers "$home"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
@@ -2978,7 +2977,7 @@ EOF
   fm_write_meta "$sshhip/state/unreadable-child.meta" \
     "window=firstmate:fm-unreadable-child" "worktree=$sshhip/projects/child" "project=sshhip" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$sshhip/state" unreadable-child busy
+  fm_fixture_run_status "$sshhip/projects/child" running
   printf 'working: app store submission restored\n' > "$sshhip/state/unreadable-child.status"
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
@@ -3178,7 +3177,7 @@ test_current_state_uses_captured_status_observation() {
   fakebin=$(make_fakebin "$home")
   real_node=$(command -v node)
   worktree="$home/projects/captured-status"
-  mkdir -p "$worktree"
+  fm_fixture_run_status "$worktree" running
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] captured-status - Captured status fixture (repo: firstmate) (kind: ship)
@@ -3191,13 +3190,12 @@ EOF
     "window=fixture:captured-status" "worktree=$worktree" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
   printf 'working: captured state\n' > "$home/state/captured-status.status"
-  record_claude_state "$home/state" captured-status idle
   cat > "$fakebin/node" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = - ] && [ "${2:-}" = "$RACE_STATUS" ]; then
   "$REAL_NODE" "$@" || exit
   if mkdir "$RACE_ONCE" 2>/dev/null; then
-    printf 'needs-decision[new]: appended after capture\n' >> "$RACE_STATUS"
+    printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' >> "$RACE_STATUS"
   fi
 else
   exec "$REAL_NODE" "$@"
@@ -3207,19 +3205,19 @@ SH
 
   json=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
     FM_SNAPSHOT_NOW_EPOCH=1783792800 NET_LOG="$home/net.log" REAL_NODE="$real_node" \
-    RACE_ONCE="$home/status-race-once" RACE_STATUS="$home/state/captured-status.status" \
+    FM_FIXTURE_DAEMON_DOWN=1 RACE_ONCE="$home/status-race-once" RACE_STATUS="$home/state/captured-status.status" \
     "$ROOT/bin/fm-fleet-snapshot.sh" --json) \
     || fail "fleet snapshot failed during captured status race"
   printf '%s' "$json" | jq -e '
     .tasks[] | select(.id == "captured-status")
     | .current_state.state == "working"
-      and .current_state.source == "status-log"
+      and .current_state.source == "run-step"
       and .paths.status_log.last_event.raw == "working: captured state"
       and .hints.pending_decision == false
       and .hints.open_decisions == []
   ' >/dev/null || fail "current state escaped the captured status observation: $json"
   [ "$(tail -n 1 "$home/state/captured-status.status")" = \
-      "needs-decision[new]: appended after capture" ] \
+      "blocked [key=pipeline]: no-mistakes daemon: connection refused" ] \
     || fail "captured status race fixture did not append the live decision"
   pass "current state and decision hints share one captured status observation"
 }

@@ -814,6 +814,14 @@ fm_git_init_commit() {
   git -C "$dir" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm initial
 }
 
+fm_fixture_run_status() {  # <worktree> <status> [outcome]
+  local dir=$1 head
+  [ -d "$dir/.git" ] || fm_git_init_commit "$dir" || return 1
+  head=$(git -C "$dir" rev-parse HEAD) || return 1
+  printf 'run:\n  branch: main\n  head: %s\n  status: %s\n  outcome: %s\n' \
+    "$head" "$2" "${3:-}" > "$dir/.git/fm-fixture-run"
+}
+
 # fm_git_add_origin <repo> <bare>: clone <repo> bare into <bare> and register it
 # as <repo>'s origin via a file:// URL (so later clones resolve an absolute path).
 fm_git_add_origin() {

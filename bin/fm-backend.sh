@@ -1425,7 +1425,7 @@ fm_backend_secondmate_recorded_home() {  # <meta-file>
 }
 
 fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [registry-max-bytes]
-  local meta=$1 id=$2 registry=$3 registry_limit=${4:-} backend target harness home status
+  local meta=$1 id=$2 registry=$3 registry_limit=${4:-} backend target harness home observation
   [ -f "$meta" ] && [ ! -L "$meta" ] || { printf 'unverified'; return 0; }
   [ "$(fm_backend_meta_exact_value "$meta" kind)" = secondmate ] \
     && [ -z "$(fm_meta_get "$meta" remote_host)" ] || { printf 'unverified'; return 0; }
@@ -1438,11 +1438,9 @@ fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
   case "$backend" in
     zellij)
-      status=0
-      fm_backend_zellij_endpoint_label_match "$target" "fm-$id" >/dev/null || status=$?
-      case "$status" in
-        0) printf 'present' ;;
-        1) printf 'missing' ;;
+      observation=$(fm_backend_zellij_report_endpoint_state "$target" "fm-$id")
+      case "$observation" in
+        present|missing) printf '%s' "$observation" ;;
         *) printf 'unverified' ;;
       esac
       ;;
@@ -1525,6 +1523,15 @@ fm_backend_endpoint_state() {  # <backend> <target> <expected-label>
     zellij) fm_backend_zellij_endpoint_state "$target" "$expected_label" ;;
     *) printf 'unreadable' ;;
   esac
+}
+
+fm_backend_report_endpoint_state() {  # <backend> <target> <expected-label>
+  if [ "$1" = zellij ]; then
+    fm_backend_source zellij || { printf 'unreadable'; return 0; }
+    fm_backend_zellij_report_endpoint_state "$2" "$3"
+  else
+    fm_backend_endpoint_state "$@"
+  fi
 }
 
 # --- native event push (backend-extensible) ---------------------------------
