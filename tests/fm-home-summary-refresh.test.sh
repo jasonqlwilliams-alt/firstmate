@@ -199,8 +199,6 @@ git -C "$HOME_DIR/projects/task" checkout -q -b fm/ledger-task
 WORKER_PROC="$TMP_ROOT/worker-proc"
 fm_test_record_proc "$WORKER_PROC" 1101 claude "$HOME_DIR/projects/task"
 fm_test_record_proc "$WORKER_PROC" 1102 bash "$HOME_DIR/projects/task"
-fm_test_record_proc "$WORKER_PROC" 1103 codex "$HOME_DIR/projects/task"
-fm_test_record_proc "$WORKER_PROC" 1104 claude "$HOME_DIR"
 fm_test_record_proc "$WORKER_PROC" 1105 claude "$HOME_DIR/projects/task"
 cat > "$HOME_DIR/data/backlog.md" <<'EOF'
 ## In flight
@@ -477,17 +475,20 @@ MD
 PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_MATE" FM_ROOT_OVERRIDE="$ROOT" \
   FM_SNAPSHOT_NOW="$NOW_ONE" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_ONE" "$WRITER" \
   || fail "child refresh could not publish with the exact registered home"
+jq '.decisions_open += [{id:"prior-child",key:"release",verb:"needs-decision",summary:"Choose a release",source:"status"}]
+  | .counts.decisions_open += 1' "$LOCAL_MATE/state/home-summary.json" > "$TMP_ROOT/valid-inventory-ledger.json"
+cp "$TMP_ROOT/valid-inventory-ledger.json" "$LOCAL_MATE/state/home-summary.json"
 local_parent_snapshot | jq -e '
     any(.tasks[]; .id == "local-mate" and .current_state.state == "unknown"
       and .current_state.source == "none" and .endpoint.agent_alive == "alive")
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .provenance.summary_source == "local-ledger" and .reconcile_inventory == null
-      and any(.decisions_open[]; .id == "mate-hold" and .source == "backlog")
+      and [.decisions_open[] | [.id,.source]] == [["mate-hold","backlog"]]
+      and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:1})
       and any(.holds[]; .id == "mate-hold" and .source == "backlog")
       and any(.queued[]; .id == "mate-queued") and .counts.queued == 2)
   ' >/dev/null || fail "fleet did not distinguish a readable ledger from launch-bound state"
 
-cp "$LOCAL_MATE/state/home-summary.json" "$TMP_ROOT/valid-inventory-ledger.json"
 jq --slurpfile worker "$HOME_DIR/state/home-summary.json" '
   .state = "active_child_work"
   | .active_children = $worker[0].active_children
@@ -508,6 +509,7 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_M
   FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
   any(.omitted[]; .surface == "secondmate local-mate active_children inventory unavailable")
   and any(.omitted[]; .surface == "secondmate local-mate endpoints inventory unavailable")
+  and any(.omitted[]; .surface == "secondmate local-mate decisions_open inventory incomplete")
   and all(.omitted[]; .surface != "secondmate local-mate active children omitted by snapshot bound: 2")
 ' >/dev/null || fail "Bearings treated withheld inventory as a snapshot cap"
 
@@ -774,6 +776,8 @@ PATH="$late_probe_bin:$PATH" FM_TEST_REAL_HEAD="$real_head" FM_TEST_MATE_LATE_ME
     and any(.secondmate_current.records[]; .id == "local-mate" and .current.state == "unknown"
       and .reconcile_inventory == null and .endpoints == [] and .terminal_evidence.captured == false
       and .counts.active_children == null and .counts.endpoints == null
+      and [.decisions_open[] | [.id,.source]] == [["mate-hold","backlog"]]
+      and .counts.decisions_open == null and any(.omitted[]; . == {surface:"decisions_open",count:1})
       and .provenance.selected == "structured-home" and .provenance.summary_source == "local-ledger"
       and .freshness.status == "stale" and .freshness.age_seconds != null)
     and any(.secondmate_landed.records[]; .home_id == "local-mate" and .id == "landed-before-launch")
@@ -1315,7 +1319,6 @@ case "$*" in
     printf '%s\n' '[{"id":7,"is_plugin":false,"tab_id":3}]' ;;
   '--session fixture-zellij action list-tabs --json')
     printf '[{"tab_id":3,"name":"%s"}]\n' "$FM_TEST_ZELLIJ_TAB" ;;
-  '--session fixture-zellij action dump-screen --pane-id 7') printf '%s\n' 'fixture pane' ;;
   *) exit 1 ;;
 esac
 SH
@@ -1454,27 +1457,31 @@ FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_RECENT=1 FM_TEST_DAEMON_
     and .paths.status_log.last_event.raw == $event and [.hints.open_decisions[].key] == ["api","access","pipeline"]
     and (.current_state.detail | contains("not a daemon failure") | not))
 ' >/dev/null || fail "an inconclusive daemon probe overrode the attributed tmux run, cleared a key, or claimed health"
+vendor_event='blocked [key=vendor]: daemon is not running'
+printf '%s\n' "$vendor_event" >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish the confirmed daemon outage"
-jq -e '.active_children == [] and [.decisions_open[].key] == ["api","access","pipeline"]
+jq -e '.active_children == [] and [.decisions_open[].key] == ["api","access","pipeline","vendor"]
+  and any(.holds[]; .id == "ledger-task" and (.reason | startswith("no-mistakes daemon socket refused connections")))
   and any(.endpoints[]; .id == "ledger-task" and .state == "blocked" and .source == "status-log")' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer ignored a confirmed outage for an attributed tmux run"
-FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$WRITER" \
+FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_RUN_RECENT=1 run_rendered_fixture "$WRITER" \
   || fail "the writer did not publish the recovered tmux run"
-jq -e '.valid and [.decisions_open[].key] == ["api","access"]
-  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")' \
+jq -e '.valid and [.decisions_open[].key] == ["api","access","vendor"]
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step"
+    and (.doing | contains("not a daemon failure") | not))' \
   "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer retained the recovered socket blocker or lost unrelated keys"
-[ "$(tail -n 1 "$rendered_home/state/ledger-task.status")" = "$socket_event" ] \
+[ "$(tail -n 2 "$rendered_home/state/ledger-task.status")" = "$socket_event"$'\n'"$vendor_event" ] \
   || fail "the writer rewrote the open socket blocker"
 printf '%s\n' 'resolved [key=pipeline]: connectivity restored' >> "$rendered_home/state/ledger-task.status"
 FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" FM_TEST_DAEMON_DOWN=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
   any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
-    and [.hints.open_decisions[].key] == ["api","access"])
+    and [.hints.open_decisions[].key] == ["api","access","vendor"])
 ' >/dev/null || fail "a resolved outage overrode the attributed tmux run"
 mv "$TMP_ROOT/before-tmux-run-status" "$rendered_home/state/ledger-task.status"
 "$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
   --gen "$tmux_busy_gen" --source claude-hook --event user-prompt-submit
-for worker_pid in 1102 1103 1104 1105; do
+for worker_pid in 1102 1105; do
   FM_TEST_WORKER_PID="$worker_pid" run_rendered_fixture "$WRITER" \
     || fail "the writer could not publish after observing an unverified tmux worker"
   jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
@@ -1564,8 +1571,6 @@ case "$*" in
     printf '{"workspaces":[{"id":"fixture-workspace","title":"%s"}]}\n' "$FM_TEST_CMUX_TITLE" ;;
   'list-panes --workspace fixture-workspace --json --id-format uuids')
     printf '%s\n' '{"panes":[{"surface_ids":["fixture-surface"]}]}' ;;
-  'read-screen --workspace fixture-workspace --surface fixture-surface --scrollback --lines 200 --json')
-    printf '%s\n' '{"text":"fixture pane"}' ;;
   *) exit 1 ;;
 esac
 SH

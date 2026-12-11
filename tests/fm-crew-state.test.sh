@@ -684,17 +684,18 @@ test_herdr_socket_event_requires_current_daemon_evidence() {
   assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: connection refused" \
     "a later note cannot hide a confirmed outage for an open blocker"
   for diagnostic in 'daemon is not running' 'daemon not running'; do
-    printf 'blocked: %s\n' "$diagnostic" > "$d/state/feat-herdr-socket.status"
+    printf 'blocked [key=pipeline]: %s\n' "$diagnostic" > "$d/state/feat-herdr-socket.status"
     out=$(run_crew_state "$d" feat-herdr-socket)
     assert_contains "$out" "state: working · source: run-step" "the canonical diagnostic still requires current confirmation"
     out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" run_crew_state "$d" feat-herdr-socket)
     assert_contains "$out" "state: blocked · source: status-log · $diagnostic" \
       "the canonical daemon-down diagnostic is reported when confirmed"
   done
-  printf '%s\n' 'resolved: daemon recovered' >> "$d/state/feat-herdr-socket.status"
+  printf '%s\n' 'resolved [key=pipeline]: daemon recovered' >> "$d/state/feat-herdr-socket.status"
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "a resolved pipeline blocker cannot override an attributed run"
   printf '%s\n' 'blocked [key=container]: Docker daemon connection refused while running no-mistakes' \
+    'blocked [key=vendor]: daemon is not running' \
     >> "$d/state/feat-herdr-socket.status"
   out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
   assert_contains "$out" "state: working · source: run-step" "an unrelated daemon blocker cannot override an attributed run"
@@ -2108,6 +2109,17 @@ test_scout_skips_run_lookup() {
   local out; out=$(run_crew_state "$d" scout-j)
   assert_not_contains "$out" "source: run-step" "scout ignores no-mistakes run-step"
   assert_contains "$out" "source: pane" "scout reads its semantic busy state"
+  printf 'spawn_gen=scout-fixture\n' >> "$d/state/scout-j.meta"
+  printf 'done: report ready\n' > "$d/state/scout-j.status"
+  "$ROOT/bin/fm-busy-event.sh" apply "$d/state" scout-j idle --gen "$gen" --source claude-hook --event stop
+  out=$(run_crew_state "$d" scout-j)
+  assert_contains "$out" 'state: unknown · source: pane' "reporting withholds a tracked scout's launch-unbound status"
+  PATH="$d/fakebin:$PATH" FM_HOME="$d" FM_STATE_OVERRIDE="$d/state" FM_WAKE_QUEUE="$d/state/.wake-queue" \
+    FM_WAKE_QUEUE_LOCK="$d/state/.wake-queue.lock" FM_INACTIVE_RECONCILE_SECS=60 \
+    FM_INACTIVE_RECONCILE_NOW="$(( $(date +%s) + 120 ))" "$ROOT/bin/fm-inactive-reconcile.sh" scan --startup \
+    || fail "inactive scout reconciliation failed"
+  grep -Fq 'inactive terminal outcome awaiting captain presentation: child=scout-j state=done' "$d/state/.wake-queue" \
+    || fail "the inactive scan did not recover the scout's missed outcome"
   pass "scout skips the run lookup"
 }
 

@@ -281,8 +281,9 @@ require_current_endpoint() {
     || emit unknown none "task generation changed during state read"
 }
 pane_readable() {  # <target>
-  case "$TASK_BACKEND" in
-    tmux) fm_backend_target_exists tmux "$1" ;;
+  case "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" in
+    tmux:*) fm_backend_target_exists tmux "$1" ;;
+    zellij:true|cmux:true) fm_backend_target_exists "$TASK_BACKEND" "$1" "$EXPECTED_LABEL" ;;
     *) fm_backend_capture "$TASK_BACKEND" "$1" 1 "$EXPECTED_LABEL" >/dev/null 2>&1 ;;
   esac
 }
@@ -381,10 +382,29 @@ log_reports_ci_ready() {
 # None of these claims alone is evidence the daemon died: a drive call is only
 # waiting for a read while the fix round runs in the background.
 log_claims_pipeline_unreachable() {  # <line>
-  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+  local claim=$1
+  if [ "$STATE_PURPOSE" != action ]; then
+    claim=$(status_line_note "$1")
+  fi
+  claim=$(printf '%s' "$claim" | tr '[:upper:]' '[:lower:]')
+  if [ "$STATE_PURPOSE" != action ]; then
+    case "$claim" in
+      no-mistakes\ *|no-mistakes:*) ;;
+      *) [ "$(_fm_decision_key "$1")" = pipeline ] || return 1 ;;
+    esac
+  fi
+  case "$claim" in
     *daemon*|*timeout*|*"timed out"*|*unreachab*) return 0 ;;
   esac
   return 1
+}
+
+log_reports_no_mistakes_socket_blocker() {  # <blocked-status-line>
+  local key note
+  key=$(_fm_decision_key "$1") || return 1
+  note=$(status_line_note "$1")
+  _fm_decision_key_transition_allowed "$key" "$note" || return 1
+  status_no_mistakes_socket_blocker_note "$key"$'\tblocked\t'"$note" >/dev/null
 }
 
 # Rows of the `active_steps[N]{...}:` table in the captured run output
@@ -815,14 +835,18 @@ if [ "$HAVE_RUN" = 1 ]; then
   case "$LOG_VERB" in
     needs-decision|blocked)
       if [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && [ "$LOG_VERB" = blocked ] \
-        && status_reports_daemon_socket_down "$LOG_LINE"; then
+        && status_reports_daemon_socket_down "$LOG_LINE" \
+        && { [ "$STATE_PURPOSE" = action ] || log_reports_no_mistakes_socket_blocker "$LOG_LINE"; }; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
       if [ "$RUN_STATE" != parked ]; then
         if [ "$RUN_STATE" = working ]; then
           if [ "$LOG_VERB" = blocked ] \
-            && log_claims_pipeline_unreachable "$LOG_LINE" \
-            && { [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] || [ "$DAEMON_OBSERVATION" = daemon-reachable ]; } \
+            && { if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ]; then
+                   [ "$DAEMON_OBSERVATION" = daemon-reachable ] && log_reports_no_mistakes_socket_blocker "$LOG_LINE"
+                 else
+                   log_claims_pipeline_unreachable "$LOG_LINE"
+                 fi; } \
             && { [ "$RUN_STATUS" = running ] || [ "$RUN_STATUS" = fixing ]; } \
             && nm_run_activity_is_recent; then
             RUN_DETAIL="$RUN_DETAIL${SEP}status-log superseded: run alive, not a daemon failure (steer reattach)"
@@ -906,7 +930,7 @@ if ! pane_readable "$BACKEND_TARGET"; then
   #   anything else - the cheap probes themselves failed to answer or
   #             contradicted themselves, which is unknown, never death.
   # Backends with no classifier (orca, zellij, and cmux all report unverified)
-  # keep their historical capture-failure-means-gone reading.
+  # keep their historical endpoint-check-failure-means-gone reading.
   case "$TASK_BACKEND" in
     tmux|herdr)
       require_current_endpoint

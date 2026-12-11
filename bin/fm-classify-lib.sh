@@ -181,7 +181,7 @@ status_no_mistakes_socket_blocker_note() {  # <key-tab-verb-tab-note>
   note=${fields#*$'\t'}
   lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
   case "$lowered" in
-    'daemon is not running'|'daemon not running') printf '%s' "$note"; return ;;
+    'daemon is not running'|'daemon not running') [ "${1%%$'\t'*}" = pipeline ] || return 1 ;;
     'no-mistakes daemon '*) lowered=${lowered#'no-mistakes daemon '} ;;
     'no-mistakes daemon:'*)
       lowered=${lowered#'no-mistakes daemon:'}

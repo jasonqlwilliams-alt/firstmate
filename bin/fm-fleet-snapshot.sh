@@ -1928,8 +1928,7 @@ FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
                              lines:0,bytes:0,event_note_seen:false,contradiction:false};
   def retain_durable_inventory($backlog_readable):
     decision_history_unavailable as $decisions_unavailable
-    | (inventory_gap("decisions_open")
-       + ([.decisions_open[] | select(.source == "backlog" and .verb == "captain-hold")] | length)) as $decisions_total
+    | (inventory_gap("decisions_open") + (.decisions_open | length)) as $decisions_total
     | (inventory_gap("holds") + ([.holds[] | select(.source == "backlog")] | length)) as $holds_total
     | (inventory_gap("queued") + (.queued | length)) as $queued_total
     | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
