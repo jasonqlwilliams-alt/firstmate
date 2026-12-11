@@ -829,7 +829,7 @@ task_json_one() {  # <captured-meta>
   local remote_host remote_root current_file endpoint_file observation_line
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
   local last_event_raw current_state current_source pending_decision blocked_event report_present=0 pr_from_status
-  local open_decisions_tsv open_decisions_json outage_history=no daemon_reachable
+  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
@@ -906,17 +906,17 @@ task_json_one() {  # <captured-meta>
   else
     open_decisions_tsv=$(status_open_decisions "$status_log")
   fi
-  if [ "$kind" = secondmate ]; then
-    daemon_reachable=false
-  elif [ "$daemon_reachable" != true ] && [ "$outage_history" = no ] \
+  [ "$kind" != secondmate ] || daemon_reachable=false
+  durable_decisions_json=$(printf '%s' "$open_decisions_tsv" | open_decision_rows_json "$daemon_reachable")
+  open_decisions_json=$durable_decisions_json
+  if [ "$kind" != secondmate ] && [ "$daemon_reachable" != true ] && [ "$outage_history" = no ] \
     && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \
       || ! status_requires_current_launch_evidence "$backend" "$spawn_gen"; }; then
     case "$backend:$current_source:$current_state" in
       herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
-      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_tsv= ;;
+      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_json='[]' ;;
     esac
   fi
-  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | open_decision_rows_json "$daemon_reachable")
   pending_decision=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "needs-decision") then 1 else 0 end')
   blocked_event=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "blocked") then 1 else 0 end')
 
@@ -972,6 +972,7 @@ task_json_one() {  # <captured-meta>
     --argjson home_path "$home_json" \
     --argjson endpoint_exists "$endpoint_exists" \
     --argjson open_decisions "$open_decisions_json" \
+    --argjson durable_decisions "$durable_decisions_json" \
     --argjson pending_decision "$(bool_json "$pending_decision")" \
     --argjson blocked_event "$(bool_json "$blocked_event")" \
     --argjson report_present "$(bool_json "$report_present")" \
@@ -993,7 +994,8 @@ task_json_one() {  # <captured-meta>
         report:$report
       },
       secondmate_projects:($projects | if . == "" then [] else split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; "")) | map(select(. != "")) end),
-      current_state:($current_state | del(.daemon_reachable) + {observed_at:$observed_at,freshness:"fresh"}),
+      current_state:($current_state | del(.daemon_reachable) + {observed_at:$observed_at,freshness:"fresh"}
+        | if .run_checkout then .run_checkout.open_decisions = $durable_decisions else . end),
       endpoint:{target:($target | if . == "" then null else . end),exists:$endpoint_exists,agent_alive:$agent_alive,
         status:(if $endpoint_exists == false then "absent"
                 elif $agent_alive == "alive" or $agent_alive == "dead" then $agent_alive
@@ -2224,24 +2226,21 @@ EOF
     "$records_file" > "$output_file"
 }
 
-snapshot_revalidate_task_checkout() {
-  local id=$1 branch=$2 head=$3 timeout=$4 wt daemon_reachable decisions
+snapshot_observe_task_checkout() {
+  local id=$1 branch=$2 head=$3 deadline=$4 wt now remaining
   wt=$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)
-  # shellcheck disable=SC2016
-  if fm_run_timed --kill "$timeout" bash -c \
-    '. "$1"; fm_nm_worktree_checkout_matches "$2" "$3" "$4"' \
-    fm-checkout "$SCRIPT_DIR/fm-nm-run-lib.sh" "$wt" "$branch" "$head" >/dev/null 2>&1; then
-    return 0
+  now=$(fm_monotonic_ms) || return 0
+  remaining=$((deadline - now))
+  if [ "$remaining" -gt 0 ]; then
+    fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" node "$SCRIPT_DIR/fm-checkout-observation.mjs" observe \
+      "$wt" "$branch" "$head" "$STATE/$id.meta" "$SCRIPT_DIR/fm-nm-run-lib.sh" 2>/dev/null || true
   fi
-  daemon_reachable=$(jq -r '.daemon_reachable == true' "$SNAPSHOT_TASK_DIR/$id.json") || return 1
-  decisions=$(status_open_decisions "$SNAPSHOT_TASK_DIR/$id.status" | open_decision_rows_json "$daemon_reachable") || return 1
-  jq -cn --arg id "$id" --argjson decisions "$decisions" '{key:$id,value:$decisions}'
 }
 
 snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
   local tasks_file=$1 current_file=${2:-} rows id branch head no_status no_activities active=0
-  local saw_checkout=false changed_checkouts="$JSON_TRANSPORT_DIR/changed-checkouts.jsonl" result timeout
-  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) acceptance_ms
+  local saw_checkout=false accepted='[]' started now observe_deadline accept_deadline remaining
+  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000)) reserve_ms
   local -a pids=()
   rows=$(jq -nr --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
     [ ($tasks[0][] | select(.kind != null and .remote == null)
@@ -2249,31 +2248,31 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
       ($current[0].records[]? | select(.remote == false) | [.id]) ]
     | unique_by(.[0])[] | @tsv
   ') || return 1
-  : > "$changed_checkouts" || return 1
-  acceptance_ms=$((budget_ms > 1000 ? 1000 : budget_ms / 2))
-  for timeout in "$(fm_timeout_seconds "$((budget_ms - acceptance_ms))")" "$(fm_timeout_seconds "$acceptance_ms")"; do
-    while IFS=$'\t' read -r id branch head; do
-      [ -n "$id" ] && [ -n "$head" ] || continue
-      result="$JSON_TRANSPORT_DIR/$id.checkout.json"
-      [ ! -s "$result" ] || continue
+  reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
+  while IFS=$'\t' read -r id branch head; do
+    [ -n "$id" ] && [ -n "$head" ] || continue
+    if [ "$saw_checkout" = false ]; then
       saw_checkout=true
-      (trap - EXIT; snapshot_revalidate_task_checkout "$id" "$branch" "$head" "$timeout") > "$result" &
-      pids[active]=$!
-      active=$((active + 1))
-      if [ "$active" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
-        snapshot_wait_current_reads "${pids[@]}" || return 1
-        pids=()
-        active=0
-      fi
-    done <<< "$rows"
-    if [ "$active" -gt 0 ]; then
+      started=$(fm_monotonic_ms) || break
+      observe_deadline=$((started + budget_ms - 2 * reserve_ms))
+      accept_deadline=$((started + budget_ms - reserve_ms))
+    fi
+    if [ "$active" -eq 0 ]; then
+      now=$(fm_monotonic_ms) || break
+      [ "$now" -lt "$observe_deadline" ] || break
+    fi
+    (trap - EXIT; snapshot_observe_task_checkout "$id" "$branch" "$head" "$observe_deadline") \
+      > "$JSON_TRANSPORT_DIR/$id.checkout.json" &
+    pids[active]=$!
+    active=$((active + 1))
+    if [ "$active" -ge "$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY" ]; then
       snapshot_wait_current_reads "${pids[@]}" || return 1
       pids=()
       active=0
     fi
-  done
-  if [ "$saw_checkout" = true ]; then
-    cat -- "$JSON_TRANSPORT_DIR/"*.checkout.json > "$changed_checkouts" || return 1
+  done <<< "$rows"
+  if [ "$active" -gt 0 ]; then
+    snapshot_wait_current_reads "${pids[@]}" || return 1
   fi
 
   : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
@@ -2286,10 +2285,17 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
   [ "$saw_checkout" = true ] || [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
 
   no_status=$(status_event_json "") || return 1
+  if [ -n "${accept_deadline:-}" ] && now=$(fm_monotonic_ms); then
+    remaining=$((accept_deadline - now))
+    if [ "$remaining" -gt 0 ]; then
+      accepted=$(fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" \
+        node "$SCRIPT_DIR/fm-checkout-observation.mjs" accept "$JSON_TRANSPORT_DIR" 2>/dev/null) || accepted='[]'
+    fi
+  fi
   jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" \
-    --slurpfile changed "$changed_checkouts" '
+    --argjson accepted "$accepted" '
     ($unverified | split("\n")) as $ids
-    | ($changed | from_entries) as $decisions
+    | ($accepted | map({key:.,value:true}) | from_entries) as $checkouts
     | map(if .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
         .current_state += {state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}
         | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
@@ -2298,9 +2304,10 @@ snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-fi
         | if .pr.source == "status_event" then .pr = {url:null,source:"absent"} else . end
         | .hints += {pending_decision:false,blocked_event:false,open_decisions:[],
                      scout_report_present:false,last_event_text:""}
-      elif $decisions[.id] != null then
-        $decisions[.id] as $open
-        | .current_state += {state:"unknown",source:"none",detail:"worktree checkout could not be revalidated",raw:""}
+      elif .current_state.run_checkout != null and $checkouts[.id] != true then
+        .current_state.run_checkout.open_decisions as $open
+        | if .current_state.state == "blocked" and .current_state.source == "status-log" then .
+          else .current_state += {state:"unknown",source:"none",detail:"worktree checkout could not be revalidated",raw:""} end
         | .hints += {open_decisions:$open,pending_decision:any($open[]; .verb == "needs-decision"),
                      blocked_event:any($open[]; .verb == "blocked")}
       else . end | del(.current_state.run_checkout))

@@ -274,15 +274,18 @@ fi
 # herdr task is read through fm_backend_capture instead of a bare tmux probe.
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
-require_current_endpoint() {
+require_current_launch() {
   local current
   [ ! -L "$LIVE_META" ] || emit unknown none "task metadata is not a regular file"
-  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE" "$SELECTED_ENDPOINT"; then
-    emit unknown none "endpoint parked, copy retained"
-  fi
   current=$(fm_backend_endpoint_park_identity "$LIVE_META") || current=
   [ -n "$SELECTED_ENDPOINT" ] && [ "$current" = "$SELECTED_ENDPOINT" ] \
     || emit unknown none "task generation changed during state read"
+}
+require_current_endpoint() {
+  require_current_launch
+  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE" "$SELECTED_ENDPOINT"; then
+    emit unknown none "endpoint parked, copy retained"
+  fi
 }
 pane_readable() {  # <target>
   case "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" in
@@ -645,12 +648,16 @@ nm_run_head_matches_worktree() {
 }
 
 emit_attributed_run() {
+  local checkout_current=true
   if [ "$STATE_PURPOSE" != action ]; then
-    fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" \
-      || emit unknown none "worktree changed during run state read" "${4:-}"
-    require_current_endpoint
-    if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
-      printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
+    fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" || checkout_current=false
+    require_current_launch
+    if [ "$checkout_current" = true ]; then
+      if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+        printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
+      fi
+    elif [ "$1:$2" != blocked:status-log ]; then
+      emit unknown none "worktree changed during run state read" "${4:-}"
     fi
   fi
   emit "$@"
@@ -827,8 +834,7 @@ if [ "$HAVE_RUN" = 1 ]; then
   DAEMON_OBSERVATION=
   if [ "$STATE_PURPOSE" != action ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
     if [ -n "$SOCKET_BLOCKER" ]; then
-      require_current_endpoint
-      emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
+      emit_attributed_run blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down"
     fi
     DAEMON_OBSERVATION=daemon-reachable
   fi
