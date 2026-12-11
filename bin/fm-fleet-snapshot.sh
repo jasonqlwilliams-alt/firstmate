@@ -343,6 +343,7 @@ last_nonempty_line() {  # <file>
 # A local read that hits the bound folds to state unknown.
 crew_state_json() {  # <id> <captured-meta> <captured-status>
   local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
+  local daemon_reachable=false
   started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
@@ -351,6 +352,7 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_STATE_OVERRIDE="$STATE" \
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
+      FM_CREW_STATE_SNAPSHOT=1 \
       FM_CREW_STATE_DEADLINE_EPOCH="$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT))" \
       FM_SNAPSHOT_REGISTRY_BYTES="$FM_SNAPSHOT_REGISTRY_BYTES" \
       FM_DATA_OVERRIDE="$DATA" \
@@ -358,7 +360,13 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_CONFIG_OVERRIDE="$CONFIG" \
       "$SCRIPT_DIR/fm-crew-state.sh" "$id" 2>/dev/null || true
   )
-  raw=$(printf '%s\n' "$raw" | head -1)
+  case "$raw" in
+    daemon-reachable$'\n'*)
+      daemon_reachable=true
+      raw=${raw#*$'\n'}
+      ;;
+  esac
+  raw=${raw%%$'\n'*}
   sep=' · '
   state=unknown
   source=none
@@ -375,7 +383,8 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       ;;
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
-    '{state:$state,source:$source,detail:$detail,raw:$raw}'
+    --argjson daemon_reachable "$daemon_reachable" \
+    '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}'
 }
 
 status_event_json() {  # <observed-status-log> [<contract-path>]
@@ -904,14 +913,16 @@ task_json_one() {  # <captured-meta>
   else
     open_decisions_tsv=$(status_open_decisions "$status_log")
   fi
-  if [ "$kind" != secondmate ]; then
+  if [ "$kind" != secondmate ] && { [ "$backend" != tmux ] || [ -z "$spawn_gen" ] || [ -n "$remote_host" ]; }; then
     case "$backend:$current_source:$outage_history:$current_state" in
       herdr:run-step:yes:*)
-        open_decisions_tsv=$(
-          while IFS= read -r decision; do
-            status_no_mistakes_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
-          done <<< "$open_decisions_tsv"
-        )
+        if printf '%s' "$current_json" | jq -e '.daemon_reachable == true' >/dev/null; then
+          open_decisions_tsv=$(
+            while IFS= read -r decision; do
+              status_no_mistakes_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
+            done <<< "$open_decisions_tsv"
+          )
+        fi
         ;;
       herdr:pane:*:unknown|*:*:*:parked|*:*:*:blocked) ;;
       *:run-step:*:*|*:pane:*:*|*:*:*:done|*:*:*:failed) open_decisions_tsv= ;;
@@ -998,7 +1009,7 @@ task_json_one() {  # <captured-meta>
         report:$report
       },
       secondmate_projects:($projects | if . == "" then [] else split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; "")) | map(select(. != "")) end),
-      current_state:($current_state + {observed_at:$observed_at,freshness:"fresh"}),
+      current_state:($current_state | del(.daemon_reachable) + {observed_at:$observed_at,freshness:"fresh"}),
       endpoint:{target:($target | if . == "" then null else . end),exists:$endpoint_exists,agent_alive:$agent_alive,
         status:(if $endpoint_exists == false then "absent"
                 elif $agent_alive == "alive" or $agent_alive == "dead" then $agent_alive
@@ -1133,8 +1144,9 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-che
     | ([ $tasks[]
          | select(.kind == null)
          | .id as $id
-         | select(any($owned_in_flight[]; .id == $id) | not)
-         | select(any($secondmates[0].registry.records[]?; .id == $id) | not)
+         | .current_state.detail as $reason
+         | select($orphan_in_flight | index($id) == null)
+         | select(all($secondmates[0].records[]?; .id != $id or .current.reason != $reason))
          | $id ]) as $refused_metadata
     | (($unstructured_current | length) == 0
        and ($orphan_in_flight | length) == 0
@@ -2347,10 +2359,10 @@ scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
   || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
 secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
   || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
-main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$SECONDMATE_CURRENT_JSON_FILE" \
-  > "$MAIN_INVENTORY_JSON_FILE" || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 snapshot_revalidate_secondmates "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
   || { echo "fm-fleet-snapshot: secondmate generation validation failed" >&2; exit 1; }
+main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$SECONDMATE_CURRENT_JSON_FILE" \
+  > "$MAIN_INVENTORY_JSON_FILE" || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 secondmate_landed_from_current_json "$SECONDMATE_CURRENT_JSON_FILE" "$SECONDMATE_LANDED_JSON_FILE" \
   || { echo "fm-fleet-snapshot: secondmate landed projection failed" >&2; exit 1; }
 

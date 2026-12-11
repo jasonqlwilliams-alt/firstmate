@@ -1125,7 +1125,7 @@ MD
   record_claude_idle "$home/state" terminal
   printf 'done: PR %s checks green\n' "$pr" > "$home/state/terminal.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "an old green event without an attributable run cannot exempt a task: $out"
 
   # Exercise the authoritative no-mistakes current-state path over a real repo.

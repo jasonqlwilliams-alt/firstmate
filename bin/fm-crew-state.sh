@@ -142,9 +142,12 @@ case "$FM_CREW_STATE_RUNS_LIMIT" in ''|*[!0-9]*) FM_CREW_STATE_RUNS_LIMIT=200 ;;
 SEP=' · '
 
 # Emit the one canonical line and exit 0. Detail is optional.
-emit() {  # <state> <source> [detail]
+emit() {  # <state> <source> [detail] [daemon-reachable]
   local line="state: $1${SEP}source: $2"
   [ -n "${3:-}" ] && line="$line${SEP}$3"
+  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ] && [ "${4:-}" = daemon-reachable ]; then
+    printf '%s\n' daemon-reachable
+  fi
   printf '%s\n' "$line"
   exit 0
 }
@@ -264,8 +267,12 @@ TASK_BACKEND=$(fm_backend_of_meta "$META")
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
 REPORT_HERDR=false
-if [ "$TASK_BACKEND" = herdr ] && [ "$STATE_PURPOSE" != action ]; then
-  REPORT_HERDR=true
+REPORT_TRACKED_TMUX=false
+if [ "$STATE_PURPOSE" != action ]; then
+  case "$TASK_BACKEND" in
+    herdr) REPORT_HERDR=true ;;
+    tmux) if [ -n "$(meta_value spawn_gen)" ]; then REPORT_TRACKED_TMUX=true; fi ;;
+  esac
 fi
 require_current_endpoint() {
   local current
@@ -492,7 +499,7 @@ nm_daemon_probe_down() {
   return 1
 }
 
-nm_confirmed_socket_blocker() {
+nm_observe_socket_blocker() {
   local probe_budget=$NM_TIMEOUT remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
   if [ -n "$deadline" ]; then
     remaining=$((deadline - $(date +%s) - 2))
@@ -512,7 +519,8 @@ nm_confirmed_socket_blocker() {
     [ -n "$blocker" ] || exit 1
     diagnostic=$(cd "$3" && no-mistakes daemon status 2>&1)
     case "$?" in
-      0|124) exit 1 ;;
+      0) exit 0 ;;
+      124) exit 1 ;;
     esac
     case "$diagnostic" in
       [Dd]aemon\ not\ running|[Dd]aemon\ is\ not\ running) ;;
@@ -776,7 +784,7 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
-  if [ "$REPORT_HERDR" = false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
+  if [ "$REPORT_HERDR:$REPORT_TRACKED_TMUX" = false:false ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
       emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
     fi
@@ -803,12 +811,14 @@ if [ "$HAVE_RUN" = 1 ]; then
   # call are contradicted only when the run reports recent
   # activity; the answer is then to steer the crew to reattach without touching
   # the shared daemon.
-  if [ "$REPORT_HERDR" = true ] && SOCKET_BLOCKER=$(nm_confirmed_socket_blocker); then
-    emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
+  DAEMON_OBSERVATION=
+  if [ "$REPORT_HERDR" = true ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
+    [ -z "$SOCKET_BLOCKER" ] || emit blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down despite attributed run record"
+    DAEMON_OBSERVATION=daemon-reachable
   fi
   case "$LOG_VERB" in
     needs-decision|blocked)
-      if [ "$REPORT_HERDR" = false ] && [ "$LOG_VERB" = blocked ] \
+      if [ "$REPORT_HERDR:$REPORT_TRACKED_TMUX" = false:false ] && [ "$LOG_VERB" = blocked ] \
         && status_reports_daemon_socket_down "$LOG_LINE"; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
@@ -836,7 +846,7 @@ if [ "$HAVE_RUN" = 1 ]; then
         ;;
     esac
   fi
-  emit "$RUN_STATE" run-step "$RUN_DETAIL"
+  emit "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------
@@ -949,6 +959,9 @@ esac
 if [ -n "$LOG_VERB" ]; then
   LOG_STATE=$(map_log_state "$LOG_LINE")
   if [ "$LOG_STATE" != unknown ]; then
+    if [ "$REPORT_TRACKED_TMUX" = true ]; then
+      emit unknown pane "last status event is not bound to the current launch"
+    fi
     emit "$LOG_STATE" status-log "$(status_line_note "$LOG_LINE")"
   fi
 fi

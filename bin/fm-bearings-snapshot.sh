@@ -478,17 +478,6 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | ([$main_workers[].id]) as $live_ids
   | ([$main_workers[] | select(.current_state.state == "working") | .id]) as $working_ids
   | ($live_ids + $done_ids) as $rel_ids
-  | (.main_inventory.refused_metadata // []) as $refused_metadata
-  | ([ .tasks[]
-       | .id as $id
-       | ($refused_metadata | index($id) != null) as $refused
-       | select($refused or .endpoint.exists == false or .endpoint.agent_alive == "dead")
-       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive,
-          reason:(if $refused then .current_state.detail else null end)} ]
-     + [ (.secondmate_current.records // [])[] as $m | $m.endpoints[]?
-         | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
-         | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),
-            exists:.endpoint.exists,agent:.endpoint.agent_alive,reason:null} ]) as $unhealthy_all
   | ([ (.secondmate_current.records // [])[]
        | ([.decisions_open[]? | select(.source == "backlog" and .verb == "captain-hold"
             and live_captain_call)]) as $captain_holds
@@ -524,6 +513,20 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                       else .provenance.selected end),freshness:.freshness.status,
           age_seconds:.freshness.age_seconds,contradiction:(.contradiction // false),
           reason:(.current.reason // "-")} ]) as $secondmates_all
+  | (if $all_secondmates == 1 then $secondmates_all else $secondmates_all[:$secondmates_n] end) as $shown_secondmates
+  | (.main_inventory.orphan_in_flight // []) as $orphan_in_flight
+  | ([ .tasks[]
+       | .id as $id
+       | .current_state.detail as $reason
+       | (.kind == null and ($orphan_in_flight | index($id) == null)
+          and all($shown_secondmates[]; .id != $id or .reason != $reason)) as $refused
+       | select($refused or .endpoint.exists == false or .endpoint.agent_alive == "dead")
+       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive,
+          reason:(if $refused then $reason else null end)} ]
+     + [ (.secondmate_current.records // [])[] as $m | $m.endpoints[]?
+         | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
+         | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),
+            exists:.endpoint.exists,agent:.endpoint.agent_alive,reason:null} ]) as $unhealthy_all
   | ([ $main_workers[]
        | select(.backlog.current_role != "program")
        | select(.backlog.current_role != "held" or .current_state.state == "working")
@@ -637,7 +640,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       generated: $now,
       prs: $prs,
       in_flight: (if $all_in_flight == 1 then $in_flight_all else $in_flight_all[:$in_flight_n] end),
-      secondmates: (if $all_secondmates == 1 then $secondmates_all else $secondmates_all[:$secondmates_n] end),
+      secondmates: $shown_secondmates,
       secondmate_reconcile: [ (.secondmate_current.records // [])[]
         | select(.reconcile_inventory != null)
         | {id, spawn_gen:(.spawn_gen // null), host:(.host // null), kind:(.reconcile_inventory.kind // null), ids:((.reconcile_inventory.ids // []) | map(select(type == "string")) | sort)} ],

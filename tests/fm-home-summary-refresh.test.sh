@@ -158,6 +158,10 @@ if [ -n "${FM_TEST_ACTIVE_RUN_HEAD:-}" ]; then
         printf 'daemon is not running\n' >&2
         exit 1
       fi
+      if [ "${FM_TEST_DAEMON_INCONCLUSIVE:-0}" = 1 ]; then
+        printf 'daemon status unavailable\n' >&2
+        exit 1
+      fi
       if [ -n "${FM_TEST_DAEMON_PROBE_MARK:-}" ]; then
         : > "$FM_TEST_DAEMON_PROBE_MARK"
         sleep 20
@@ -244,7 +248,8 @@ jq -e --arg home "$HOME_DIR" --arg now "$NOW_ONE" --argjson epoch "$EPOCH_ONE" '
   and .valid == true and .reason == null and .invalidity == {kind:null,ids:[]}
   and .counts.decisions_open == 0 and all(.omitted[]; .surface != "decisions_open")
   and .state == "active_child_work"
-  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "pane")
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "pane"
+    and .doing == "harness busy (claude-hook)")
   and any(.endpoints[]; .id == "ledger-task" and .state == "working" and .endpoint.exists == true)
 ' "$HOME_DIR/state/home-summary.json" >/dev/null \
   || fail "the writer did not publish a valid ledger for the reachable worker with a trusted busy hook"
@@ -759,6 +764,28 @@ PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
     and all(.reports[]; .id != "local-mate")
     and all(.gates[]; .id != "(main-inventory)")
   ' >/dev/null || fail "Bearings treated refused metadata as a live worker or lost its endpoint diagnostic"
+cp "$LOCAL_PARENT/data/secondmates.md" "$TMP_ROOT/before-refused-mate-cap-registry"
+printf -- '- aa-first-mate - Fixture (home: %s; scope: local fixture; projects: firstmate; added 2026-08-28)\n' \
+  "$later_mate" >> "$LOCAL_PARENT/data/secondmates.md"
+FM_SNAPSHOT_SECONDMATES=1 local_parent_snapshot | jq -e '
+  all(.secondmate_current.records[]; .id != "local-mate")
+  and .secondmate_current.truncated > 0 and (.main_inventory.valid | not)
+  and .main_inventory.refused_metadata == ["local-mate"]
+' >/dev/null || fail "the fleet cap suppressed the only refused mate diagnostic"
+for cap in fleet bearings; do
+  fleet_cap=20 bearings_cap=20
+  case "$cap" in fleet) fleet_cap=1 ;; bearings) bearings_cap=1 ;; esac
+  PATH="$FAKEBIN:$PATH" FM_HOME="$LOCAL_PARENT" FM_ROOT_OVERRIDE="$ROOT" \
+    FM_SNAPSHOT_SECONDMATES="$fleet_cap" FM_BEARINGS_SECONDMATES="$bearings_cap" \
+    FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" \
+    "$ROOT/bin/fm-bearings-snapshot.sh" --json | jq -e '
+      all(.secondmates[]; .id != "local-mate")
+      and all(.in_flight[]; .id != "local-mate")
+      and any(.unhealthy_endpoints[]; .id == "local-mate" and .exists == null and .agent == "unknown"
+        and .reason == "task metadata is not a regular file")
+    ' >/dev/null || fail "the $cap cap hid the refused mate diagnostic in Bearings"
+done
+mv "$TMP_ROOT/before-refused-mate-cap-registry" "$LOCAL_PARENT/data/secondmates.md"
 FM_TEST_MATE_PS_MARK="$TMP_ROOT/symlink-mate-process" publish_local_parent codex "$NOW_TWO" "$EPOCH_TWO" \
   || fail "refused metadata prevented the writer from publishing an unavailable summary"
 jq -e '(.valid | not) and .invalidity == {kind:"child_current_unavailable",ids:["local-mate"]}
@@ -802,6 +829,14 @@ jq -e '(.valid | not) and .invalidity == {kind:"orphan_in_flight",ids:["refused-
   and all(.decisions_open[]; .id != "refused-worker")
   and any(.endpoints[]; .id == "refused-worker" and .state == "unknown" and .endpoint.exists == null)' \
   "$LOCAL_PARENT/state/home-summary.json" >/dev/null || fail "the writer treated refused worker metadata as usable"
+sed '/^- \[ \] refused-worker /s/$/ (hold: captain choice pending) (hold-kind: captain)/' \
+  "$LOCAL_PARENT/data/backlog.md" > "$TMP_ROOT/held-refused-worker-backlog"
+mv "$TMP_ROOT/held-refused-worker-backlog" "$LOCAL_PARENT/data/backlog.md"
+local_parent_snapshot | jq -e '
+  any(.backlog.records[]; .id == "refused-worker" and .state == "in_flight" and .requires_child_metadata == false)
+  and (.main_inventory.valid | not)
+  and .main_inventory.orphan_in_flight == [] and .main_inventory.refused_metadata == ["refused-worker"]
+' >/dev/null || fail "an in-flight hold hid the refused metadata without an orphan warning"
 sed '/^- \[ \] refused-worker /d' "$LOCAL_PARENT/data/backlog.md" > "$TMP_ROOT/no-refused-worker-backlog"
 mv "$TMP_ROOT/no-refused-worker-backlog" "$LOCAL_PARENT/data/backlog.md"
 local_parent_snapshot | jq -e '
@@ -1317,8 +1352,45 @@ printf '%s\n' 'needs-decision [key=api]: choose an API shape' \
 run_rendered_fixture() {
   PATH="$LOCAL_HERDR_BIN:$FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$rendered_home" \
     FM_TEST_MATE_HOME="$HOME_DIR/projects/task" FM_TEST_MATE_HERDR_SERVER=running \
-    FM_TEST_WORKER_FOOTER="$footer" FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$@"
+    FM_TEST_WORKER_FOOTER="${footer:-}" FM_SNAPSHOT_NOW="$NOW_TWO" FM_SNAPSHOT_NOW_EPOCH="$EPOCH_TWO" "$@"
 }
+tmux_worker_head=$(git -C "$HOME_DIR/projects/task" rev-parse HEAD)
+for launch in before-relaunch after-relaunch; do
+  tmux_busy_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$rendered_home/state" ledger-task)
+  fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:fm-ledger-task" \
+    "backend=tmux" "harness=claude" "kind=ship" "project=firstmate" \
+    "worktree=$HOME_DIR/projects/task" "spawn_gen=$launch" "busy_gen=$tmux_busy_gen"
+done
+"$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task idle \
+  --gen "$tmux_busy_gen" --source claude-hook --event stop
+run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .spawn_gen == "after-relaunch"
+    and .current_state.state == "unknown" and .current_state.source == "pane"
+    and .paths.status_log.last_event.raw == "working: prior process was working"
+    and [.hints.open_decisions[].key] == ["api","access"])
+' >/dev/null || fail "an idle tmux replacement revived previous work or lost open decisions"
+run_rendered_fixture "$WRITER" || fail "the writer did not publish after the idle tmux replacement"
+jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["ledger-task"]}
+  and .active_children == [] and [.decisions_open[].key] == ["api","access"]' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer republished previous tmux work"
+cp "$rendered_home/state/ledger-task.status" "$TMP_ROOT/before-tmux-run-status"
+for old_event in 'done: PR https://github.com/example/fixture/pull/4 checks green' \
+  'blocked [key=pipeline]: no-mistakes daemon socket refused connections'; do
+  printf '%s\n' "$old_event" >> "$rendered_home/state/ledger-task.status"
+  FM_TEST_ACTIVE_RUN_HEAD="$tmux_worker_head" run_rendered_fixture "$SNAPSHOT" --json | jq -e --arg event "$old_event" '
+    any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+      and .paths.status_log.last_event.raw == $event
+      and [.hints.open_decisions[].key] ==
+        (if ($event | startswith("blocked")) then ["api","access","pipeline"] else ["api","access"] end))
+  ' >/dev/null || fail "a previous tmux event overrode the attributed run or cleared an open key"
+done
+mv "$TMP_ROOT/before-tmux-run-status" "$rendered_home/state/ledger-task.status"
+"$ROOT/bin/fm-busy-event.sh" apply "$rendered_home/state" ledger-task busy \
+  --gen "$tmux_busy_gen" --source claude-hook --event user-prompt-submit
+run_rendered_fixture "$WRITER" || fail "the writer did not publish the tmux replacement hook"
+jq -e '.valid and .invalidity == {kind:null,ids:[]} and [.decisions_open[].key] == ["api","access"]
+  and any(.active_children[]; .id == "ledger-task" and .state == "working" and .doing == "harness busy (claude-hook)")' \
+  "$rendered_home/state/home-summary.json" >/dev/null || fail "the writer lost current tmux hook work or open decisions"
 for harness in grok rovo; do
   fm_write_meta "$rendered_home/state/ledger-task.meta" "window=fmtest:w1:p7" \
     "backend=herdr" "herdr_terminal_id=fixture-terminal" "harness=$harness" "kind=ship" \
@@ -1432,9 +1504,13 @@ FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_SNAPSHOT_CREW_STATE_TIMEOUT=5 \
 jq -e '.valid and .invalidity == {kind:null,ids:[]} and .holds == []
   and any(.active_children[]; .id == "ledger-task" and .state == "working" and .source == "run-step")
   and [.decisions_open[] | select(.id == "ledger-task") | [.key,.verb]] ==
-    [["release","needs-decision"],["package","blocked"]]' \
+    [["release","needs-decision"],["package","blocked"],["pipeline","blocked"]]' \
   "$rendered_home/state/home-summary.json" >/dev/null \
-  || fail "a stalled daemon probe lost the attributed run or the unrelated decisions"
+  || fail "a stalled daemon probe lost the attributed run or an unresolved decision"
+FM_TEST_ACTIVE_RUN_HEAD="$active_run_head" FM_TEST_DAEMON_INCONCLUSIVE=1 run_rendered_fixture "$SNAPSHOT" --json | jq -e '
+  any(.tasks[]; .id == "ledger-task" and .current_state.state == "working" and .current_state.source == "run-step"
+    and [.hints.open_decisions[].key] == ["release","package","pipeline"])
+' >/dev/null || fail "an inconclusive daemon probe hid an unresolved pipeline blocker"
 
 printf '%s\n' 'blocked [key=container]: Docker daemon connection refused' \
   'note: documented the release steps' >> "$rendered_home/state/ledger-task.status"
