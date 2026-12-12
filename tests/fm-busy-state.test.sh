@@ -381,14 +381,14 @@ test_dead_endpoint_overrides() {
   pass "endpoint death is the only process-level override and yields dead, never busy"
 }
 
-test_herdr_native_busy_only() {
+test_herdr_native_status_requires_worker_evidence() {
   local state out
   state=$(new_state_dir herdr-native)
   # shellcheck disable=SC2329 # invoked indirectly through fm_busy_classify
   fm_backend_busy_state() { printf '%s' "$FAKE_NATIVE"; }
   FAKE_NATIVE=busy
   out=$(fm_busy_classify herdr s:p claude t1 "$state")
-  [ "$out" = "busy herdr-native" ] || fail "native busy with no record must classify busy, got '$out'"
+  [ "$out" = "unknown missing" ] || fail "native busy without worker evidence must stay unknown, got '$out'"
   FAKE_NATIVE=idle
   out=$(fm_busy_classify herdr s:p claude t1 "$state")
   [ "$out" = "unknown missing" ] || fail "native idle must NOT classify idle, got '$out'"
@@ -399,8 +399,119 @@ test_herdr_native_busy_only() {
   FAKE_NATIVE=busy
   out=$(fm_busy_classify herdr s:p claude t1 "$state")
   [ "$out" = "idle claude-hook" ] || fail "the adapter record must outrank herdr's native verdict, got '$out'"
+  out=$(fm_busy_classify herdr s:p claude t1 "$state" '' action)
+  [ "$out" = "idle claude-hook" ] || fail "action guards must also prefer the trusted idle record, got '$out'"
   unset -f fm_backend_busy_state
-  pass "herdr's native verdict is trusted for busy only, and records outrank it"
+  pass "unbound native Herdr status leaves worker state unknown unless a trusted record exists"
+}
+
+test_herdr_reports_and_action_guards_use_distinct_evidence() {
+  local state
+  state=$(new_state_dir herdr-action)
+  (
+    FM_HOME=${state%/*}
+    # shellcheck source=bin/fm-supervise-daemon.sh
+    . "$ROOT/bin/fm-supervise-daemon.sh"
+    native=busy
+    footer='unchanged pane'
+    # shellcheck disable=SC2329
+    fm_backend_busy_state() {
+      [ "$1:$2" = herdr:fixture:w1:p3 ] || return 1
+      printf '%s\n' "$native"
+    }
+    # shellcheck disable=SC2329
+    fm_backend_capture() {
+      [ "$1:$2" = herdr:fixture:w1:p3 ] || return 1
+      printf '%s\n' "$footer"
+    }
+    fm_write_meta "$state/t1.meta" "window=fixture:w1:p3" "backend=herdr"
+    out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state")
+    [ "$out" = "unknown missing" ] || fail "native busy alone must leave the report unknown"
+    stale_window_is_busy fixture:w1:p3 "$state" t1 || fail "native busy must still suppress a possible wedge"
+
+    native=idle
+    for harness in grok rovo; do
+      fm_write_meta "$state/t1.meta" "window=fixture:w1:p3" "backend=herdr" "harness=$harness"
+      case "$harness" in
+        grok) footer='Ctrl+c:cancel' ;;
+        rovo) footer='Rovo is thinking...' ;;
+      esac
+      out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state")
+      [ "$out" = "unknown herdr-rendered-unbound" ] || fail "the $harness footer leaked into the report"
+      out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state" '' action)
+      [ "$out" = "busy $harness-regex" ] || fail "the $harness footer must still trigger interrupt-before-exit"
+      footer='quiet pane'
+      out=$(fm_busy_classify_meta "$state/t1.meta" t1 "$state" '' action)
+      case "$harness:$out" in
+        'grok:idle grok-regex'|'rovo:unknown rovo-regex') ;;
+        *) fail "the $harness action policy changed for a quiet pane: $out" ;;
+      esac
+    done
+  ) || fail "Herdr reporting and action policy diverged from their contracts"
+  pass "Herdr supervisor and lifecycle guards retain their busy evidence while reports stay unknown"
+}
+
+test_herdr_exit_sends_interrupt_before_exit_command() {
+  local state fixture_home fakebin harness expected_key out
+  state=$(new_state_dir herdr-exit)
+  fixture_home=${state%/*}
+  fakebin="$fixture_home/fakebin"
+  mkdir -p "$fakebin" "$fixture_home/data" "$fixture_home/worktree"
+  cat > "$fakebin/herdr" <<'SH'
+#!/usr/bin/env bash
+set -eu
+d=$FM_TEST_HERDR_EXIT_DIR
+[ "${*: -2}" = '--session fixture' ] || exit 1
+case "$1 $2 $3" in
+  'status --json --session')
+    printf '%s\n' '{"client":{"protocol":20},"server":{"running":true,"protocol":20}}' ;;
+  'pane get p1')
+    printf '%s\n' '{"result":{"pane":{"pane_id":"p1","terminal_id":"fixture-terminal"}}}' ;;
+  'agent get p1')
+    if [ -e "$d/stopped" ]; then
+      printf '%s\n' '{"error":{"code":"agent_not_found"}}'
+      exit 1
+    fi
+    printf '%s\n' '{"result":{"agent":{"agent_status":"idle"}}}' ;;
+  'pane process-info --pane')
+    [ "$4" = p1 ] || exit 1
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"p1","shell_pid":12345,"foreground_processes":[{"pid":23456,"name":"%s"}]}}}\n' \
+      "$FM_TEST_HERDR_EXIT_HARNESS" ;;
+  'pane read p1')
+    case "$FM_TEST_HERDR_EXIT_HARNESS" in
+      grok) printf '%s\n' 'Ctrl+c:cancel' ;;
+      rovo) printf '%s\n' 'Rovo is thinking...' ;;
+    esac ;;
+  'pane send-keys p1')
+    printf 'key %s\n' "$4" >> "$d/inputs"
+    if [ "$4" = enter ] && [ -e "$d/exit-typed" ]; then : > "$d/stopped"; fi ;;
+  'pane send-text p1')
+    printf 'text %s\n' "$4" >> "$d/inputs"
+    if [ "$4" = /exit ]; then : > "$d/exit-typed"; fi ;;
+  *) exit 1 ;;
+esac
+SH
+  chmod +x "$fakebin/herdr"
+  for harness in grok rovo; do
+    mkdir "$fixture_home/$harness"
+    fm_write_meta "$state/t1.meta" "window=fixture:p1" "backend=herdr" "harness=$harness" \
+      "kind=ship" "worktree=$fixture_home/worktree" "project=$fixture_home" "endpoint_task_id=t1" \
+      "herdr_session=fixture" "herdr_workspace_id=w1" "herdr_tab_id=t1" \
+      "herdr_pane_id=p1" "herdr_terminal_id=fixture-terminal"
+    case "$harness" in
+      grok) expected_key=ctrl+c ;;
+      rovo) expected_key=escape ;;
+    esac
+    out=$(PATH="$fakebin:$PATH" FM_HOME="$fixture_home" FM_STATE_OVERRIDE="$state" \
+      FM_DATA_OVERRIDE="$fixture_home/data" FM_BACKEND_HERDR_BIN="$fakebin/herdr" \
+      FM_BACKEND_HERDR_CLIENT_SESSION=fixture FM_TEST_HERDR_EXIT_DIR="$fixture_home/$harness" \
+      FM_TEST_HERDR_EXIT_HARNESS="$harness" FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=2 \
+      "$ROOT/bin/fm-control.sh" t1 exit) || fail "the simulated Herdr $harness exit failed"
+    assert_contains "$out" "stopped t1" "the control command must observe the simulated agent exit"
+    [ "$(cat "$fixture_home/$harness/inputs")" = "$(printf 'key %s\ntext /exit\nkey enter\n' "$expected_key")" ] \
+      || fail "the $harness control command must send its interrupt before typing and submitting /exit"
+  done
+  pass "the Herdr control command interrupts Grok and Rovo before submitting exit"
 }
 
 # The record parser runs inside sourcing callers (the watcher, the daemon, the
@@ -485,7 +596,9 @@ test_codex_unverified_gate
 test_kimi_unverified_gate
 test_cursor_ignores_rendered_and_native_signals
 test_dead_endpoint_overrides
-test_herdr_native_busy_only
+test_herdr_native_status_requires_worker_evidence
+test_herdr_reports_and_action_guards_use_distinct_evidence
+test_herdr_exit_sends_interrupt_before_exit_command
 test_record_read_leaves_caller_shell_intact
 test_boolean_view_never_promotes_unknown
 

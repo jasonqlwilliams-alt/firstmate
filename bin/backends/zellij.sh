@@ -280,17 +280,19 @@ fm_backend_zellij_pane_for_tab() {  # <session> <tab_id>
 # target string; the tab id is looked up fresh rather than trusted stale,
 # mirroring herdr's label-based, never-trust-a-stored-id recovery posture).
 fm_backend_zellij_tab_for_pane() {  # <session> <pane_id>
-  local session=$1 pane_id=$2 panes
-  case "$pane_id" in ''|*[!0-9]*) return 1 ;; esac
-  panes=$(fm_backend_zellij_cli "$session" action list-panes --json 2>/dev/null) || return 1
-  printf '%s' "$panes" | jq -ers --argjson pane "$pane_id" '
+  local session=$1 pane_id=$2 panes tab
+  case "$pane_id" in ''|*[!0-9]*) return 2 ;; esac
+  panes=$(fm_backend_zellij_cli "$session" action list-panes --json 2>/dev/null) || return 2
+  tab=$(printf '%s' "$panes" | jq -ers --argjson pane "$pane_id" '
     def numeric_id: type == "number" and . >= 0 and floor == .;
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.id | numeric_id) and (.is_plugin | type == "boolean") and (.tab_id | numeric_id)))
     | map(select(.id == $pane and .is_plugin == false))
-    | select(length == 1) | .[0].tab_id
-  ' 2>/dev/null
+    | select(length <= 1) | if length == 0 then "missing" else .[0].tab_id end
+  ' 2>/dev/null) || return 2
+  [ "$tab" != missing ] || return 1
+  printf '%s\n' "$tab"
 }
 
 fm_backend_zellij_pane_exists() {  # <session> <pane_id>
@@ -315,18 +317,21 @@ fm_backend_zellij_pane_exists() {  # <session> <pane_id>
 # already-fetched JSON), so a caller whose fake-CLI fixture supplies exactly
 # one list-tabs response keeps working unchanged.
 fm_backend_zellij_tab_label_match() {  # <session> <tab_id> <label>
-  local session=$1 tab_id=$2 label=$3 scoped tabs
+  local session=$1 tab_id=$2 label=$3 scoped tabs match
   scoped=$(fm_backend_zellij_scoped_title "$label")
-  tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 1
-  printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
+  tabs=$(fm_backend_zellij_cli "$session" action list-tabs --json 2>/dev/null) || return 2
+  match=$(printf '%s' "$tabs" | jq -ers --argjson tab "$tab_id" --arg label "$label" --arg scoped "$scoped" '
     select(length == 1) | .[0]
     | select(type == "array" and all(.[];
         (.tab_id | type == "number" and . >= 0 and floor == .) and (.name | type == "string")))
     | map(select(.tab_id == $tab)) as $matches | select($matches | length == 1)
     | if $matches[0].name == $scoped then "scoped"
       elif $matches[0].name == $label and (map(select(.name == $label)) | length) == 1 then "legacy"
+      elif $matches[0].name != $label then "foreign"
       else empty end
-  ' 2>/dev/null
+  ' 2>/dev/null) || return 2
+  [ "$match" != foreign ] || return 1
+  printf '%s\n' "$match"
 }
 
 fm_backend_zellij_tab_matches_label() {  # <session> <tab_id> <label>
@@ -410,9 +415,9 @@ fm_backend_zellij_target_ready() {  # <target> [expected-label]
 
 fm_backend_zellij_endpoint_label_match() {  # <target> <expected-label>
   local expected_label=${2:-} tab_id
-  [ -n "$expected_label" ] || return 1
-  fm_backend_zellij_parse_target "$1" || return 1
-  tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || return 1
+  [ -n "$expected_label" ] || return 2
+  fm_backend_zellij_parse_target "$1" || return 2
+  tab_id=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || return "$?"
   fm_backend_zellij_tab_label_match "$FM_BACKEND_ZELLIJ_SESSION" "$tab_id" "$expected_label"
 }
 
@@ -423,6 +428,65 @@ fm_backend_zellij_endpoint_state() {  # <target> <expected-label>
   else
     printf 'unreadable'
   fi
+}
+
+fm_backend_zellij_report_session_state() {  # <session>
+  local sessions status=0 row verdict=missing
+  local row_pattern='^(.+) \[Created .+ ago\]( \((current|EXITED - attach to resurrect)\))? *$'
+  sessions=$(ZELLIJ_SESSION_NAME='' zellij list-sessions --no-formatting 2>&1) || status=$?
+  if [ "$status" -ne 0 ]; then
+    if [ "$status" -eq 1 ] && [ "$sessions" = 'No active zellij sessions found.' ]; then
+      printf 'missing'
+    else
+      printf 'unreadable'
+    fi
+    return 0
+  fi
+  while IFS= read -r row; do
+    if ! [[ "$row" =~ $row_pattern ]]; then
+      printf 'unreadable'
+      return 0
+    fi
+    if [ "${BASH_REMATCH[1]}" = "$1" ] && [ "${BASH_REMATCH[3]}" != 'EXITED - attach to resurrect' ]; then
+      verdict=present
+    fi
+  done <<< "$sessions"
+  printf '%s' "$verdict"
+}
+
+fm_backend_zellij_report_endpoint_state() {  # <target> <expected-label>
+  local target=$1 expected_label=$2 session_state tab current_tab status=0 pane_status=0
+  if [ -z "$expected_label" ] || ! fm_backend_zellij_parse_target "$target"; then
+    printf 'unreadable'
+    return 0
+  fi
+  session_state=$(fm_backend_zellij_report_session_state "$FM_BACKEND_ZELLIJ_SESSION")
+  if [ "$session_state" != present ]; then
+    printf '%s' "$session_state"
+    return 0
+  fi
+  tab=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || status=$?
+  if [ "$status" -eq 0 ]; then
+    fm_backend_zellij_tab_label_match "$FM_BACKEND_ZELLIJ_SESSION" "$tab" "$expected_label" >/dev/null || status=$?
+    if [ "$status" -ne 1 ]; then
+      current_tab=$(fm_backend_zellij_tab_for_pane "$FM_BACKEND_ZELLIJ_SESSION" "$FM_BACKEND_ZELLIJ_PANE") || pane_status=$?
+      case "$pane_status" in
+        0) [ "$current_tab" = "$tab" ] || status=2 ;;
+        1) status=1 ;;
+        *) status=2 ;;
+      esac
+    fi
+  fi
+  case "$status" in
+    0) printf 'present' ;;
+    1) printf 'missing' ;;
+    *)
+      if [ "$(fm_backend_zellij_report_session_state "$FM_BACKEND_ZELLIJ_SESSION")" = missing ]; then
+        printf 'missing'
+      else
+        printf 'unreadable'
+      fi ;;
+  esac
 }
 
 # fm_backend_zellij_current_path: the live pane's cwd, or empty on any error.

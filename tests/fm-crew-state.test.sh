@@ -94,7 +94,10 @@ case "${1:-}" in
   daemon)
     # FM_FAKE_DAEMON_DOWN: the explicit down-probe fails, as the real
     # `no-mistakes daemon status` does when the daemon is not running.
-    [ "${FM_FAKE_DAEMON_DOWN:-0}" = 1 ] && exit 1
+    if [ "${FM_FAKE_DAEMON_DOWN:-0}" = 1 ]; then
+      printf '%s\n' "${FM_FAKE_DAEMON_DIAGNOSTIC:-daemon is not running}" >&2
+      exit 1
+    fi
     printf '%s\n' 'daemon running (pid 4242)'
     exit 0 ;;
 esac
@@ -125,9 +128,15 @@ case "${1:-}" in
       case "$w" in *:*) n=$((n + 1)); printf '@%s %s\n' "$n" "$w" ;; esac
     done | fm_fake_tmux_window_ids "$@"
     ;;
+  list-panes) printf '%%1\n' ;;
   display-message)
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
-    printf '%%1\n' ;;
+    case "${*: -1}" in
+      '#{pane_current_command}') printf '%s\n' "${FM_FAKE_TMUX_COMMAND:-}" ;;
+      '#{pane_current_path}') printf '%s\n' "${FM_FAKE_TMUX_PATH:-}" ;;
+      '#{pane_tty}') printf '%s\n' "${FM_FAKE_TMUX_TTY:-}" ;;
+      *) printf '%%1\n' ;;
+    esac ;;
   capture-pane)
     [ "${FM_FAKE_TMUX_MISSING:-0}" = 1 ] && exit 1
     if [ "${FM_FAKE_BUSY:-0}" = 1 ]; then printf 'work in progress\n%s\n' "${FM_FAKE_BUSY_TEXT:-esc to interrupt}"
@@ -149,9 +158,10 @@ case "${1:-}" in
   pane)
     case "${2:-}" in
       read)
+        if [ -n "${FM_FAKE_HERDR_READ_MARK:-}" ]; then : > "$FM_FAKE_HERDR_READ_MARK"; fi
         [ "${FM_FAKE_HERDR_MISSING:-0}" = 1 ] && exit 1
         [ "${FM_FAKE_HERDR_READ_FAIL:-0}" = 1 ] && exit 1
-        if [ "${FM_FAKE_HERDR_BUSY:-0}" = 1 ]; then printf 'work in progress\nesc to interrupt\n'
+        if [ "${FM_FAKE_HERDR_BUSY:-0}" = 1 ]; then printf 'work in progress\n%s\n' "${FM_FAKE_BUSY_TEXT:-esc to interrupt}"
         else printf 'all quiet\n> \n'; fi
         exit 0 ;;
       get)
@@ -169,7 +179,8 @@ case "${1:-}" in
         # it), and anything else answers nothing (unreadable).
         pane=""; args=("$@"); for ((i=0; i<${#args[@]}; i++)); do [ "${args[$i]}" = --pane ] && pane=${args[$((i+1))]:-}; done
         case "${FM_FAKE_HERDR_PROCESS:-agent}" in
-          agent) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":424242,"foreground_processes":[{"pid":424242,"name":"claude","argv0":"claude"}]}}}\n' "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" ;;
+          agent) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"%s","argv0":"%s"}]}}}\n' \
+            "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_PROCESS_PID:-424242}" "${FM_FAKE_HERDR_PROCESS_PID:-424242}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" "${FM_FAKE_HERDR_PROCESS_NAME:-claude}" ;;
           shell) printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"zsh","argv0":"zsh","argv":["-zsh"]}]}}}\n' "$pane" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" "${FM_FAKE_HERDR_SHELL_PID:-$PPID}" ;;
         esac
         exit 0 ;;
@@ -182,7 +193,8 @@ case "${1:-}" in
           exit 0
         fi
         [ -n "${FM_FAKE_HERDR_AGENT_STATUS:-}" ] || exit 1
-        printf '{"result":{"agent":{"agent_status":"%s"}}}\n' "$FM_FAKE_HERDR_AGENT_STATUS"
+        printf '{"result":{"agent":{"agent":"%s","agent_status":"%s"}}}\n' \
+          "${FM_FAKE_HERDR_AGENT_NAME-claude}" "$FM_FAKE_HERDR_AGENT_STATUS"
         exit 0 ;;
     esac ;;
 esac
@@ -205,8 +217,8 @@ make_no_timeout_toolbin() {  # <dir> -> echoes toolbin path
 
 # Run the helper for one case dir. FM_FAKE_* env (run output, busy flag) are read
 # from the caller's environment by the fakes above.
-run_crew_state() {  # <case-dir> <id>
-  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "$2"
+run_crew_state() {  # <case-dir> <id> [purpose]
+  PATH="$1/fakebin:$PATH" FM_STATE_OVERRIDE="$1/state" "$CREW_STATE" "${@:2}"
 }
 
 new_case() {  # <name> -> echoes case dir with an empty state/
@@ -583,7 +595,7 @@ test_daemon_claim_over_live_run_reads_run_alive() {
   printf 'blocked: no-mistakes daemon unreachable, drive run: read response: i/o timeout\n' \
     > "$d/state/feat-dl.status"
   FM_FAKE_AXI_STATUS="$(run_fixing_active_recent fm/feat-dl)"
-  local out; out=$(run_crew_state "$d" feat-dl)
+  local out; out=$(run_crew_state "$d" feat-dl action)
   assert_contains "$out" "state: working" "live run beats the crew's death claim"
   assert_contains "$out" "source: run-step" "live run -> run-step source"
   assert_contains "$out" "run alive" "daemon claim over a live run is named as run alive"
@@ -597,32 +609,39 @@ test_daemon_claim_over_live_run_reads_run_alive() {
 # survive after the daemon exits.
 test_socket_refusal_over_stale_fixing_run_reports_blocked() {
   reset_fakes
-  local d; d=$(new_case daemon-socket-refused)
+  local d out mode diagnostic observed template
+  local -a brief_args
+  d=$(new_case daemon-socket-refused)
   make_repo_on_branch "$d/wt" fm/feat-dq
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-dq.meta" "window=fm:fm-feat-dq" "worktree=$d/wt" "kind=ship"
-  printf 'blocked: no-mistakes daemon socket refused connections\n' \
-    > "$d/state/feat-dq.status"
   FM_FAKE_AXI_STATUS="$(run_fixing_active_quiet fm/feat-dq)"
-  local out; out=$(run_crew_state "$d" feat-dq)
-  assert_contains "$out" "state: blocked" "socket refusal outranks a stale fixing record"
-  assert_contains "$out" "source: status-log" "socket refusal remains status-log evidence"
-  assert_contains "$out" "socket refused connections" "socket failure is preserved"
-  assert_not_contains "$out" "run alive" "stale fixing record is not reported alive"
-
-  # Exercise the exact alternate wordings emitted by the generated crew rule.
-  printf 'blocked: no-mistakes daemon socket refuses connections\n' \
-    > "$d/state/feat-dq.status"
+  for mode in ship scout; do
+    if [ "$mode" = scout ]; then brief_args=(--scout); else brief_args=(--mode no-mistakes); fi
+    FM_HOME="$d" FM_DATA_OVERRIDE="$d/data" "$ROOT/bin/fm-brief.sh" "fixture-$mode" firstmate "${brief_args[@]}" >/dev/null \
+      || fail "the $mode brief could not be generated"
+    template=$(awk -F '`' '{for (i=2; i<=NF; i+=2) if (index($i, "{the daemon error}")) print $i}' \
+      "$d/data/fixture-$mode/brief.md")
+    for diagnostic in 'connection refused' 'socket is missing' 'no-mistakes daemon socket refused connections' 'daemon is not running'; do
+      if observed=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" "$d/fakebin/no-mistakes" daemon status 2>&1); then
+        fail "the daemon fixture did not produce an outage"
+      fi
+      : > "$d/state/feat-dq.status"
+      "$ROOT/bin/fm-status-append.sh" "$d/state/feat-dq.status" "${template//\{the daemon error\}/$observed}" \
+        || fail "the status writer rejected the $mode brief's outage event"
+      out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" run_crew_state "$d" feat-dq)
+      assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: $diagnostic" \
+        "a confirmed outage reported using the $mode brief overrides a stale run"
+    done
+    out=$(run_crew_state "$d" feat-dq action)
+    assert_contains "$out" "state: blocked · source: status-log" "watcher actions recognize the $mode brief's outage event"
+  done
+  out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC='status unavailable' run_crew_state "$d" feat-dq)
+  assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run when confirmation fails"
   out=$(run_crew_state "$d" feat-dq)
-  assert_contains "$out" "state: blocked" "socket-refuses wording outranks a stale fixing record"
-  assert_not_contains "$out" "state: working" "socket-refuses wording cannot be suppressed by a stale active record"
-
-  printf 'blocked: no-mistakes daemon socket is missing\n' \
-    > "$d/state/feat-dq.status"
-  out=$(run_crew_state "$d" feat-dq)
-  assert_contains "$out" "state: blocked" "missing socket outranks a stale fixing record"
-  assert_contains "$out" "source: status-log" "missing socket remains status-log evidence"
-  assert_not_contains "$out" "state: working" "missing socket cannot be suppressed by a stale active record"
+  assert_contains "$out" 'state: working · source: run-step' "legacy reporting retains the run after the daemon recovers"
+  [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-dq)" = none ] \
+    || fail "the qualified daemon-down event did not prevent wake absorption"
   pass "socket refusal or missing socket over a stale fixing run reports blocked"
 }
 
@@ -638,11 +657,57 @@ test_socket_refusal_over_terminal_run_reports_blocked() {
   printf 'blocked: no-mistakes daemon socket refused connections\n' \
     > "$d/state/feat-dqt.status"
   FM_FAKE_AXI_STATUS="$(run_failed fm/feat-dqt)"
-  local out; out=$(run_crew_state "$d" feat-dqt)
+  local out; out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-dqt)
   assert_contains "$out" "state: blocked" "socket refusal outranks a terminal run record"
   assert_contains "$out" "source: status-log" "terminal run cannot suppress socket-failure evidence"
   assert_not_contains "$out" "state: failed" "terminal run state is not emitted over socket-failure evidence"
   pass "socket refusal over a terminal attributed run reports blocked"
+}
+
+test_herdr_socket_event_requires_current_daemon_evidence() {
+  reset_fakes
+  local d out diagnostic
+  d=$(new_case herdr-daemon-socket)
+  make_repo_on_branch "$d/wt" fm/feat-herdr-socket
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-herdr-socket.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
+    "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=claude"
+  printf 'blocked [key=pipeline]: no-mistakes daemon socket refused connections\n' \
+    > "$d/state/feat-herdr-socket.status"
+  FM_FAKE_AXI_STATUS="$(run_fixing_active_recent fm/feat-herdr-socket)"
+  out=$(run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "a healthy daemon leaves the socket event historical"
+  assert_contains "$out" "not a daemon failure" "confirmed reachability supports the healthy diagnosis"
+  out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC='status unavailable' run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "an inconclusive current probe cannot confirm the old socket event"
+  assert_not_contains "$out" "not a daemon failure" "recent activity cannot replace confirmation of daemon reachability"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: blocked · source: status-log" "confirmed current daemon failure preserves the blocker"
+  [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-socket)" = none ] \
+    || fail "reporting policy changed watcher absorption for an established socket blocker"
+  printf '%s\n' 'blocked [key=pipeline]: no-mistakes daemon: connection refused' \
+    'blocked [key=container]: Docker daemon connection refused while running no-mistakes' \
+    'note: documented the release steps' >> "$d/state/feat-herdr-socket.status"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: blocked · source: status-log · no-mistakes daemon: connection refused" \
+    "a later note cannot hide a confirmed outage for an open blocker"
+  for diagnostic in 'daemon is not running' 'daemon not running'; do
+    printf 'blocked [key=pipeline]: %s\n' "$diagnostic" > "$d/state/feat-herdr-socket.status"
+    out=$(run_crew_state "$d" feat-herdr-socket)
+    assert_contains "$out" "state: working · source: run-step" "the canonical diagnostic still requires current confirmation"
+    out=$(FM_FAKE_DAEMON_DOWN=1 FM_FAKE_DAEMON_DIAGNOSTIC="$diagnostic" run_crew_state "$d" feat-herdr-socket)
+    assert_contains "$out" "state: blocked · source: status-log · $diagnostic" \
+      "the canonical daemon-down diagnostic is reported when confirmed"
+  done
+  printf '%s\n' 'resolved [key=pipeline]: daemon recovered' >> "$d/state/feat-herdr-socket.status"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "a resolved pipeline blocker cannot override an attributed run"
+  printf '%s\n' 'blocked [key=container]: Docker daemon connection refused while running no-mistakes' \
+    'blocked [key=vendor]: daemon is not running' \
+    >> "$d/state/feat-herdr-socket.status"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-herdr-socket)
+  assert_contains "$out" "state: working · source: run-step" "an unrelated daemon blocker cannot override an attributed run"
+  pass "Herdr reports current daemon failure and keeps historical socket events subordinate to an attributed run"
 }
 
 # And the claim half: an ordinary blocked line over the same live run keeps the
@@ -674,7 +739,7 @@ test_genuine_daemon_down_reports_blocked() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-dd
-  local out; out=$(run_crew_state "$d" feat-dd)
+  local out; out=$(run_crew_state "$d" feat-dd action)
   assert_contains "$out" "state: blocked" "a genuine daemon-down claim with no run stays blocked"
   assert_contains "$out" "source: status-log" "no run -> status-log source"
   assert_not_contains "$out" "run alive" "nothing is alive to report"
@@ -741,7 +806,7 @@ test_ci_ready_done_log_beats_monitoring_run() {
   fm_write_meta "$d/state/feat-ci.meta" "window=fm:fm-feat-ci" "worktree=$d/wt" "kind=ship"
   printf 'done: PR https://github.com/o/r/pull/2 checks green\n' > "$d/state/feat-ci.status"
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-ci)"
-  local out; out=$(run_crew_state "$d" feat-ci)
+  local out; out=$(run_crew_state "$d" feat-ci action)
   assert_contains "$out" "state: done" "ci-ready status log -> done"
   assert_contains "$out" "source: status-log" "ci-ready state comes from the status log"
   assert_contains "$out" "checks green" "ci-ready detail preserves the report"
@@ -749,12 +814,7 @@ test_ci_ready_done_log_beats_monitoring_run() {
   pass "ci-ready status log beats monitoring run"
 }
 
-# Regression for the PR #252 incident: the crew's own status log never got a
-# "done: ... checks green" line (log_reports_ci_ready above does not apply),
-# but the ci step's log tail shows CI is actually green and only waiting on
-# merge/close. fm-crew-state must surface this as done, not "validating
-# (running)", so a green PR is never silently absorbed as still-in-progress.
-test_ci_monitoring_checks_green_surfaces_done() {
+test_ci_monitoring_checks_green_stays_working() {
   reset_fakes
   local d; d=$(new_case ci-green)
   make_repo_on_branch "$d/wt" fm/feat-cigreen
@@ -768,14 +828,14 @@ all CI checks passed - still monitoring until merged or closed
 EOF
 )
   local out; out=$(run_crew_state "$d" feat-cigreen)
-  assert_contains "$out" "state: done" "green ci-monitor run -> done"
-  assert_contains "$out" "source: run-step" "green ci-monitor -> run-step source"
-  assert_contains "$out" "checks green" "green ci-monitor detail mentions checks green"
-  assert_not_contains "$out" "state: working" "green ci-monitor must not read as still validating"
-  pass "ci-monitoring run with checks already green surfaces done"
+  assert_contains "$out" "state: working · source: run-step · checks green in attributed run (CI monitor running)" \
+    "the green CI monitor remains active in reports"
+  out=$(run_crew_state "$d" feat-cigreen action)
+  assert_contains "$out" "state: done · source: run-step · checks green" "lifecycle actions retain the green result"
+  pass "green CI monitor stays working in reports"
 }
 
-test_top_level_ci_checks_green_surfaces_done() {
+test_top_level_ci_checks_green_stays_working() {
   reset_fakes
   local d; d=$(new_case top-level-ci-green)
   make_repo_on_branch "$d/wt" fm/feat-topcigreen
@@ -784,14 +844,12 @@ test_top_level_ci_checks_green_surfaces_done() {
   FM_FAKE_AXI_STATUS="$(run_top_level_ci fm/feat-topcigreen)"
   FM_FAKE_CI_LOGS="all CI checks passed - still monitoring until merged or closed"
   local out; out=$(run_crew_state "$d" feat-topcigreen)
-  assert_contains "$out" "state: done" "top-level ci with green log -> done"
-  assert_contains "$out" "source: run-step" "top-level ci green -> run-step source"
-  assert_contains "$out" "checks green" "top-level ci green detail mentions checks green"
-  assert_not_contains "$out" "state: working" "top-level ci green must not stay working"
+  assert_contains "$out" "state: working · source: run-step · checks green in attributed run (CI monitor running)" \
+    "top-level CI with green logs remains in flight"
   pass "top-level ci status uses ci log green marker"
 }
 
-test_ci_monitoring_no_checks_terminal_surfaces_done() {
+test_ci_monitoring_without_checks_stays_working() {
   reset_fakes
   local d; d=$(new_case ci-nochecks)
   make_repo_on_branch "$d/wt" fm/feat-cinochecks
@@ -800,10 +858,10 @@ test_ci_monitoring_no_checks_terminal_surfaces_done() {
   FM_FAKE_AXI_STATUS="$(run_ci_monitoring fm/feat-cinochecks)"
   FM_FAKE_CI_LOGS="no CI checks reported - still monitoring until merged or closed"
   local out; out=$(run_crew_state "$d" feat-cinochecks)
-  assert_contains "$out" "state: done" "terminal no-checks ci-monitor run -> done"
-  assert_contains "$out" "no CI checks reported" "terminal no-checks ci-monitor retains its own result"
+  assert_contains "$out" "state: working · source: run-step · no CI checks reported (CI monitor running)" \
+    "a CI monitor with no checks remains in flight"
   assert_not_contains "$out" "checks green" "no reported checks do not prove a green PR"
-  pass "terminal no-checks ci-monitor marker surfaces done"
+  pass "CI monitor without reported checks stays working"
 }
 
 test_ci_monitoring_green_then_rearm_stays_working() {
@@ -1088,7 +1146,7 @@ test_coarse_socket_refusal_reports_blocked() {
   running    fm/feat-coarse-down ${short}  2026-07-02 22:05
 EOF
 )"
-  local out; out=$(run_crew_state "$d" feat-coarse-down)
+  local out; out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-coarse-down)
   assert_contains "$out" "state: blocked" "socket refusal outranks a coarse active record"
   assert_contains "$out" "source: status-log" "coarse socket refusal remains status-log evidence"
   assert_not_contains "$out" "state: working" "coarse active record cannot suppress socket refusal"
@@ -1356,7 +1414,7 @@ test_coarse_run_does_not_probe_other_branch_ci_log_for_ready_status() {
 EOF
 )"
   FM_FAKE_CI_LOGS="CI checks running, waiting for results..."
-  local out; out=$(run_crew_state "$d" feat-coarseready)
+  local out; out=$(run_crew_state "$d" feat-coarseready action)
   assert_contains "$out" "state: done" "coarse ready status -> done"
   assert_contains "$out" "source: status-log" "coarse ready status remains status-log sourced"
   assert_not_contains "$out" "state: working" "coarse ready status must not be suppressed by another branch log"
@@ -1381,12 +1439,10 @@ EOF
   arm_idle_record "$d/state" feat-g
   local out; out=$(run_crew_state "$d" feat-g)
   assert_not_contains "$out" "source: run-step" "another branch's run not misattributed"
-  assert_contains "$out" "source: status-log" "no own run -> falls back to status-log"
-  assert_contains "$out" "state: done" "falls back to the log verb"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "another branch's run is ignored, falls back"
 }
 
-# (f) no run for this crew + a busy pane -> working via pane
 test_no_run_busy_pane() {
   reset_fakes
   local d; d=$(new_case busy)
@@ -1402,6 +1458,8 @@ test_no_run_busy_pane() {
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-h busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
   local out; out=$(run_crew_state "$d" feat-h)
+  assert_contains "$out" "state: unknown · source: pane" "the retained hook cannot establish current work"
+  out=$(run_crew_state "$d" feat-h action)
   assert_contains "$out" "state: working" "busy record -> working"
   assert_contains "$out" "source: pane" "busy record -> pane source"
   assert_contains "$out" "claude-hook" "the working verdict names its semantic source"
@@ -1421,7 +1479,7 @@ test_no_run_footer_text_alone_is_not_working() {
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_BUSY=1
   printf 'done: stale completion event\n' > "$d/state/feat-h2.status"
-  local out; out=$(run_crew_state "$d" feat-h2)
+  local out; out=$(run_crew_state "$d" feat-h2 action)
   assert_not_contains "$out" "state: working" "a footer alone must not read working for a converted adapter"
   assert_contains "$out" "state: unknown" "no semantic record -> unknown"
   assert_not_contains "$out" "source: status-log" "unknown semantic state must not fall through to a stale log"
@@ -1442,16 +1500,17 @@ test_no_run_grok_uses_isolated_fallback() {
   FM_FAKE_BUSY=1
   FM_FAKE_BUSY_TEXT='Ctrl+c:cancel'
   export FM_FAKE_BUSY_TEXT
-  local out; out=$(run_crew_state "$d" feat-h3)
+  local out; out=$(run_crew_state "$d" feat-h3 action)
   assert_contains "$out" "state: working" "grok busy tail -> working"
   assert_contains "$out" "grok-regex" "the grok verdict names its isolated fallback source"
   pass "grok still reads working through its isolated rendered-tail fallback"
 }
 
-test_no_run_herdr_unknown_uses_backend_capture() {
-  command -v jq >/dev/null 2>&1 || { pass "herdr pane fallback skipped without jq"; return; }
+test_no_run_herdr_claude_replacement_requires_worker_evidence() {
+  command -v jq >/dev/null 2>&1 || { pass "herdr Claude replacement skipped without jq"; return; }
   reset_fakes
-  local d; d=$(new_case herdr-busy)
+  local d out gen
+  d=$(new_case herdr-busy)
   make_repo_on_branch "$d/wt" fm/feat-herdr
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
@@ -1461,11 +1520,91 @@ test_no_run_herdr_unknown_uses_backend_capture() {
   FM_FAKE_TMUX_MISSING=1
   FM_FAKE_HERDR_BUSY=1
   FM_FAKE_HERDR_AGENT_STATUS=working
-  local out; out=$(run_crew_state "$d" feat-herdr)
-  assert_contains "$out" "state: working" "herdr native busy -> working"
-  assert_contains "$out" "source: pane" "herdr native busy -> pane source"
-  assert_contains "$out" "herdr-native" "the herdr verdict names its native source"
-  pass "herdr's native busy verdict reads working with no record present"
+  local FM_FAKE_HERDR_AGENT_NAME=claude FM_FAKE_HERDR_PROCESS_NAME=claude FM_FAKE_HERDR_PROCESS_PID=424243
+  export FM_FAKE_HERDR_AGENT_NAME FM_FAKE_HERDR_PROCESS_NAME FM_FAKE_HERDR_PROCESS_PID
+  out=$(run_crew_state "$d" feat-herdr)
+  assert_contains "$out" "harness state unavailable (unknown missing)" \
+    "a Claude registration cannot prove a turn for the same-terminal Claude process"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr)
+  "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr busy --gen "$gen" \
+    --source claude-hook --event user-prompt-submit
+  out=$(FM_FAKE_HERDR_PROCESS=shell run_crew_state "$d" feat-herdr)
+  assert_contains "$out" "state: unknown · source: pane · harness turn evidence is not bound to the current launch" \
+    "a retained busy hook record cannot establish work on a reachable terminal"
+  pass "same-harness replacement cannot inherit retained registered or hook work evidence"
+}
+
+test_no_run_herdr_rendered_work_stays_unknown() {
+  local d harness marker out
+  d=$(new_case herdr-rendered)
+  make_repo_on_branch "$d/wt" fm/feat-rendered
+  make_fakebin "$d" >/dev/null
+  reset_fakes
+  local FM_FAKE_HERDR_PROCESS_NAME=codex
+  export FM_FAKE_HERDR_PROCESS_NAME
+  printf 'working: prior process was working\n' > "$d/state/feat-rendered.status"
+  for harness in grok rovo; do
+    fm_write_meta "$d/state/feat-rendered.meta" "window=default:w1:p2" "worktree=$d/wt" \
+      "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=$harness"
+    case "$harness" in
+      grok) marker='Ctrl+c:cancel' ;;
+      rovo) marker='Rovo is thinking...' ;;
+    esac
+    FM_FAKE_BUSY_TEXT=$marker
+    for FM_FAKE_HERDR_BUSY in 0 1; do
+      out=$(run_crew_state "$d" feat-rendered)
+      assert_contains "$out" "state: unknown" "Herdr scrollback cannot establish current $harness work"
+      assert_contains "$out" "harness state unavailable (unknown herdr-rendered-unbound)" \
+        "a reachable pane with an older working event must retain the unknown verdict"
+    done
+    FM_FAKE_HERDR_BUSY=1 FM_FAKE_HERDR_AGENT_STATUS=idle PATH="$d/fakebin:$PATH" \
+      FM_STATE_OVERRIDE="$d/state" signal_crew_provably_working "$d/state/feat-rendered.turn-ended" \
+      || fail "wake absorption did not use the established $harness footer evidence"
+  done
+  pass "Herdr reporting withholds rendered work and the watcher can still absorb a busy wake"
+}
+
+test_no_run_codex_rejects_unattributed_herdr_registration() {
+  reset_fakes
+  local d out
+  d=$(new_case herdr-codex)
+  make_repo_on_branch "$d/wt" fm/feat-codex
+  make_fakebin "$d" >/dev/null
+  fm_write_meta "$d/state/feat-codex.meta" "window=default:w1:p2" "worktree=$d/wt" \
+    "kind=scout" "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=codex"
+  printf 'paused: previous wait ended\n' > "$d/state/feat-codex.status"
+
+  local FM_FAKE_HERDR_AGENT_NAME=codex FM_FAKE_HERDR_PROCESS_NAME=codex FM_FAKE_HERDR_PROCESS_PID=424242
+  export FM_FAKE_HERDR_AGENT_NAME FM_FAKE_HERDR_PROCESS_NAME FM_FAKE_HERDR_PROCESS_PID
+  FM_FAKE_HERDR_AGENT_STATUS=working
+  out=$(run_crew_state "$d" feat-codex)
+  assert_contains "$out" "harness state unavailable (unknown codex-unverified)" \
+    "the working registration has no process identity"
+  FM_FAKE_HERDR_PROCESS_PID=424243
+  fm_test_record_proc "$d/proc" "$FM_FAKE_HERDR_PROCESS_PID" codex "$d/wt"
+  PATH="$d/fakebin:$PATH" FM_BACKEND_HERDR_ENDPOINT_META="$d/state/feat-codex.meta" \
+    FM_PROC_ROOT_OVERRIDE="$d/proc" \
+    bash -c '
+      . "$1/bin/fm-backend.sh"
+      fm_backend_source herdr || exit 1
+      home=$(cd "$2/wt" && pwd -P) || exit 1
+      [ "$(fm_agent_process_state_at_home "$FM_FAKE_HERDR_PROCESS_PID" codex "$home")" = agent ] || exit 1
+      [ "$(fm_backend_busy_state herdr default:w1:p2)" = busy ]
+    ' bash "$ROOT" "$d" || fail "replacement Codex fixture lacks a live endpoint or retained native working status"
+  cat > "$d/codex-capability.bash" <<'SH'
+function . {
+  builtin source "$@" || return "$?"
+  case "$1" in
+    */fm-busy-lib.sh) fm_busy_codex_hooks_verified() { return 0; } ;;
+  esac
+}
+SH
+  out=$(BASH_ENV="$d/codex-capability.bash" FM_PROC_ROOT_OVERRIDE="$d/proc" \
+    FM_FAKE_HERDR_READ_MARK="$d/pane-read" run_crew_state "$d" feat-codex)
+  [ "$out" = "state: unknown · source: pane · harness state unavailable (unknown missing)" ] \
+    || fail "the replacement Codex cannot inherit the previous turn on the same terminal, got '$out'"
+  [ ! -e "$d/pane-read" ] || fail "the guarded Codex report read Herdr scrollback"
+  pass "a retained native Codex registration cannot prove current work across process replacement"
 }
 
 # Regression (2026-09 G7 stale-claim incident): a herdr CLI that errors or
@@ -1511,7 +1650,8 @@ SH
 test_no_run_herdr_alive_with_failed_read_stays_live() {
   command -v jq >/dev/null 2>&1 || { pass "herdr alive/read-fail test skipped without jq"; return; }
   reset_fakes
-  local d; d=$(new_case herdr-alive-readfail)
+  local d out gen
+  d=$(new_case herdr-alive-readfail)
   make_repo_on_branch "$d/wt" fm/feat-herdr-alive
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr-alive.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
@@ -1520,21 +1660,24 @@ test_no_run_herdr_alive_with_failed_read_stays_live() {
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_MISSING=1
   # The 200-line scrollback read fails while the cheap pane get / agent get
-  # pair answers: the pane is present and its agent is working.
+  # pair answers: the pane is present and its agent is alive.
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_AGENT_STATUS=working
-  local out; out=$(run_crew_state "$d" feat-herdr-alive)
-  assert_contains "$out" "state: working" "an alive endpoint with a failed scrollback read stays live"
+  out=$(run_crew_state "$d" feat-herdr-alive)
+  assert_contains "$out" "harness state unavailable (unknown missing)" \
+    "an alive agent without worker evidence has unknown turn state"
   assert_not_contains "$out" "backend unreachable" "an authoritative alive answer is never unreachable"
   assert_not_contains "$out" "backend target gone" "an authoritative alive answer is never death"
-  pass "an alive endpoint whose scrollback read failed stays working"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-alive)
+  "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-alive busy --gen "$gen" \
+    --source claude-hook --event user-prompt-submit
+  out=$(run_crew_state "$d" feat-herdr-alive)
+  assert_contains "$out" "state: unknown · source: pane · harness turn evidence is not bound to the current launch" \
+    "a live agent verdict and old hook record do not prove a current turn"
+  pass "failed scrollback preserves reachability without promoting a retained hook record"
 }
 
-# Issue #4115: a registration Herdr kept after its Pi exited to a plain shell is
-# not an agent. The recovery-grade read proves the process level, so the
-# shell-only pane reads as positive agent-gone evidence, never as a live agent
-# or as unreachable.
-test_no_run_herdr_stale_registration_over_shell_reads_agent_gone() {
+test_herdr_stale_registration_keeps_report_and_recovery_distinct() {
   command -v jq >/dev/null 2>&1 || { pass "herdr stale-registration test skipped without jq"; return; }
   reset_fakes
   local d; d=$(new_case herdr-stale-reg)
@@ -1547,11 +1690,11 @@ test_no_run_herdr_stale_registration_over_shell_reads_agent_gone() {
   FM_FAKE_HERDR_AGENT_STATUS=idle
   FM_FAKE_HERDR_PROCESS=shell
   local out; out=$(run_crew_state "$d" feat-herdr-stale)
-  assert_contains "$out" "state: unknown" "a stale registration over a shell-only pane is not a live state"
-  assert_contains "$out" "backend target gone" "a stale registration over a shell-only pane must read as positive agent-gone evidence"
-  assert_contains "$out" "agent gone, pane shell remains" "the agent-gone reason must name the remaining shell"
-  assert_not_contains "$out" "backend unreachable" "a readable shell-only pane is not unreachable"
-  pass "herdr stale registration over a shell-only pane reads agent gone, not alive"
+  assert_contains "$out" "state: unknown · source: pane" "a bound pane does not prove liveness of a registered agent"
+  assert_not_contains "$out" "backend target gone" "routine reporting cannot prove death from a pane-only process read"
+  out=$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" "$CREW_STATE" feat-herdr-stale action)
+  assert_contains "$out" "agent gone, pane shell remains" "recovery retains its shell-only evidence"
+  pass "Herdr reports presence and recovery detects a remaining shell"
 }
 
 # The busy half of the same defect: a `working` record Herdr kept after the
@@ -1569,38 +1712,33 @@ test_no_run_herdr_stale_working_record_is_never_busy() {
   FM_FAKE_HERDR_PROCESS=shell
   local out; out=$(run_crew_state "$d" feat-herdr-stale-working)
   assert_not_contains "$out" "state: working" "a stale working record over a shell-only pane must never read busy"
-  assert_not_contains "$out" "herdr-native" "the native busy verdict must not be trusted for a shell-only pane"
-  # The control: the same record with a live harness in the foreground is busy.
-  FM_FAKE_HERDR_PROCESS=agent
-  out=$(run_crew_state "$d" feat-herdr-stale-working)
-  assert_contains "$out" "state: working" "the same working record with a live harness process must still read working"
+  out=$(PATH="$d/fakebin:$PATH" FM_BACKEND_HERDR_ENDPOINT_META="$d/state/feat-herdr-stale-working.meta" \
+    bash -c '. "$1/bin/fm-backend.sh"; fm_backend_busy_state herdr default:w1:p2' bash "$ROOT")
+  [ "$out" = unknown ] || fail "the backend busy reader must reject a registration over a shell-only pane"
   pass "herdr stale working record never reports a shell-only pane busy"
 }
 
-# Decision follow-up (2026-09-05 review): a husk pane (pane present,
-# agent_not_found) is authoritative death evidence - it keeps the gone-class
-# text so the stale sweep may still reclaim it, never unknown/unreachable.
-test_no_run_herdr_husk_dead_still_reads_gone() {
+test_unregistered_herdr_worker_reports_unknown() {
   command -v jq >/dev/null 2>&1 || { pass "herdr husk test skipped without jq"; return; }
   reset_fakes
   local d; d=$(new_case herdr-husk-dead)
   make_repo_on_branch "$d/wt" fm/feat-herdr-husk
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr-husk.meta" "window=default:w1:p2" "worktree=$d/wt" "kind=ship" \
-    "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=claude"
+    "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=codex"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
   FM_FAKE_TMUX_MISSING=1
-  # The pane exists and answers pane get, but no agent is registered in it,
-  # and the scrollback read fails besides.
   FM_FAKE_HERDR_READ_FAIL=1
   FM_FAKE_HERDR_HUSK=1
+  local FM_FAKE_HERDR_PROCESS_NAME=codex
+  export FM_FAKE_HERDR_PROCESS_NAME
   local out; out=$(run_crew_state "$d" feat-herdr-husk)
-  assert_contains "$out" "state: unknown" "a husk pane has no live current state"
-  assert_contains "$out" "backend target gone" "a husk pane keeps its gone-class death evidence"
-  assert_contains "$out" "agent gone, pane shell remains" "the husk verdict names what actually died"
-  assert_not_contains "$out" "backend unreachable" "a husk pane is not an unreachable backend"
-  pass "a husk pane (agent gone) still reads gone for reclaim"
+  assert_contains "$out" "state: unknown · source: pane" "an unregistered worker has no verified current turn"
+  assert_not_contains "$out" "backend target gone" "registration absence cannot prove worker death"
+  out=$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" "$CREW_STATE" feat-herdr-husk action)
+  assert_contains "$out" "agent gone, pane shell remains" "action classification keeps its existing recovery verdict"
+  pass "unregistered Herdr worker has unknown report state"
 }
 
 # Regression (2026-07 herdr false-surface incident, now solved semantically):
@@ -1630,22 +1768,20 @@ test_no_run_herdr_idle_agent_status_outranked_by_record() {
   local gen; gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-idle)
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-idle busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
-  local out; out=$(run_crew_state "$d" feat-herdr-idle)
-  assert_contains "$out" "state: working" "a busy record with herdr idle agent_status -> working"
-  assert_contains "$out" "claude-hook" "the record's source outranks herdr's narrower native verdict"
-  pass "a mid-tool-call crew stays working because its record outranks herdr's generation state"
+  PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_is_provably_working feat-herdr-idle \
+    || fail "watcher absorption lost the busy hook record over Herdr's narrower generation state"
+  pass "watcher absorption still honors a busy hook record while Herdr generation is idle"
 }
 
-# The record must not mask a genuinely idle or human-blocked agent: an idle
-# record with idle agent_status still reads not-busy.
-test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle() {
+test_herdr_idle_receipt_and_status_history_are_not_current_evidence() {
   command -v jq >/dev/null 2>&1 || { pass "herdr idle+idle-record skipped without jq"; return; }
   reset_fakes
-  local d; d=$(new_case herdr-idle-idle-record)
+  local d event out; d=$(new_case herdr-idle-idle-record)
   make_repo_on_branch "$d/wt" fm/feat-herdr-stopped
   make_fakebin "$d" >/dev/null
   fm_write_meta "$d/state/feat-herdr-stopped.meta" "window=default:w1:p4" "worktree=$d/wt" "kind=ship" \
     "backend=herdr" "herdr_terminal_id=crew-terminal" "harness=claude"
+  "$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-stopped >/dev/null
   printf 'working: implementing\n' > "$d/state/feat-herdr-stopped.status"
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_RUNS_LIST=""
@@ -1655,10 +1791,26 @@ test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle() {
   local gen; gen=$("$ROOT/bin/fm-busy-event.sh" arm "$d/state" feat-herdr-stopped)
   "$ROOT/bin/fm-busy-event.sh" apply "$d/state" feat-herdr-stopped idle --gen "$gen" \
     --source claude-hook --event stop
-  local out; out=$(run_crew_state "$d" feat-herdr-stopped)
-  assert_not_contains "$out" "source: pane" "an idle record must not read as busy"
-  assert_contains "$out" "source: status-log" "an idle record falls to the status log"
-  pass "an idle record with idle agent_status stays not-busy (no regression for a human-blocked agent)"
+  for event in working 'done' failed paused; do
+    printf '%s: previous launch\n' "$event" > "$d/state/feat-herdr-stopped.status"
+    out=$(run_crew_state "$d" feat-herdr-stopped)
+    [ "$out" = 'state: unknown · source: pane · harness turn evidence is not bound to the current launch' ] \
+      || fail "a retained $event event or idle hook was treated as current"
+  done
+  [ "$(PATH="$d/fakebin:$PATH" FM_STATE_OVERRIDE="$d/state" crew_absorb_class feat-herdr-stopped)" = paused ] \
+    || fail "the watcher lost its declared-pause classification"
+  printf 'needs-decision [key=q1]: which database?\n' >> "$d/state/feat-herdr-stopped.status"
+  printf 'resolved [key=q1]: selected the database\n' >> "$d/state/feat-herdr-stopped.status"
+  out=$(FM_FAKE_HERDR_PROCESS=unreadable run_crew_state "$d" feat-herdr-stopped)
+  assert_contains "$out" "state: unknown · source: pane" "a retained receipt did not resolve inconclusive process evidence"
+  unlink "$d/state/feat-herdr-stopped.status"
+  out=$(FM_FAKE_HERDR_PROCESS=unreadable run_crew_state "$d" feat-herdr-stopped)
+  assert_contains "$out" "state: unknown · source: pane" "an absent status log did not establish a live launch"
+  printf 'done: PR https://github.com/o/r/pull/4 checks green\n' > "$d/state/feat-herdr-stopped.status"
+  FM_FAKE_AXI_STATUS="$(run_running fm/feat-herdr-stopped)"
+  out=$(run_crew_state "$d" feat-herdr-stopped)
+  assert_contains "$out" "state: working · source: run-step" "a retained terminal event must not override an attributed active run"
+  pass "Herdr reporting requires current evidence while watcher pause classification keeps action policy"
 }
 
 # (g) no run + idle pane -> the status-log verb, as-is
@@ -1672,9 +1824,56 @@ test_no_run_idle_pane_uses_log() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-i
-  local out; out=$(run_crew_state "$d" feat-i)
+  # An unavailable Perl binary must not mask readable status history.
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$d/fakebin/perl"
+  ln -s "$ROOT/bin/fm-timeout-lib.sh" "$d/fakebin/timeout-lib.sh"
+  cat > "$d/fakebin/timeout" <<'SH'
+#!/usr/bin/env bash
+. "${0%/*}/timeout-lib.sh"
+signal=TERM
+case "$1" in
+  -s) signal=$2; shift 2 ;;
+  -k) shift 2 ;;
+esac
+seconds=$1
+shift
+fm_run_bash_timeout "$seconds" "$signal" "$@"
+SH
+  chmod +x "$d/fakebin/perl" "$d/fakebin/timeout"
+  local out; out=$(run_crew_state "$d" feat-i action)
   assert_contains "$out" "state: parked" "needs-decision log -> parked"
   assert_contains "$out" "source: status-log" "idle pane -> status-log source"
+  printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' > "$d/state/feat-i.status"
+  FM_FAKE_AXI_STATUS="$(run_running fm/feat-i)"
+  out=$(FM_FAKE_DAEMON_DOWN=1 run_crew_state "$d" feat-i)
+  assert_contains "$out" "state: blocked · source: status-log" "default reporting captures the regular blocker without Perl"
+  assert_contains "$out" "daemon socket down" "the default report confirms the outage"
+  printf 'needs-decision: which database?\n' > "$d/state/feat-i.status"
+  local real_node real_grep
+  real_node=$(command -v node)
+  real_grep=$(command -v grep)
+  printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' > "$d/foreign.status"
+  cat > "$d/fakebin/replace-status" <<'SH'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = "$FM_TEST_STATUS_SOURCE" ] && [ ! -L "$arg" ]; then
+    mv "$arg" "$arg.original" && ln -s "$FM_TEST_FOREIGN_STATUS" "$arg" || exit 1
+    break
+  fi
+done
+case "${0##*/}" in
+  grep) exec "$FM_TEST_REAL_GREP" "$@" ;;
+  node) exec "$FM_TEST_REAL_NODE" "$@" ;;
+esac
+SH
+  chmod +x "$d/fakebin/replace-status"
+  ln -s replace-status "$d/fakebin/grep"
+  ln -s replace-status "$d/fakebin/node"
+  out=$(FM_FAKE_DAEMON_DOWN=1 FM_TEST_STATUS_SOURCE="$d/state/feat-i.status" FM_TEST_FOREIGN_STATUS="$d/foreign.status" \
+    FM_TEST_REAL_NODE="$real_node" FM_TEST_REAL_GREP="$real_grep" run_crew_state "$d" feat-i)
+  [ -L "$d/state/feat-i.status" ] || fail "the standalone status path was not replaced during capture"
+  assert_contains "$out" "state: working · source: run-step" "the foreign blocker cannot override an attributed run"
+  assert_not_contains "$out" "daemon socket down" "a replacement symlink cannot supply the latest status event"
   pass "no run + idle pane uses the status-log verb"
 }
 
@@ -1688,7 +1887,7 @@ test_no_run_idle_pane_uses_keyed_log() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-keyed
-  local out; out=$(run_crew_state "$d" feat-keyed)
+  local out; out=$(run_crew_state "$d" feat-keyed action)
   assert_contains "$out" "state: parked" "keyed needs-decision log -> parked"
   assert_contains "$out" "which database?" "key token is excluded from status detail"
   pass "no run + idle pane parses keyed status syntax"
@@ -1707,7 +1906,7 @@ test_no_run_idle_pane_paused() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-pause
-  local out; out=$(run_crew_state "$d" feat-pause)
+  local out; out=$(run_crew_state "$d" feat-pause action)
   assert_contains "$out" "state: paused" "paused log -> paused"
   assert_contains "$out" "source: status-log" "idle pause -> status-log source"
   assert_contains "$out" "holding for the upstream tool release" "the pause reason is carried in the detail"
@@ -1724,48 +1923,41 @@ test_no_run_idle_pane_custom_paused_verb() {
   FM_FAKE_AXI_STATUS=""
   FM_FAKE_BUSY=0
   arm_idle_record "$d/state" feat-custom-pause
-  local out; out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause)
+  local out; out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause action)
   assert_contains "$out" "state: paused" "custom paused verb -> paused"
   assert_contains "$out" "source: status-log" "custom paused verb -> status-log source"
   assert_contains "$out" "vendor maintenance window" "custom pause preserves its reason"
   printf 'paused: default verb no longer selected\n' > "$d/state/feat-custom-pause.status"
-  out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause)
+  out=$(FM_CLASSIFY_PAUSED_VERB=awaiting run_crew_state "$d" feat-custom-pause action)
   assert_contains "$out" "state: unknown" "custom paused verb replaces the default"
   pass "no run + idle pane honors the configured paused verb"
 }
 
-# A trailing keyed resolved: event is a decision-CLOSING event, not a run-state
-# verb. It must never become the current state or leak its resolution prose as the
-# detail: a healthy idle secondmate that just closed a keyed decision falls through
-# to the idle default (unknown/none), not `unknown` with the resolution note as its
-# `doing`. Regression for the bearings render bug where such a secondmate showed
-# state=unknown with resolution prose. The one-owner keyed fold in fm-classify-lib.sh
-# is untouched; this only stops the deriver from reading a non-state event as state.
-test_no_run_idle_secondmate_resolved_event_not_state() {
+test_live_secondmate_keeps_parent_events_historical() {
   reset_fakes
-  local d; d=$(new_case resolved-idle)
-  mkdir -p "$d/wt"
+  local d; d=$(new_case secondmate-history)
+  mkdir -p "$d/wt/bin" "$d/home/data"
+  printf '# Seeded Firstmate home\n' > "$d/wt/AGENTS.md"
+  printf 'mate\n' > "$d/wt/.fm-secondmate-home"
+  printf -- '- mate - Fixture (home: %s; scope: fixture; projects: firstmate; added 2026-07-11)\n' \
+    "$d/wt" > "$d/home/data/secondmates.md"
+  local FM_FAKE_TMUX_COMMAND=codex FM_FAKE_TMUX_TTY=/dev/fm-crew-fixture FM_HOME="$d/home"
+  local FM_PROC_ROOT_OVERRIDE="$d/proc" FM_TEST_REAL_PS
+  FM_TEST_REAL_PS=$(command -v ps)
+  export FM_FAKE_TMUX_COMMAND FM_FAKE_TMUX_TTY FM_HOME FM_PROC_ROOT_OVERRIDE FM_TEST_REAL_PS
   make_fakebin "$d" >/dev/null
-  fm_write_meta "$d/state/mate.meta" "window=fm:fm-mate" "worktree=$d/wt" "kind=secondmate" "home=$d/wt"
-  printf 'needs-decision [key=race]: pick subscribe order\n' > "$d/state/mate.status"
-  printf 'resolved [key=race]: went with subscribe-before-write\n' >> "$d/state/mate.status"
-  FM_FAKE_AXI_STATUS=""
-  FM_FAKE_BUSY=0
-  local out; out=$(run_crew_state "$d" mate)
-  assert_contains "$out" "state: unknown" "resolved-then-idle secondmate is not a spurious run-state"
-  assert_contains "$out" "source: none" "a resolved event is not treated as a status-log state source"
-  assert_not_contains "$out" "subscribe-before-write" "resolution prose must not leak into the detail"
-  # A bare (non-keyed) resolved: closes the default key and behaves the same.
-  printf 'blocked: waiting on infra\nresolved: infra access granted\n' > "$d/state/mate.status"
-  out=$(run_crew_state "$d" mate)
-  assert_contains "$out" "source: none" "a bare resolved: is not a state source either"
-  assert_not_contains "$out" "infra access granted" "bare resolution prose must not leak into the detail"
-  # Control: a genuine trailing state verb still renders from the log.
+  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 codex "$d/wt"
+  cat > "$d/fakebin/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$1 ${2:-}" = '-t fm-crew-fixture' ]; then printf '1001 1001 1001 codex\n'; else exec "$FM_TEST_REAL_PS" "$@"; fi
+SH
+  chmod +x "$d/fakebin/ps"
+  fm_write_meta "$d/state/mate.meta" "window=fm:fm-mate" "worktree=$d/wt" "kind=secondmate" "home=$d/wt" "harness=codex"
   printf 'working: reconciling routed items\n' > "$d/state/mate.status"
-  out=$(run_crew_state "$d" mate)
-  assert_contains "$out" "state: working" "a real trailing state verb still renders"
-  assert_contains "$out" "reconciling routed items" "a real state line still carries its detail"
-  pass "a trailing resolved: event does not corrupt state render (idle stays idle)"
+  local out; out=$(run_crew_state "$d" mate)
+  [ "$out" = 'state: unknown · source: none · no current-state source available' ] \
+    || fail "verified liveness must keep a trailing working event historical: $out"
+  pass "a verified live secondmate keeps a trailing working event historical"
 }
 
 test_dead_window_ignores_stale_status_log() {
@@ -1876,7 +2068,7 @@ SH
   start=$SECONDS
   out=$(FM_FAKE_NM_CALLS="$calls_file" PATH="$d/fakebin:$toolbin" FM_STATE_OVERRIDE="$d/state" FM_CREW_STATE_NM_TIMEOUT=1 "$CREW_STATE" feat-timeout)
   elapsed=$((SECONDS - start))
-  assert_contains "$out" "state: working" "timed-out no-mistakes falls back to pane"
+  assert_contains "$out" "state: unknown" "timed-out no-mistakes leaves current work unverified"
   assert_contains "$out" "source: pane" "timed-out no-mistakes -> pane source"
   [ "$elapsed" -lt 5 ] || fail "perl timeout did not bound no-mistakes calls (elapsed ${elapsed}s)"
   calls=$(awk 'END { print NR + 0 }' "$calls_file" 2>/dev/null || echo 0)
@@ -1900,7 +2092,18 @@ test_scout_skips_run_lookup() {
     --source claude-hook --event user-prompt-submit
   local out; out=$(run_crew_state "$d" scout-j)
   assert_not_contains "$out" "source: run-step" "scout ignores no-mistakes run-step"
-  assert_contains "$out" "source: pane" "scout reads its semantic busy state"
+  assert_contains "$out" "state: unknown · source: pane" "a retained scout hook cannot establish current work"
+  printf 'spawn_gen=scout-fixture\n' >> "$d/state/scout-j.meta"
+  printf 'done: report ready\n' > "$d/state/scout-j.status"
+  "$ROOT/bin/fm-busy-event.sh" apply "$d/state" scout-j idle --gen "$gen" --source claude-hook --event stop
+  out=$(run_crew_state "$d" scout-j)
+  assert_contains "$out" 'state: unknown · source: pane' "reporting withholds a tracked scout's launch-unbound status"
+  PATH="$d/fakebin:$PATH" FM_HOME="$d" FM_STATE_OVERRIDE="$d/state" FM_WAKE_QUEUE="$d/state/.wake-queue" \
+    FM_WAKE_QUEUE_LOCK="$d/state/.wake-queue.lock" FM_INACTIVE_RECONCILE_SECS=60 \
+    FM_INACTIVE_RECONCILE_NOW="$(( $(date +%s) + 120 ))" "$ROOT/bin/fm-inactive-reconcile.sh" scan --startup \
+    || fail "inactive scout reconciliation failed"
+  grep -Fq 'inactive terminal outcome awaiting captain presentation: child=scout-j state=done' "$d/state/.wake-queue" \
+    || fail "the inactive scan did not recover the scout's missed outcome"
   pass "scout skips the run lookup"
 }
 
@@ -2108,8 +2311,7 @@ test_historical_same_branch_rewritten_head_not_current() {
   out=$(run_crew_state "$d" wishlist)
   assert_not_contains "$out" "source: run-step" "historical rewritten head must not use run-step"
   assert_not_contains "$out" "parked at" "historical parked run must not mask current state"
-  assert_contains "$out" "source: status-log" "falls back to status-log after head mismatch"
-  assert_contains "$out" "state: working" "status-log working: remains current"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "historical same-branch rewritten head is not attributed as current"
 }
 
@@ -2152,8 +2354,7 @@ test_local_advanced_past_run_head_invalidates() {
   arm_idle_record "$d/state" adv
   out=$(run_crew_state "$d" adv)
   assert_not_contains "$out" "source: run-step" "local-advanced tip must not use historical run"
-  assert_contains "$out" "source: status-log" "falls back after local advanced past run"
-  assert_contains "$out" "state: working" "status-log working: is current"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "local work advanced past run head invalidates attribution"
 }
 
@@ -2286,8 +2487,7 @@ EOF
   local out; out=$(run_crew_state "$d" feat-f10g)
   assert_not_contains "$out" "state: failed" "a mismatched anchor must not fall to the older failed row"
   assert_not_contains "$out" "source: run-step" "unknown attribution must not bind a run"
-  assert_contains "$out" "state: working" "the busy crew still reads working through the pane fallback"
-  assert_contains "$out" "source: pane" "without an exact anchor the pane answers, not the runs rows"
+  assert_contains "$out" "state: unknown · source: pane" "the retained busy record cannot establish current work"
   pass "coarse scan with a mismatched anchor stays unknown and lets the pane answer"
 }
 
@@ -2306,7 +2506,7 @@ test_non_pipeline_owned_unresolvable_head_not_attributed() {
   arm_idle_record "$d/state" feat-f10d
   local out; out=$(run_crew_state "$d" feat-f10d)
   assert_not_contains "$out" "source: run-step" "a non-pipeline-owned unresolvable head must not bind"
-  assert_contains "$out" "source: status-log" "falls back to the status log without the exemption"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "the exemption requires branch_sync.state=pipeline_owned"
 }
 
@@ -2327,7 +2527,7 @@ outcome: failed"
   arm_idle_record "$d/state" feat-f10e
   local out; out=$(run_crew_state "$d" feat-f10e)
   assert_not_contains "$out" "source: run-step" "a terminal run must not bind through the exemption"
-  assert_contains "$out" "source: status-log" "falls back to the status log for a terminal unresolvable head"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "the exemption never applies to a terminal run"
 }
 
@@ -2345,8 +2545,7 @@ test_missing_run_head_falls_back_to_current_state() {
   arm_idle_record "$d/state" no-head
   out=$(run_crew_state "$d" no-head)
   assert_not_contains "$out" "source: run-step" "missing run head must not permit branch-only attribution"
-  assert_contains "$out" "source: status-log" "missing run head falls back to current state sources"
-  assert_contains "$out" "state: working" "status-log remains current after missing run head"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "missing run head falls back instead of matching by branch"
 }
 
@@ -2429,8 +2628,7 @@ EOF
   arm_idle_record "$d/state" noanchor
   out=$(run_crew_state "$d" noanchor)
   assert_not_contains "$out" "source: run-step" "an unanchored unverifiable active row must not match"
-  assert_contains "$out" "source: status-log" "historical fallback preserved when no active run is proven"
-  assert_contains "$out" "state: failed" "status-log answers, not the runs rows"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "unanchored unverifiable active row is never attributed"
 }
 
@@ -2461,8 +2659,7 @@ EOF
   arm_idle_record "$d/state" hist
   out=$(run_crew_state "$d" hist)
   assert_not_contains "$out" "source: run-step" "an unresolvable terminal row is history, not current state"
-  assert_contains "$out" "source: status-log" "historical fallback answers after an unresolvable terminal row"
-  assert_contains "$out" "state: working" "the rewritten worktree's own log stays current"
+  assert_contains "$out" "state: unknown · source: pane" "a present pane and retained history cannot establish current work"
   pass "unresolvable terminal row never reads as current"
 }
 
@@ -2497,6 +2694,7 @@ test_stale_needs_decision_superseded
 test_stale_blocked_superseded
 test_daemon_claim_over_live_run_reads_run_alive
 test_socket_refusal_over_stale_fixing_run_reports_blocked
+test_herdr_socket_event_requires_current_daemon_evidence
 test_socket_refusal_over_terminal_run_reports_blocked
 test_ordinary_blocked_over_live_run_keeps_plain_superseded
 test_genuine_daemon_down_reports_blocked
@@ -2504,9 +2702,9 @@ test_genuine_parked_not_superseded
 test_scalar_gate_parked_not_superseded
 test_gate_block_parked_not_superseded
 test_ci_ready_done_log_beats_monitoring_run
-test_ci_monitoring_checks_green_surfaces_done
-test_top_level_ci_checks_green_surfaces_done
-test_ci_monitoring_no_checks_terminal_surfaces_done
+test_ci_monitoring_checks_green_stays_working
+test_top_level_ci_checks_green_stays_working
+test_ci_monitoring_without_checks_stays_working
 test_ci_monitoring_green_then_rearm_stays_working
 test_ci_monitoring_no_checks_yet_stays_working
 test_ci_monitoring_still_waiting_stays_working
@@ -2536,17 +2734,19 @@ test_other_branch_run_ignored
 test_no_run_busy_pane
 test_no_run_footer_text_alone_is_not_working
 test_no_run_grok_uses_isolated_fallback
-test_no_run_herdr_unknown_uses_backend_capture
+test_no_run_herdr_claude_replacement_requires_worker_evidence
+test_no_run_herdr_rendered_work_stays_unknown
+test_no_run_codex_rejects_unattributed_herdr_registration
 test_no_run_herdr_cli_failure_reads_unreachable_not_gone
 test_no_run_herdr_alive_with_failed_read_stays_live
-test_no_run_herdr_husk_dead_still_reads_gone
+test_unregistered_herdr_worker_reports_unknown
 test_no_run_herdr_idle_agent_status_outranked_by_record
-test_no_run_herdr_idle_agent_status_and_idle_record_stays_idle
+test_herdr_idle_receipt_and_status_history_are_not_current_evidence
 test_no_run_idle_pane_uses_log
 test_no_run_idle_pane_uses_keyed_log
 test_no_run_idle_pane_paused
 test_no_run_idle_pane_custom_paused_verb
-test_no_run_idle_secondmate_resolved_event_not_state
+test_live_secondmate_keeps_parent_events_historical
 test_dead_window_ignores_stale_status_log
 test_no_run_tmux_unreadable_reads_unreachable_not_gone
 test_dead_window_still_reports_terminal_run_step
@@ -2576,7 +2776,7 @@ test_active_fix_round_unfetched_pipeline_head_reports_current
 test_unanchored_unfetched_active_row_does_not_match
 test_unresolved_terminal_row_is_history_not_current
 test_runs_list_continuation_found_when_axi_answers_other_branch
-test_no_run_herdr_stale_registration_over_shell_reads_agent_gone
+test_herdr_stale_registration_keeps_report_and_recovery_distinct
 test_no_run_herdr_stale_working_record_is_never_busy
 
 echo "all fm-crew-state tests passed"

@@ -49,18 +49,15 @@
 # Classifier-only sources (never written into a record):
 #   endpoint-gone, herdr-native, grok-regex, rovo-regex, muse-session-log,
 #   cursor-transcript, missing, malformed, gen-mismatch, source-mismatch,
-#   kimi-unverified, codex-unverified, capture-failed, no-target
+#   kimi-unverified, codex-unverified, herdr-rendered-unbound, capture-failed, no-target
 #
 # Classification (fm_busy_classify): busy | idle | unknown | dead, always
 # with the producing source as the second token. Precedence:
 #   1. dead endpoint (fm_busy_classify_live only) -> dead endpoint-gone
 #   2. standalone Kimi before verification       -> unknown kimi-unverified
 #   3. a valid, gen-matching, source-trusted record -> its state and source
-#   4. no record at all: herdr's native busy verdict is trusted as busy
-#      (generation state is sufficient for busy, not for idle), then the
-#      muse session-log and cursor transcript pull sources, then the Grok/Rovo
-#      temporary regex fallbacks classify a grok or rovo task from its
-#      rendered tail, then unknown missing
+#   4. no record at all: Muse's session log or a non-Herdr Grok/Rovo tail verdict
+#      for the corresponding adapter, otherwise unknown missing
 #   5. malformed, stale, or untrusted records -> unknown, never a fallback
 # Grok and Rovo are the ONLY rendered-text classifications that survive the
 # redesign, because neither's structured lifecycle was credited-live-verified
@@ -90,8 +87,8 @@
 # fm_busy_codex_hooks_verified): the approved contract prefers Codex's
 # app-server turn lifecycle with capability negotiation, and sanctions its
 # stable lifecycle hooks as the intermediate. Neither is usable on the
-# installed binary, so Codex classifies unknown codex-unverified rather than
-# falling back to idle, and fm-spawn installs no Codex busy wiring.
+# installed binary, so fm-spawn installs no Codex busy wiring and the busy
+# classifier reports unknown codex-unverified.
 # docs/verification/supervision.md owns the evidence for both probes.
 #
 # Sourcing: set -u and set -e safe; no subshell-unfriendly globals.
@@ -151,7 +148,7 @@ fm_busy_codex_hooks_verified() {
 
 # fm_busy_codex_semantic_source: 0 when ANY verified Codex semantic source
 # exists. fm-spawn arms and wires Codex only behind this gate, and the
-# classifier reports unknown codex-unverified until it opens.
+# classifier can read Codex-owned records only after it opens.
 fm_busy_codex_semantic_source() {
   fm_busy_codex_appserver_observable || fm_busy_codex_hooks_verified
 }
@@ -859,13 +856,14 @@ fm_busy_rovo_tail_busy() {
 
 # fm_busy_classify: semantic classification for a task whose endpoint the
 # caller has already established as present. Prints "<verdict> <source>":
-# busy|idle|unknown plus the producing source (see header). Never probes
-# process state. <tail40> is optional pre-captured plain output used only by
-# the Grok arm; when absent the Grok arm captures through fm_backend_capture
-# if available, else reports unknown capture-failed.
-fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
-  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-}
-  local out rc r_state r_source native log
+# busy|idle|unknown plus the producing source (see header). <tail40> is optional
+# pre-captured output for the Grok and Rovo fallbacks. Action callers also use
+# Herdr's native busy observation when there is no worker record. Native idle
+# cannot establish the end of a turn because it can appear during a foreground
+# tool call.
+fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [action]
+  local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} purpose=${7-}
+  local out rc r_state r_source log
   case "$harness" in
     kimi*)
       if ! fm_busy_kimi_verified; then
@@ -916,15 +914,17 @@ fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40]
       return 0
       ;;
   esac
-  # No record at all. A native herdr busy verdict is semantic enough to trust
-  # for BUSY (streaming means a turn is running); native idle is narrower
-  # than turn state (a long foreground tool call reads idle) and stays
-  # unknown here.
-  if [ "$backend" = herdr ] && command -v fm_backend_busy_state >/dev/null 2>&1; then
-    native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null || true)
-    if [ "$native" = busy ]; then
-      printf 'busy herdr-native'
-      return 0
+  if [ "$backend" = herdr ]; then
+    if [ "$purpose" = action ]; then
+      if command -v fm_backend_busy_state >/dev/null 2>&1 \
+        && [ "$(fm_backend_busy_state "$backend" "$target" 2>/dev/null || true)" = busy ]; then
+        printf 'busy herdr-native'
+        return 0
+      fi
+    else
+      case "$harness" in
+        grok*|rovo*) printf 'unknown herdr-rendered-unbound'; return 0 ;;
+      esac
     fi
   fi
   case "$harness" in
@@ -1010,9 +1010,9 @@ fm_busy_classify_live() {  # <backend> <target> <harness> <id> <state-dir> [expe
 # fm_busy_classify_meta: classify a task from its recorded metadata, so every
 # consumer resolves backend, target, and harness the same way instead of
 # re-deriving them. Requires fm-backend.sh to be sourced. <tail40> is
-# optional pre-captured plain output reused by the Grok arm.
-fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40]
-  local meta=$1 id=$2 state=$3 tail40=${4-} backend target harness
+# optional pre-captured plain output for the Grok and Rovo fallbacks.
+fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40] [action]
+  local meta=$1 id=$2 state=$3 tail40=${4-} purpose=${5-} backend target harness
   [ -f "$meta" ] || { printf 'unknown missing'; return 0; }
   backend=$(fm_backend_of_meta "$meta")
   target=$(fm_backend_target_of_meta "$meta")
@@ -1021,7 +1021,7 @@ fm_busy_classify_meta() {  # <meta-file> <id> <state-dir> [tail40]
     printf 'unknown no-target'
     return 0
   fi
-  fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40"
+  fm_busy_classify "$backend" "$target" "$harness" "$id" "$state" "$tail40" "$purpose"
 }
 
 # fm_busy_is_busy: boolean view for callers that only gate on provable

@@ -45,7 +45,7 @@ A validated `closed-unmerged` result can be recorded without waking the supervis
 The result belongs to the exact PR URL the watcher polled, even if the same task relaunches or re-registers its poll during the forge read.
 A recorded closure remains evidence if the PR reopens.
 The closure record, task-lifetime boundary, and recording limits are documented in [`bin/fm-pr-lib.sh`](../bin/fm-pr-lib.sh).
-No-verb wakes, such as `working:` notes and bare turn-ended signals, are benign only when every referenced task independently has positive evidence that its crew is still working: a currently attributed active no-mistakes step, or an exact busy verdict from the semantic busy-state contract, both read through `bin/fm-crew-state.sh`.
+No-verb wakes, such as `working:` notes and bare turn-ended signals, are benign only when `fm-crew-state.sh` in action mode finds every referenced task working based on an attributed run step or an exact busy verdict.
 A home that creates `config/turnend-churn-absorb` lets each eligible bare turn-ended task that lacks either authoritative proof use pane content that changed since the previous poll, compared against the same `state/.hash-*` marker used for stale detection.
 For Herdr and Zellij, the comparison requires both captures to have the same [task and endpoint identity](watcher-continuity.md#recorded-endpoint-loss), and the watcher rechecks the task record after the new capture.
 That form stays opt-in because it infers execution from rendered bytes rather than from a verdict the harness vouches for, so with the flag absent triage behaves exactly as it did before ([`configuration.md`](configuration.md) "Turn-end pane-churn absorb").
@@ -68,7 +68,7 @@ A secondmate's initial normal-mode wait declaration surfaces through the no-verb
 Fresh stale panes use the same current-state read before trusting the status log, so an active run or a proven busy worker outranks an old captain-relevant status-log line left behind before validation.
 No-change heartbeats are also benign.
 Separately from heartbeat backoff and wedge handling, the watcher poll runs `bin/fm-inactive-reconcile.sh` on its own bounded cadence, while locked session start routes the scan through the [startup network stage](../bin/fm-startup-network.sh).
-In each home the scan considers only that home's long-inactive direct ordinary crewmates, excludes captain-held work, and accepts only `done` or `failed` from `bin/fm-crew-state.sh`.
+In each home the scan considers only that home's long-inactive direct ordinary crewmates, excludes captain-held work, and accepts only `done` or `failed` from `bin/fm-crew-state.sh` in action mode.
 A secondmate retains a durable receipt for its idempotent report through the established parent route, and main-home captain presentation retains a separate receipt; neither path performs a forge or PR check.
 A secondmate home's terminal child ledger lines, PR registrations, captain holds, and merges are published on that same parent route by the scripts that record them, so no captain-facing outcome depends on the mate model appending it ([secondmate-parent-channel.md](secondmate-parent-channel.md)).
 Absorbed wakes advance their suppression markers, log to `state/.watch-triage.log`, and keep the watcher blocking without a queue record or LLM turn.
@@ -88,19 +88,10 @@ The explicit resolution is written by the actor that answers, not the busy worke
 This home's answerer close, pending-reply escalation close, and captain-held transfer use the provenance-guarded append owned by `bin/fm-wake-lib.sh`, so they advance the watcher marker only across their own bytes when all earlier bytes were already announced; pending or interleaved foreign bytes fail toward an ordinary wake.
 A turn-ended-only queue row omits its historical status annotation when that status file exactly matches the same seen marker.
 Any direct or remaining historical annotation prints every status line unread at the presentation cursor instead of replaying only the latest line.
-`bin/fm-crew-state.sh <id>` is the cheap current-state read for an actionable heartbeat review: it attributes an active or terminal no-mistakes run under the shared run-attribution contract, then keeps that run-step authoritative even if the pane has closed, except that a `blocked:` event reporting a refused or missing daemon socket outranks a potentially stale active run record.
-For other daemon, timeout, or unreachability claims, a running or fixing run with recent pipeline-reported activity supersedes the event and names reattachment as the recovery instead of surfacing a false block.
-[`bin/fm-nm-run-lib.sh`](../bin/fm-nm-run-lib.sh)'s header owns the exact branch, head, pipeline-custody, and newest-first attribution rules.
-It also owns which binding run wins when more than one recorded run binds to the same worktree: a live run outranks a terminal one, so a crashed run sitting at the worktree's own commit never reports a healthy task as failed while its live successor is still validating.
-A run head the task copy cannot resolve locally is attributed only when the pipeline's own runs ledger proves it is an active continuation of the submitted head, so a pipeline fix round never reads as an older failed run.
-During no-mistakes' `ci` monitor phase, it also reads the ci step log tail because `axi status` reports both "still waiting on checks" and "checks green, waiting on merge" as `ci,running`.
-The most recent recognized ci log marker wins, so checks-green monitoring reports done while a later re-arm, failed-check, or issue marker returns the crew to working.
-A terminal failed run whose only failure is the ci monitor step, after every substantive step completed and the same marker reads checks green, also reports done with the run's PR URL, because a monitor whose only remaining job is to observe a human merge decision must not convert the absence of that decision into a failure verdict.
-In the coarse runs-ledger fallback, which has no steps table and no ci log, a terminal failed record whose daemon an explicit `daemon status` probe proves down reports unknown as unverified instead: an instrument failure must never read as work failure.
-The fallback rules for consulting the recorded endpoint or status log live in [`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh).
-Decision-only events such as `resolved` never become current state or leak their prose into the current-state detail.
-In that status-log fallback, a declared external wait reports the distinct `paused` state with its reason.
-The semantic branch reports working only on an exact busy verdict and names the source that produced it; an unknown verdict never becomes working, never permits the status-log fallback, and never becomes a silent idle.
+[`bin/fm-crew-state.sh`](../bin/fm-crew-state.sh) owns current-state reconciliation, including how reports and lifecycle actions interpret CI monitoring, daemon blockers, and status events.
+[`bin/fm-nm-run-lib.sh`](../bin/fm-nm-run-lib.sh) owns run attribution and precedence for the worker's branch and checkout.
+An attributed run can supply current state after the pane closes, subject to checkout and metadata revalidation at the reporting boundary.
+Fleet and home summaries track endpoint presence separately from work and retain safely captured history for the keyed decision fold.
 For whole-fleet review, `bin/fm-fleet-snapshot.sh --json` emits schema `fm-fleet-snapshot.v1` from the backlog, task metadata, local current crew state, supervision-owned endpoint evidence, PR/report pointers, scout reports, bounded current summaries from registered secondmate homes, and secondmate return-channel guidance.
 Each home atomically publishes that bounded home summary with freshness epoch metadata at `state/home-summary.json` during a locked session start's separately bounded deferred stage, after a watcher-observed status change, task spawn, task teardown, and on a recurring live-watcher cadence; `bin/fm-home-summary-refresh.sh` owns the publication mechanics.
 The fleet snapshot and Bearings paths use the concurrent remote-ledger collection, cache, unreadable-home disclosure, and remote-liveness boundary owned by `bin/fm-fleet-snapshot.sh`'s header.
@@ -114,12 +105,19 @@ A captain-facing outcome persists as one exact, sequence-keyed visible transcrip
 
 ### Registered secondmate current state
 
-A registered secondmate's validated home is the authority for bearings current state because it owns the child metadata inventory, each child's current-state result, endpoint observations, backlog holds and dependencies, keyed unresolved decisions, and recent Done baseline.
-The home summary uses the watcher's local closure record to end a cancelled validation run's exemption from `terminal_in_flight` for the exact PR, under the criteria in the [snapshot header](../bin/fm-fleet-snapshot.sh).
+A registered secondmate's validated home owns its fleet inventory, including child state, endpoints, holds, dependencies, decisions, and landed work.
+The [snapshot contract](../bin/fm-fleet-snapshot.sh) defines the home summary's validity conditions, including terminal children left in flight and unavailable current state.
 The original cross-home projection instead treated the secondmate agent as an ordinary parent task, so an idle secondmate's `fm-crew-state` fallback selected the latest append-only parent status event even when structured state in the registered home contradicted it.
 The parent-status contract also required explicit keyed resolution for decisions and blockers but not for a material `working` phase, so a start event could remain unsuperseded after the corresponding home backlog had moved the work to Done.
-Generated secondmate charters reject generic receipt or start acknowledgements, key only supervisor-actionable material phase reports, and close an opened phase with a same-key later state or `resolved` event, while the structured home remains authoritative even if that closure is missing.
+Generated secondmate charters reject generic receipt or start acknowledgements, key only supervisor-actionable material phase reports, and close an opened phase with a same-key later state or `resolved` event.
 Cross-home reads validate the seeded identity and operational-directory boundaries without reviving a parent event as current work; `bin/fm-fleet-snapshot.sh`'s header owns collection, cache selection, unreadable-home behavior, and which incomplete homes retain trustworthy structured surfaces or report unknown current state.
+Tracked local secondmates report unknown current state because the ledger carries no receipt that identifies the current launch.
+Even a recently published ledger and a live endpoint can belong to different launches.
+The snapshot can retain independently eligible backlog records and disclose incomplete queue and hold inventories when omitted worker state could affect their totals.
+Validated remote ledgers and local fleet ledgers without a recorded parent task can still supply structured fleet state.
+Process inspection for a tmux secondmate requires a validated binding to its registered home.
+Herdr reporting checks pane identity for local secondmates and leaves agent liveness unverified for present panes, since the foreground process response can expose arguments before the process is tied to the home.
+Raw secondmate launches record the generic `exec` harness, which leaves liveness unverified for this local ledger read.
 A bounded direct-report terminal tail can help diagnose a mismatch by showing that historical parent wording is still visible, but it is untrusted supplemental evidence because scrollback, prompts, copied output, idle shells, and agent prose are not durable state.
 The snapshot strips control sequences, retains only capture metadata and literal event-corroboration flags, and never lets terminal evidence override a valid structured classification.
 Live GitHub enrichment exists only behind the bearings `--include-prs` opt-in.
@@ -191,7 +189,10 @@ Every classification returns a verdict of busy, idle, unknown, or dead together 
 
 Each converted adapter reports its own turn lifecycle through a machine-readable contract the vendor already exposes, rather than through rendered footer text: Pi and pi-signed through the Firstmate-owned extension's `agent_start` and `agent_settled` confirmed by `ctx.isIdle()`, omp through its extension's `agent_start` and `agent_end` without `willContinue`, OpenCode through its plugin's semantic `session.status`, Claude through owned `UserPromptSubmit`, `Stop`, `StopFailure`, and `SessionEnd` hooks, Muse through its session log, and Cursor through its conversation transcript.
 Kimi behind Pi inherits Pi's lifecycle.
-Codex and standalone Kimi classify unknown behind explicit probes until a semantic source is live-verified for them, and Grok keeps one clearly isolated rendered-tail fallback that can only ever classify a Grok task.
+Codex and standalone Kimi require verified turn-lifecycle sources.
+Native status, lifecycle records, and rendered output can survive process replacement in the same terminal.
+Crew State and fleet reports leave Codex work unknown when the observation cannot be tied to the current process or launch, even with Herdr's native capability enabled.
+The [busy classifier](../bin/fm-busy-lib.sh) owns the signals used by lifecycle control and supervision.
 
 Missing, malformed, stale, untrusted, or unverified semantic state is unknown, never idle, and unknown is never promoted to busy either.
 Ordinary task-state consumers act only on an exact busy verdict, so an unreadable worker surfaces for a closer look instead of being absorbed as still-working or written off as finished.
@@ -211,9 +212,7 @@ It owns task endpoint creation, bounded capture, text/key sends, current-path re
 Runtime auto-detection is innermost-first: `$TMUX` wins over `HERDR_ENV=1`, which wins over cmux's primary `CMUX_WORKSPACE_ID` marker and documented fallback signals; auto-detected herdr or cmux prints a one-time opt-out notice, auto-detected tmux stays silent, and zellij and orca are never auto-detected (only explicit selection).
 Unknown backend names fail loudly.
 For compatibility, default tmux tasks do not write `backend=tmux`; every reader treats a missing `backend=` field as `tmux`.
-`fm-watch.sh` decides each window's busy state through the semantic contract above rather than by polling the backend for rendered text.
-Herdr's native `agent.get` verdict still participates, but only as evidence of activity: a native `busy` is accepted when the task has no record of its own, while a native `idle` is not, because `agent.get` reports generation state and reads idle while a worker blocks on its own long-running foreground tool call.
-tmux, zellij, orca, and cmux expose no native busy primitive at all, so a task on those backends is classified purely from its adapter's own lifecycle record.
+`fm-watch.sh` polls each window using the [busy classifier's action policy](../bin/fm-busy-lib.sh).
 That poll loop is still the default event source for backends with no native push events, so this stays an extraction of the abstraction rather than a watcher rewrite.
 For capable Herdr sessions, the same watcher replaces its terminal sleep with a bounded native event wait that immediately surfaces `blocked`; [Push events and polling fallback](herdr-backend.md#push-events-and-polling-fallback) owns the current mechanism and capability gates, while [runtime backend verification](verification/runtime-backends.md#native-blocked-event) owns the active evidence.
 The deeper session-start agent-process liveness probe is separate from that busy-state poll: tmux and Herdr have verified classifiers for secondmate recovery, Zellij remains unverified, and Orca and cmux do not support secondmate spawns.

@@ -289,7 +289,7 @@ EOF
       s=$(repo_slug "$u"); [ -n "$s" ] || continue
       case " $repos " in *" $s "*) : ;; *) repos="$repos $s" ;; esac
     done <<EOF
-$(printf '%s' "$SNAP" | jq -r '.tasks[] | select(.kind != "secondmate") | .paths.worktree.path // empty')
+$(printf '%s' "$SNAP" | jq -r '.tasks[] | select(.kind != null and .kind != "secondmate") | .paths.worktree.path // empty')
 EOF
 
     for repo in $repos; do PR_REPOS_TOTAL=$((PR_REPOS_TOTAL + 1)); done
@@ -474,15 +474,9 @@ MODEL=$(printf '%s' "$SNAP" | jq \
   | ($per_home_capped | sort_by([(.completion.date // ""), .id]) | reverse) as $landed_sorted
   | (if $all_landed == 1 then $landed_sorted else ($per_home_groups | round_robin_landed($landed_n)) end) as $done
   | ($done | map(.id)) as $done_ids
-  | ([.tasks[] | select(.kind != "secondmate") | .id]) as $live_ids
-  | ([.tasks[] | select(.kind != "secondmate" and .current_state.state == "working") | .id]) as $working_ids
-  | ($live_ids + $done_ids) as $rel_ids
-  | ([ .tasks[]
-       | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
-       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive} ]
-     + [ (.secondmate_current.records // [])[] as $m | $m.endpoints[]?
-         | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
-         | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),exists:.endpoint.exists,agent:.endpoint.agent_alive} ]) as $unhealthy_all
+  | ([.tasks[] | select(.kind != null and .kind != "secondmate")]) as $main_workers
+  | ([$main_workers[] | select(.current_state.state == "working") | .id]) as $working_ids
+  | ([$main_workers[].id] + $done_ids) as $rel_ids
   | ([ (.secondmate_current.records // [])[]
        | ([.decisions_open[]? | select(.source == "backlog" and .verb == "captain-hold"
             and live_captain_call)]) as $captain_holds
@@ -518,8 +512,23 @@ MODEL=$(printf '%s' "$SNAP" | jq \
                       else .provenance.selected end),freshness:.freshness.status,
           age_seconds:.freshness.age_seconds,contradiction:(.contradiction // false),
           reason:(.current.reason // "-")} ]) as $secondmates_all
+  | (if $all_secondmates == 1 then $secondmates_all else $secondmates_all[:$secondmates_n] end) as $shown_secondmates
   | ([ .tasks[]
-       | select(.kind != "secondmate")
+       | .id as $id
+       | .current_state.detail as $reason
+       | (.kind == null and all($shown_secondmates[]; .id != $id or .reason != $reason)) as $refused
+       | select($refused or .endpoint.exists == false or .endpoint.agent_alive == "dead")
+       | {id, backend, target:(.endpoint.target // "-"), exists:.endpoint.exists, agent:.endpoint.agent_alive,
+          reason:(if $refused then $reason else null end)} ]
+     + [ (.secondmate_current.records // [])[] as $m | $m.endpoints[]?
+         | select(.endpoint.exists == false or .endpoint.agent_alive == "dead")
+         | {id:($m.id + "/" + .id),backend:"secondmate-home",target:(.endpoint.target // "-"),
+            exists:.endpoint.exists,agent:.endpoint.agent_alive,reason:null} ]) as $unhealthy_all
+  | (if $all_unhealthy == 1 then ""
+     else [$unhealthy_all[$unhealthy_n:][] | select(.reason != null) | .id]
+          | if length > 0 then "; task metadata is not a regular file for " + join(", ") else "" end
+     end) as $capped_refusal_detail
+  | ([ $main_workers[]
        | select(.backlog.current_role != "program")
        | select(.backlog.current_role != "held" or .current_state.state == "working")
        | {id, kind,
@@ -587,11 +596,11 @@ MODEL=$(printf '%s' "$SNAP" | jq \
        | select(($all_reports == 1) or (($rel_ids | index($r.id)) != null))
        | {id, path} ]) as $reports_all
   | ([ .scout_reports[] | {key:(.id | tostring), value:.path} ] | from_entries) as $scout_report_map
-  | ([ .tasks[] | select(.kind != "secondmate" and .pr.url != null and .pr.source == "meta") | {id, url:.pr.url} ]) as $recorded_prs_all
+  | ([ $main_workers[] | select(.pr.url != null and .pr.source == "meta") | {id, url:.pr.url} ]) as $recorded_prs_all
   | ([ $recorded_prs_all[] | {key:(.id | tostring), value:.url} ] | from_entries) as $meta_prs
   | ((if (.main_inventory.valid == false) then
         [{id:"(main-inventory)",repo:null,
-          title:((.main_inventory.reason // "main inventory invalid") | clean),
+          title:((.main_inventory.reason // "main inventory invalid") + $capped_refusal_detail | clean),
           blocked_by:"-",
           reason:"main inventory",
           owner:"(main)",
@@ -632,7 +641,7 @@ MODEL=$(printf '%s' "$SNAP" | jq \
       generated: $now,
       prs: $prs,
       in_flight: (if $all_in_flight == 1 then $in_flight_all else $in_flight_all[:$in_flight_n] end),
-      secondmates: (if $all_secondmates == 1 then $secondmates_all else $secondmates_all[:$secondmates_n] end),
+      secondmates: $shown_secondmates,
       secondmate_reconcile: [ (.secondmate_current.records // [])[]
         | select(.reconcile_inventory != null)
         | {id, spawn_gen:(.spawn_gen // null), host:(.host // null), kind:(.reconcile_inventory.kind // null), ids:((.reconcile_inventory.ids // []) | map(select(type == "string")) | sort)} ],
@@ -675,9 +684,28 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         ((($snap.main_inventory.unstructured_current_count // 0)) as $n
          | if $n > 0 then {surface:("main unstructured current backlog row(s): \($n)"), reveal:"inspect main data/backlog.md In flight and Queued free-form rows"} else empty end),
         (if $all_in_flight == 0 and ($in_flight_all | length) > $in_flight_n then {surface:("in_flight showing \($in_flight_n) of \($in_flight_all | length)"), reveal:"--all-in-flight"} else empty end),
+        (if any($snap.tasks[]; .paths.status_log.available == false) then
+           {surface:"main status decision history unavailable", reveal:"inspect the parent status logs"} else empty end),
         (($snap.secondmate_current.records // [])[] as $m
-         | ([($m.omitted // [])[] | select(.surface == "active_children") | .count] | add // 0) as $n
-         | if $n > 0 then {surface:("secondmate " + $m.id + " active children omitted by snapshot bound: \($n)"), reveal:"raise FM_SNAPSHOT_SECONDMATE_CHILDREN"} else empty end),
+         | $m.omitted[]? as $gap
+         | if $gap.count == null and ($gap.surface == "active_children" or $gap.surface == "endpoints" or $gap.surface == "decisions_open"
+                or (($m.remote == false or $m.reconcile_inventory.kind == "missing_backlog"
+                      or $m.reconcile_inventory.kind == "unstructured_current") and ($gap.surface == "holds"
+                    or $gap.surface == "queued" or $gap.surface == "landed"))) then
+             {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory unavailable"),
+              reveal:"inspect the secondmate launch and home ledger"}
+           elif $gap.surface == "active_children" and $gap.count > 0 then
+             {surface:("secondmate " + $m.id + " active children omitted by snapshot bound: \($gap.count)"),
+              reveal:"raise FM_SNAPSHOT_SECONDMATE_CHILDREN"}
+           else empty end),
+        (($snap.secondmate_current.records // [])[] as $m
+         | select($m.provenance.summary_source == "local-ledger"
+                  and $m.provenance.parent_event_role == "fallback-only-not-current")
+         | $m.omitted[]? as $gap
+         | select($gap.count != null and ($gap.surface == "decisions_open" or $gap.surface == "holds" or $gap.surface == "queued"))
+         | {surface:("secondmate " + $m.id + " " + $gap.surface + " inventory incomplete"),
+            reveal:(if $gap.surface == "decisions_open" then "inspect the publishing home decision history and ledger bounds"
+                    else "inspect the publishing home backlog and ledger bounds" end)}),
         (if $all_secondmates == 0 and ($secondmates_all | length) > $secondmates_n then {surface:("secondmates showing \($secondmates_n) of \($secondmates_all | length)"), reveal:"--all-secondmates"} else empty end),
         (if (($snap.secondmate_current.truncated // 0) > 0) then {surface:("registered secondmates omitted by snapshot bound: \($snap.secondmate_current.truncated)"), reveal:"raise FM_SNAPSHOT_SECONDMATES"} else empty end),
         (if $snap.secondmate_current.registry.input_truncated == true then {surface:"secondmate registry input truncated by bounded read", reveal:"raise FM_SNAPSHOT_REGISTRY_LINES or FM_SNAPSHOT_REGISTRY_BYTES"} else empty end),
@@ -693,7 +721,10 @@ MODEL=$(printf '%s' "$SNAP" | jq \
         (if $all_queued == 0 and ($gates_all | length) > $gates_n then {surface:("gates showing \($gates_n) of \($gates_all | length)"), reveal:"--all-queued"} else empty end),
         (if $all_reports == 0 and ($reports_all | length) > $reports_n then {surface:("reports showing \($reports_n) of \($reports_all | length)"), reveal:"--all-reports"} else empty end),
         (if $all_recorded_prs == 0 and ($recorded_prs_all | length) > $recorded_prs_n then {surface:("recorded_prs showing \($recorded_prs_n) of \($recorded_prs_all | length)"), reveal:"--all-recorded-prs"} else empty end),
-        (if $all_unhealthy == 0 and ($unhealthy_all | length) > $unhealthy_n then {surface:("unhealthy_endpoints showing \($unhealthy_n) of \($unhealthy_all | length)"), reveal:"--all-unhealthy"} else empty end),
+        (if $all_unhealthy == 0 and ($unhealthy_all | length) > $unhealthy_n then
+           {surface:("unhealthy_endpoints showing \($unhealthy_n) of \($unhealthy_all | length)"
+              + (if any($shown_gates[]; .id == "(main-inventory)") then "" else $capped_refusal_detail end)),
+            reveal:"--all-unhealthy"} else empty end),
         (if $include_prs == 1 and $pr_repos_total > $pr_repos_shown then {surface:("PR repositories showing \($pr_repos_shown) of \($pr_repos_total)"), reveal:"--all-pr-repos"} else empty end),
         (if $include_prs == 1 and $pr_rows_capped > 0 then {surface:("candidate_prs showing \($candidate_prs | length) of at least \($pr_rows_min_total); capped in \($pr_rows_capped) repo(s)"), reveal:"raise FM_BEARINGS_PR_LIMIT"} else empty end),
         (if $include_prs == 1 then empty else {surface:"live PR discovery + checks", reveal:"--include-prs"} end) ]) }

@@ -336,18 +336,13 @@ hash_pane() {
   if command -v md5 >/dev/null 2>&1; then md5 -q; else md5sum | cut -d' ' -f1; fi
 }
 
-# window_is_busy: 0 (busy) iff the task's harness is PROVABLY working, through
-# the semantic busy-state contract (bin/fm-busy-lib.sh). Only an exact busy
-# verdict returns 0: idle, unknown, and dead all return 1, so a converted
-# adapter whose semantic state is missing, malformed, stale, or unverified is
-# treated as not-provably-working and surfaces rather than being absorbed.
-# <tail40> is the same bounded capture already read for hashing and is
-# consumed only by the Grok-scoped fallback inside the contract.
+# window_is_busy: 0 for a busy observation under the action policy
+# (bin/fm-busy-lib.sh). <tail40> is the bounded capture already read for hashing.
 window_is_busy() {  # <window> <tail40> <task> <backend>
   local w=$1 tail40=$2 task=$3 backend=$4 verdict
   local FM_BACKEND_HERDR_ENDPOINT_META="$STATE/$task.meta"
   verdict=$(fm_busy_classify "$backend" "$w" "$(fm_meta_get "$FM_BACKEND_HERDR_ENDPOINT_META" harness)" \
-    "$task" "$STATE" "$tail40")
+    "$task" "$STATE" "$tail40" action)
   [ "${verdict%% *}" = busy ]
 }
 

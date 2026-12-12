@@ -11,11 +11,15 @@
 # no-mistakes run-step attributed under bin/fm-nm-run-lib.sh's contract, else
 # the fallback below) and reconciles the possibly-stale log against it.
 #
-# The determinism lives entirely here - only run-step / pane / log reads plus
+# The determinism lives entirely here - run-step / pane / log reads plus
 # fixed mapping logic, no heuristics and no LLM. Output is one stable, parseable,
 # token-tight line firstmate can read every heartbeat:
 #
-#   state: <working|parked|done|blocked|paused|failed|unknown> · source: <run-step|pane|status-log|remote-endpoint|none> · <detail>
+#   state: <state> · source: <run-step|pane|status-log|remote-endpoint|none> · <detail>
+#
+# Usage: fm-crew-state.sh <id> [action]
+# The default is for crew and fleet reports. Supervision and inactive-outcome
+# reconciliation use action mode for lifecycle decisions.
 #
 # Logic, in order:
 #   1. Resolve worktree + backend target + kind from state/<id>.meta. A meta
@@ -30,33 +34,17 @@
 #      active or terminal (from `axi status`, or the coarse `no-mistakes runs`
 #      fallback)? Branch name alone is not enough: a historical run on a reused
 #      branch whose head was rewritten or diverged must not be attributed.
-#      A run matches when its head equals the worktree HEAD, or the worktree HEAD
-#      is an ancestor of the run head (pipeline fix commits advanced the run on
-#      the same line of history). Local work that advanced past the run head, or
-#      diverged from it, invalidates attribution. While the pipeline owns the
-#      branch (branch_sync.state=pipeline_owned), its own custody attribution
-#      binds an ACTIVE run without head equality (fm_nm_run_is_pipeline_owned_active
-#      in bin/fm-nm-run-lib.sh).
-#      A run head whose commit object the task copy never fetched (the pipeline
-#      committed its fix round in its own checkout) cannot be verified locally;
-#      that row is recognized only as a provable pipeline-owned continuation -
-#      the branch's ACTIVE newest ledger row, anchored by the row immediately
-#      before it having ended at exactly this worktree's head - so an active fix
-#      round never reads as an older failed run (rule owned by
-#      fm_nm_runs_status_for_worktree in bin/fm-nm-run-lib.sh).
-#      More than one recorded run can bind to this worktree at once, and
-#      bin/fm-nm-run-lib.sh also owns which of them wins: a LIVE run always
-#      outranks a terminal one, so a terminal answer here is provisional until
-#      the ledger has been asked whether a live sibling run exists.
+#      bin/fm-nm-run-lib.sh owns head matching, pipeline custody, and run
+#      precedence. Reports revalidate the worker checkout and metadata before
+#      accepting the attributed run observation.
 #      The run-step is AUTHORITATIVE: running/fixing -> working, ci -> working,
 #      awaiting_approval/fix_review -> parked (with gate findings), terminal
-#      passed/checks-passed -> done, failed/cancelled -> failed. EXCEPT: while
-#      the active step is ci, `axi status` alone cannot tell "still waiting on
-#      checks" from "checks green, waiting on merge" (see nm_ci_checks_state) -
-#      a ci-step log-tail check overrides working -> done once checks pass, so
-#      a green PR is never silently read as still-validating. The
-#      "no CI checks reported - still monitoring" marker also reads done as
-#      awaiting merge, but does not claim checks green. A terminal FAILED run
+#      passed/checks-passed -> done, failed/cancelled -> failed. The active CI
+#      step remains working in reports, with its log-tail result in the detail.
+#      Run-local CI detail carries no guarantee about the forge's current head
+#      or merge eligibility.
+#      Lifecycle actions still read green or no-checks monitoring as done.
+#      A terminal FAILED run
 #      whose only failure is the ci monitor step, after
 #      every substantive step completed and the ci log's last marker reads
 #      checks green, also reads done (held-for-merge), never failed: a monitor
@@ -64,46 +52,48 @@
 #      convert the absence of that decision into a failure verdict
 #      (nm_failed_run_is_green_held_ci; 2026-09-05 jr-voice incident). In the
 #      coarse runs-ledger fallback (no steps table, no ci log), a terminal
-#      FAILED record whose daemon an explicit probe proves down reads unknown,
-#      never failed: an instrument failure must not read as work failure
+#      FAILED record reads unknown when a bounded probe cannot confirm daemon
+#      reachability, so an instrument failure cannot read as work failure
 #      (nm_daemon_probe_down).
 #   3. Reconcile the status log: if its last line says needs-decision/blocked but
 #      the run-step shows the run moved on, the log is deterministically stale and
 #      is flagged superseded. A genuinely parked run plus a needs-decision log
-#      agree, and are reported as parked. A `blocked:` line that reports a
-#      refused or missing daemon socket remains blocked even if an attributed
-#      run record is stale or terminal. Other daemon, timeout, or unreachability
-#      claims are superseded BECAUSE THE RUN IS ALIVE when the run is
-#      running/fixing with recent reported activity: a killed or timed-out drive
-#      call is not daemon death, so that claim is answered by steering the crew
-#      to reattach, not by escalating.
+#      agree, and are reported as parked. In reports, an open socket blocker
+#      overrides the run verdict only when a bounded daemon probe confirms the
+#      outage. An inconclusive probe preserves the attributed verdict without
+#      asserting daemon health. Action mode can act directly on a recognized
+#      socket error in the latest blocked event. A drive call can time out
+#      while the run continues, so recent pipeline activity can support a
+#      reattach diagnosis where the status event is eligible for reconciliation.
 #   4. No run for this crew (pre-validation, or kind=scout): before probing the
 #      endpoint, a current retained-copy park mark for the selected worker
 #      incarnation returns unknown · none with detail "endpoint parked, copy
 #      retained". If the selected incarnation changed, return unknown · none
-#      with detail "task generation changed during state read". Otherwise, for
-#      ordinary crew, exact busy reports working and exact idle permits
-#      status-log fallback. The last event supplies state only when its verb
-#      maps to a recognized run-state. Decision-only events such as `resolved`
-#      never become current state or detail.
+#      with detail "task generation changed during state read". Local secondmate
+#      observation can confirm pane presence or agent liveness, but the home
+#      ledger does not establish current state without proof of its launch.
+#      For ordinary crew, action mode accepts exact busy and may use a recognized
+#      status verb after exact idle. Reports require turn evidence bound to the
+#      current process or launch. An unbound busy or idle observation on a
+#      supported terminal backend yields unknown without using the status log
+#      as current state. Decision-only events such as `resolved` never supply
+#      current state or detail.
 #   5. Missing meta or torn-down worktree: report unknown · none. If no run is
 #      attributed to this crew, a dead endpoint also reports unknown · none rather
-#      than trusting a stale status log. On tmux and herdr, which own a
-#      recovery-grade classifier, only its positive death evidence reads as gone
-#      (the endpoint is authoritatively absent, or its pane holds no agent); an
-#      endpoint that merely failed to answer reports unknown · none as
-#      unreachable, and an alive endpoint whose scrollback read failed is still
-#      classified by step 4. Backends with no classifier keep reading a failed
-#      capture as gone. The fallback's own comment owns the per-verdict rules.
+#      than trusting a stale status log. Herdr and Zellij reports use recorded
+#      endpoint presence checks, where an inconclusive read is distinct from
+#      confirmed loss. tmux and Herdr fallback paths that use the recovery
+#      classifier also distinguish failed reads from confirmed loss.
 #
-# Read-only and side-effect free. Always exits 0 on a successful read regardless
-# of state; exit 2 only on a usage error (no id).
+# Observes fleet state without changing durable records. Exits 0 on a successful
+# read regardless of state. A missing id is a usage error and exits 2.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 # shellcheck source=bin/fm-tmux-lib.sh
 . "$SCRIPT_DIR/fm-tmux-lib.sh"
@@ -117,7 +107,8 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
 
 ID=${1:-}
-[ -n "$ID" ] || { echo "usage: fm-crew-state.sh <id>" >&2; exit 2; }
+[ -n "$ID" ] || { echo "usage: fm-crew-state.sh <id> [action]" >&2; exit 2; }
+STATE_PURPOSE=${2:-}
 
 # Fleet snapshot composition supplies its captured metadata path here so every
 # state read resolves the same task generation selected by that snapshot.
@@ -127,6 +118,9 @@ FM_BACKEND_HERDR_ENDPOINT_META=$META
 LOG=${FM_CREW_STATE_STATUS_OVERRIDE:-"$STATE/$ID.status"}
 NM_TIMEOUT=${FM_CREW_STATE_NM_TIMEOUT:-10}
 case "$NM_TIMEOUT" in ''|*[!0-9]*) NM_TIMEOUT=10 ;; esac
+ENDPOINT_TIMEOUT=${FM_SNAPSHOT_CREW_STATE_TIMEOUT:-10}
+case "$ENDPOINT_TIMEOUT" in ''|*[!0-9]*) ENDPOINT_TIMEOUT=10 ;; esac
+[ "$ENDPOINT_TIMEOUT" -gt 0 ] 2>/dev/null || ENDPOINT_TIMEOUT=10
 # How many of the most recent `no-mistakes runs` rows each ledger read
 # (fm_nm_runs_status_for_worktree in bin/fm-nm-run-lib.sh) scans, whether it is
 # the cross-branch fallback or the live-sibling probe behind a terminal `axi
@@ -138,15 +132,22 @@ case "$FM_CREW_STATE_RUNS_LIMIT" in ''|*[!0-9]*) FM_CREW_STATE_RUNS_LIMIT=200 ;;
 SEP=' · '
 
 # Emit the one canonical line and exit 0. Detail is optional.
-emit() {  # <state> <source> [detail]
+emit() {  # <state> <source> [detail] [daemon-reachable]
   local line="state: $1${SEP}source: $2"
   [ -n "${3:-}" ] && line="$line${SEP}$3"
+  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+    if [ "${4:-}" = daemon-reachable ]; then printf '%s\n' daemon-reachable; fi
+  fi
   printf '%s\n' "$line"
   exit 0
 }
 
 # --- meta resolution --------------------------------------------------------
 
+if fm_backend_metadata_is_refused "$META" ||
+  { [ "$META" != "$LIVE_META" ] && fm_backend_metadata_is_refused "$LIVE_META"; }; then
+  emit unknown none "task metadata is not a regular file"
+fi
 [ -f "$META" ] || emit unknown none "no metadata for $ID"
 SELECTED_ENDPOINT=$(fm_backend_endpoint_park_identity "$META") || SELECTED_ENDPOINT=
 
@@ -163,11 +164,33 @@ REMOTE_HOST=$(meta_value remote_host)
 # A torn-down (or never-created) worktree has no current state to read. A
 # remote secondmate's recorded worktree is a path on ITS host, so the local
 # probe proves nothing for it - the remote arm below reads the true source.
-if [ -z "$REMOTE_HOST" ] && { [ -z "$WT" ] || [ ! -d "$WT" ]; }; then
+if [ "$KIND" != secondmate ] && [ -z "$REMOTE_HOST" ] && { [ -z "$WT" ] || [ ! -d "$WT" ]; }; then
   emit unknown none "worktree gone (torn down?)"
 fi
 
+REQUIRE_LAUNCH_EVIDENCE=false
+if [ -z "$REMOTE_HOST" ]; then
+  TASK_BACKEND=$(fm_backend_of_meta "$META")
+  if [ "$STATE_PURPOSE" != action ] && status_requires_current_launch_evidence "$TASK_BACKEND"; then
+    REQUIRE_LAUNCH_EVIDENCE=true
+  fi
+fi
+
 # --- status log ------------------------------------------------------------
+
+if [ "$STATE_PURPOSE" != action ] && [ -z "${FM_CREW_STATE_STATUS_OVERRIDE:-}" ]; then
+  STATUS_SOURCE=$LOG
+  LOG=
+  if { [ "$KIND" != secondmate ] || [ -n "$REMOTE_HOST" ]; } \
+    && [ "$KIND:$REQUIRE_LAUNCH_EVIDENCE" != scout:true ] \
+    && [ ! -L "$STATUS_SOURCE" ] && [ -f "$STATUS_SOURCE" ] \
+    && STATUS_CAPTURE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-crew-status.XXXXXX" 2>/dev/null); then
+    trap 'rm -f -- "$STATUS_CAPTURE_DIR/status"; rmdir "$STATUS_CAPTURE_DIR"' EXIT
+    if status_capture_file "$STATUS_SOURCE" "$STATUS_CAPTURE_DIR/status"; then
+      LOG="$STATUS_CAPTURE_DIR/status"
+    fi
+  fi
+fi
 
 # Last non-empty status line; fm-classify-lib.sh owns leading-verb normalization.
 log_last_line() {
@@ -201,9 +224,8 @@ LOG_VERB=$(status_line_verb "$LOG_LINE")
 # A remote mate's recorded worktree and backend target live on its own host, so
 # the local worktree probe above and the local pane reads below would misreport
 # a healthy remote mate as gone or dead. Ask the remote host for the endpoint's
-# recovery-grade state over the same fm-on.sh transport fm-send uses, then read
-# current activity from the routed status log exactly as for a local
-# secondmate (an idle endpoint is healthy for a secondmate either way). An
+# recovery-grade state over the same fm-on.sh transport fm-send uses. This
+# direct remote read may use a routed status event after an alive verdict. An
 # unreachable host or unreadable endpoint is reported as unknown-remote -
 # explicitly NOT proof of death - so a transport blip never reads as a torn
 # down or dead mate; only the remote host's own dead/missing verdict may say
@@ -239,40 +261,37 @@ fi
 # pane_readable is consulted ONLY in the no-run fallback below. The run-step path
 # stays authoritative regardless of pane liveness - judge by the run-step, not the
 # shell - so a finished crew whose endpoint has closed still reports its run-step
-# state (e.g. done) instead of being masked as unknown. Backend-aware
-# (fm_backend_of_meta defaults absent backend= to tmux, the P1 contract): a
-# herdr task is read through fm_backend_capture instead of a bare tmux probe.
-TASK_BACKEND=$(fm_backend_of_meta "$META")
+# state (e.g. done) instead of being masked as unknown.
 BACKEND_TARGET=$(fm_backend_target_of_meta "$META")
 EXPECTED_LABEL="fm-$ID"
-require_current_endpoint() {
+require_current_launch() {
   local current
-  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE" "$SELECTED_ENDPOINT"; then
-    emit unknown none "endpoint parked, copy retained"
-  fi
+  if fm_backend_metadata_is_refused "$LIVE_META"; then emit unknown none "task metadata is not a regular file"; fi
   current=$(fm_backend_endpoint_park_identity "$LIVE_META") || current=
   [ -n "$SELECTED_ENDPOINT" ] && [ "$current" = "$SELECTED_ENDPOINT" ] \
     || emit unknown none "task generation changed during state read"
 }
+require_current_endpoint() {
+  require_current_launch
+  if fm_backend_endpoint_parked_retained "$LIVE_META" "$STATE" "$SELECTED_ENDPOINT"; then
+    emit unknown none "endpoint parked, copy retained"
+  fi
+}
 pane_readable() {  # <target>
-  case "$TASK_BACKEND" in
-    tmux) fm_backend_target_exists tmux "$1" ;;
+  case "$TASK_BACKEND:$REQUIRE_LAUNCH_EVIDENCE" in
+    tmux:*) fm_backend_target_exists tmux "$1" ;;
+    cmux:true) fm_backend_target_exists "$TASK_BACKEND" "$1" "$EXPECTED_LABEL" ;;
     *) fm_backend_capture "$TASK_BACKEND" "$1" 1 "$EXPECTED_LABEL" >/dev/null 2>&1 ;;
   esac
 }
 # crew_busy_verdict: the crew's semantic busy state from the one contract
-# owner (bin/fm-busy-lib.sh), as "<busy|idle|unknown> <source>". A converted
-# adapter answers from its own lifecycle record; Grok answers from its
-# isolated rendered-tail fallback; a herdr crew's native `busy` is accepted
-# when no record exists, but its native `idle` is NOT, because agent.get
-# reports generation state (idle while a crew blocks on its own long-running
-# foreground tool call) rather than turn state.
+# owner (bin/fm-busy-lib.sh), as "<busy|idle|unknown> <source>".
 crew_busy_verdict() {  # <target>
   local tail40=''
-  case "$HARNESS" in
-    grok*) tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40='' ;;
-  esac
-  fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$tail40"
+  if [[ "$HARNESS" == grok* ]] && { [ "$TASK_BACKEND" != herdr ] || [ "$STATE_PURPOSE" = action ]; }; then
+    tail40=$(fm_backend_capture "$TASK_BACKEND" "$1" 40 "$EXPECTED_LABEL" 2>/dev/null) || tail40=''
+  fi
+  fm_busy_classify "$TASK_BACKEND" "$1" "$HARNESS" "$ID" "$STATE" "$tail40" "$STATE_PURPOSE"
 }
 
 # --- no-mistakes run lookup (authoritative when a run matches this branch) --
@@ -356,29 +375,33 @@ log_reports_ci_ready() {
   esac
 }
 
-# 0 when a status-log line reports positive daemon socket failure rather than a
-# client-side timeout or generic unreachability.
-log_reports_daemon_socket_down() {  # <line>
-  local line
-  line=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
-  case "$line" in
-    *daemon*|*no-mistakes*) ;;
-    *) return 1 ;;
-  esac
-  case "$line" in
-    *"connection refused"*|*"connections refused"*|*"socket refused connection"*|*"socket refuses connection"*|*"socket refusing connection"*|*"socket missing"*|*"socket is missing"*|*"missing socket"*) return 0 ;;
-  esac
-  return 1
-}
-
 # 0 when a status-log line blames the pipeline's transport rather than the work.
 # None of these claims alone is evidence the daemon died: a drive call is only
 # waiting for a read while the fix round runs in the background.
 log_claims_pipeline_unreachable() {  # <line>
-  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+  local claim=$1
+  if [ "$STATE_PURPOSE" != action ]; then
+    claim=$(status_line_note "$1")
+  fi
+  claim=$(printf '%s' "$claim" | tr '[:upper:]' '[:lower:]')
+  if [ "$STATE_PURPOSE" != action ]; then
+    case "$claim" in
+      no-mistakes\ *|no-mistakes:*) ;;
+      *) [ "$(_fm_decision_key "$1")" = pipeline ] || return 1 ;;
+    esac
+  fi
+  case "$claim" in
     *daemon*|*timeout*|*"timed out"*|*unreachab*) return 0 ;;
   esac
   return 1
+}
+
+log_reports_no_mistakes_socket_blocker() {  # <blocked-status-line> [qualified-only]
+  local key note
+  key=$(_fm_decision_key "$1") || return 1
+  note=$(status_line_note "$1")
+  _fm_decision_key_transition_allowed "$key" "$note" || return 1
+  status_daemon_socket_blocker_note "$key"$'\tblocked\t'"$note" "${2:-}" >/dev/null
 }
 
 # Rows of the `active_steps[N]{...}:` table in the captured run output
@@ -471,7 +494,11 @@ EOF
 nm_reclassify_failed_run_as_held_green() {
   nm_failed_run_is_green_held_ci || return 1
   RUN_STATE="done"
-  RUN_DETAIL="checks green: PR held for merge (ci monitor ended)"
+  if [ "$STATE_PURPOSE" = action ]; then
+    RUN_DETAIL="checks green: PR held for merge (ci monitor ended)"
+  else
+    RUN_DETAIL="checks green: CI monitor ended"
+  fi
   local pr_url
   pr_url=$(strip_quotes "$(nm_field pr)")
   [ -n "$pr_url" ] && RUN_DETAIL="$RUN_DETAIL: $pr_url"
@@ -487,6 +514,43 @@ nm_reclassify_failed_run_as_held_green() {
 nm_daemon_probe_down() {
   fm_nm_run_checked "$WT" "$NM_TIMEOUT" daemon status >/dev/null || return 0
   return 1
+}
+
+nm_report_probe_budget() {  # <reserved-seconds>
+  local budget=$((10#$NM_TIMEOUT)) now remaining deadline=${FM_CREW_STATE_DEADLINE_EPOCH:-}
+  if [ -n "$deadline" ]; then
+    now=$(date +%s) || return 1
+    remaining=$((deadline - now - $1))
+    [ "$remaining" -gt 0 ] || return 1
+    [ "$remaining" -ge "$budget" ] || budget=$remaining
+  fi
+  [ "$budget" -gt 0 ] || return 1
+  printf '%s' "$budget"
+}
+
+nm_observe_socket_blocker() {
+  local probe_budget
+  [ -s "$LOG" ] || return 1
+  probe_budget=$(nm_report_probe_budget 2) || return 1
+  # shellcheck disable=SC2016 # The child Bash expands the probe arguments, variables, and status.
+  fm_run_timed "$probe_budget" bash -c '
+    . "$1/fm-classify-lib.sh"
+    decisions=$(status_open_decisions "$2") || exit 1
+    blocker=
+    while IFS= read -r decision; do
+      if note=$(status_daemon_socket_blocker_note "$decision"); then
+        blocker=$note
+      fi
+    done <<< "$decisions"
+    [ -n "$blocker" ] || exit 1
+    diagnostic=$(cd "$3" && no-mistakes daemon status 2>&1)
+    case "$?" in
+      0) exit 0 ;;
+      124) exit 1 ;;
+    esac
+    status_reports_daemon_socket_down "$diagnostic" daemon-status || exit 1
+    printf "%s" "$blocker"
+  ' fm-socket-blocker "$SCRIPT_DIR" "$LOG" "$WT"
 }
 
 nm_ci_step_status() {
@@ -514,25 +578,19 @@ nm_effective_ci_step_status() {
   fi
 }
 
-# Root cause of the PR #252 incident (2026-07): for a repo where merge is left
-# to the captain, no-mistakes' ci step (and therefore top-level status/outcome)
-# stays "running" for the ENTIRE CI-monitor phase, including long after GitHub
-# reports every check green - it only reaches outcome=passed once the PR is
-# actually merged (or failed/cancelled if closed). `axi status`'s steps[] table
-# never distinguishes "still waiting on checks" from "checks green, waiting on
-# merge": both read as plain `ci,running,...`. The only place that transition is
-# recorded is the ci step's own log text, e.g. "all CI checks passed - still
-# monitoring until merged or closed" (verified against 360+ real run logs under
-# ~/.no-mistakes/logs/*/ci.log on the installed v1.32.2 binary, including the
-# actual PR #252 run). Reads the ci step's log tail via `axi logs` and scans it
-# for the MOST RECENT recognized marker (the log is append-only/chronological,
-# so the last match is current): passed checks mean CI is green right now,
-# still only waiting on merge/close.
+# The latest recognized CI log marker describes the attributed run's checks.
+# The same ci,running status covers both pending checks and green monitoring.
 nm_ci_checks_state() {
-  local run_id log_tail marker
+  local run_id log_tail marker log_budget
   run_id=$(strip_quotes "$(nm_field id)")
   [ -n "$run_id" ] || { printf 'unknown'; return; }
-  log_tail=$(nm_run axi logs --step ci --run "$run_id") || true
+  if [ "$STATE_PURPOSE" = action ]; then
+    log_tail=$(nm_run axi logs --step ci --run "$run_id") || true
+  elif log_budget=$(nm_report_probe_budget 4); then
+    log_tail=$(cd "$WT" && fm_run_timed --kill "$log_budget" no-mistakes axi logs --step ci --run "$run_id" 2>/dev/null) || log_tail=
+  else
+    log_tail=
+  fi
   [ -n "$log_tail" ] || { printf 'unknown'; return; }
   marker=$(printf '%s\n' "$log_tail" \
     | grep -E 'CI checks passed|no CI checks reported - still monitoring|no CI checks reported yet|checks failed|issues detected|CI checks running|base branch advanced.*re-arming CI monitor timeout' \
@@ -566,7 +624,15 @@ nm_runs_list() {
 
 # CREW_BRANCH is empty at detached HEAD (a just-spawned crew, or a scout's
 # scratch worktree); with no branch there is no run to attribute to this crew.
-CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+CREW_BRANCH=
+CREW_HEAD=
+if [ "$KIND" = ship ]; then
+  if [ "$STATE_PURPOSE" = action ]; then
+    CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+  else
+    IFS=$'\t' read -r CREW_BRANCH CREW_HEAD < <(fm_nm_worktree_checkout "$WT")
+  fi
+fi
 
 # 0 if the active axi-status run's head field matches this worktree's code
 # identity. Branch match is a precondition (caller). Rule owned by
@@ -574,7 +640,41 @@ CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true
 nm_run_head_matches_worktree() {
   local run_head
   run_head=$(strip_quotes "$(nm_field head)")
-  fm_nm_head_matches_worktree "$WT" "$run_head"
+  fm_nm_head_matches_worktree "$WT" "$run_head" "$CREW_HEAD"
+}
+
+emit_attributed_run() {
+  local checkout_current=true accepted now acceptance_timeout
+  if [ "$STATE_PURPOSE" != action ]; then
+    if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+      fm_nm_worktree_checkout_matches "$WT" "$CREW_BRANCH" "$CREW_HEAD" || checkout_current=false
+      require_current_launch
+    else
+      # shellcheck source=bin/fm-timeout-lib.sh
+      . "$SCRIPT_DIR/fm-timeout-lib.sh"
+      acceptance_timeout=$((10#$NM_TIMEOUT))
+      [ "$acceptance_timeout" -gt 0 ] || acceptance_timeout=10
+      now=$(fm_monotonic_ms) || emit unknown none "task generation could not be revalidated"
+      accepted=$(fm_run_timed --kill "$acceptance_timeout" node "$SCRIPT_DIR/fm-checkout-observation.mjs" standalone \
+        "$((now + acceptance_timeout * 1000))" "$WT" "$CREW_BRANCH" "$CREW_HEAD" \
+        "$SCRIPT_DIR/fm-nm-run-lib.sh" "$LIVE_META" "$SELECTED_ENDPOINT" 2>/dev/null) || accepted=
+      case "$accepted" in
+        current) ;;
+        checkout-unverified) checkout_current=false ;;
+        metadata-refused) emit unknown none "task metadata is not a regular file" ;;
+        generation-replaced) emit unknown none "task generation changed during state read" ;;
+        *) emit unknown none "task generation could not be revalidated" ;;
+      esac
+    fi
+    if [ "$checkout_current" = true ]; then
+      if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+        printf 'run-checkout\t%s\t%s\n' "$CREW_BRANCH" "$CREW_HEAD"
+      fi
+    elif [ "$1:$2" != blocked:status-log ]; then
+      emit unknown none "worktree changed during run state read" "${4:-}"
+    fi
+  fi
+  emit "$@"
 }
 
 HAVE_RUN=0
@@ -608,7 +708,7 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
       # displaces it: a terminal run with no live sibling keeps its full
       # `axi status` step and gate detail rather than degrading to the ledger.
       if ! fm_nm_run_is_active "$RUN_OUT"; then
-        live_status=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
+        live_status=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)" "" "$CREW_HEAD")
         if [ "$(fm_nm_run_status_class "$live_status")" = live ]; then
           COARSE_STATUS=$live_status
           RUN_SOURCE=coarse
@@ -621,15 +721,17 @@ if [ "$KIND" = ship ] && [ -n "$CREW_BRANCH" ] && command -v no-mistakes >/dev/n
       # `[ -n "$RUN_OUT" ]`: an empty/timed-out primary call means the CLI
       # itself did not respond, so retrying it immediately with a second
       # bounded call would just double the wait for no better answer.
-      COARSE_STATUS=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)")
+      ledger_run=$(fm_nm_runs_status_for_worktree "$WT" "$CREW_BRANCH" "$(nm_runs_list)" "" "$CREW_HEAD" with-head)
+      IFS=$'\t' read -r COARSE_STATUS ledger_head <<< "$ledger_run"
       if [ -n "$COARSE_STATUS" ]; then
         HAVE_RUN=1
-        # A branch-matching answer the strict rule rejected is this branch's
-        # own current run once the ledger proves the pipeline-owned
-        # continuation, so its axi TOON is the authoritative run detail
-        # (RUN_SOURCE stays full); only a foreign-branch answer leaves
-        # coarse status-word detail.
-        [ "$run_branch" = "$CREW_BRANCH" ] || RUN_SOURCE=coarse
+        RUN_SOURCE=coarse
+        if [ "$run_branch" = "$CREW_BRANCH" ] \
+          && { [ "$STATE_PURPOSE" = action ] \
+            || { [ "$COARSE_STATUS" = running ] && fm_nm_run_is_active "$RUN_OUT" \
+              && fm_nm_run_heads_agree "$(strip_quotes "$(nm_field head)")" "$ledger_head"; }; }; then
+          RUN_SOURCE=full
+        fi
       fi
     fi
   fi
@@ -683,7 +785,13 @@ if [ "$HAVE_RUN" = 1 ]; then
     if [ -n "$outcome" ]; then
       case "$outcome" in
         passed)        RUN_STATE="done"; RUN_DETAIL="run passed: PR merged/closed" ;;
-        checks-passed) RUN_STATE="done"; RUN_DETAIL="checks green: PR ready for review" ;;
+        checks-passed)
+          RUN_STATE="done"
+          if [ "$STATE_PURPOSE" = action ]; then
+            RUN_DETAIL="checks green: PR ready for review"
+          else
+            RUN_DETAIL="checks green: validation run ended"
+          fi ;;
         failed)
           if nm_reclassify_failed_run_as_held_green; then :; else
             RUN_STATE=failed; RUN_DETAIL="run failed"
@@ -726,12 +834,20 @@ if [ "$HAVE_RUN" = 1 ]; then
             CI_LOG_STATE=$(nm_ci_checks_state)
             case "$CI_LOG_STATE" in
               green)
-                RUN_STATE="done"
-                RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
+                if [ "$STATE_PURPOSE" = action ]; then
+                  RUN_STATE="done"
+                  RUN_DETAIL="checks green: PR ready for review (still monitoring for merge/close)"
+                else
+                  RUN_DETAIL="checks green in attributed run (CI monitor running)"
+                fi
                 ;;
               no-checks)
-                RUN_STATE="done"
-                RUN_DETAIL="no CI checks reported: PR awaiting merge"
+                if [ "$STATE_PURPOSE" = action ]; then
+                  RUN_STATE="done"
+                  RUN_DETAIL="no CI checks reported: PR awaiting merge"
+                else
+                  RUN_DETAIL="no CI checks reported (CI monitor running)"
+                fi
                 ;;
             esac
             ;;
@@ -743,9 +859,16 @@ if [ "$HAVE_RUN" = 1 ]; then
     fi
   fi
 
-  if [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
+  DAEMON_OBSERVATION=
+  if [ "$STATE_PURPOSE" != action ] && SOCKET_BLOCKER=$(nm_observe_socket_blocker); then
+    if [ -n "$SOCKET_BLOCKER" ]; then
+      emit_attributed_run blocked status-log "${SOCKET_BLOCKER}${SEP}daemon socket down"
+    fi
+    DAEMON_OBSERVATION=daemon-reachable
+  fi
+  if [ "$STATE_PURPOSE" = action ] && [ "$RUN_STATE" = working ] && log_reports_ci_ready; then
     if [ "$RUN_SOURCE" = coarse ]; then
-      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
+      emit_attributed_run "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
     fi
     [ -n "$CI_STEP_STATUS" ] || CI_STEP_STATUS=$(nm_effective_ci_step_status)
     if [ "$RUN_STATUS" = fixing ]; then
@@ -756,7 +879,7 @@ if [ "$HAVE_RUN" = 1 ]; then
       CI_LOG_STATE=not-ready
     fi
     if [ "$CI_LOG_STATE" != not-ready ]; then
-      emit "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR"
+      emit_attributed_run "done" status-log "$(status_line_note "$LOG_LINE")${SEP}run still monitoring PR" "$DAEMON_OBSERVATION"
     fi
   fi
 
@@ -764,22 +887,22 @@ if [ "$HAVE_RUN" = 1 ]; then
   # has moved past (anything but a genuinely parked run) is deterministically
   # stale: the gate resolved and the run resumed or finished.
   #
-  # A refused or missing daemon socket is positive daemon-down evidence and
-  # outranks any attributed run record, including a terminal one left behind
-  # after the daemon stopped. Other blocked claims caused by a timed-out drive
-  # call are contradicted only when the run reports recent
-  # activity; the answer is then to steer the crew to reattach without touching
-  # the shared daemon.
+  # The report's current socket probe ran above. This branch preserves the
+  # status-event override for action callers and supplies reattach detail.
   case "$LOG_VERB" in
     needs-decision|blocked)
-      if [ "$LOG_VERB" = blocked ] \
-        && log_reports_daemon_socket_down "$LOG_LINE"; then
+      if [ "$STATE_PURPOSE" = action ] && [ "$LOG_VERB" = blocked ] \
+        && { status_reports_daemon_socket_down "$LOG_LINE" || log_reports_no_mistakes_socket_blocker "$LOG_LINE" qualified-only; }; then
         emit blocked status-log "$(status_line_note "$LOG_LINE")${SEP}daemon socket down despite attributed run record"
       fi
       if [ "$RUN_STATE" != parked ]; then
         if [ "$RUN_STATE" = working ]; then
           if [ "$LOG_VERB" = blocked ] \
-            && log_claims_pipeline_unreachable "$LOG_LINE" \
+            && { if [ "$STATE_PURPOSE" != action ] && log_reports_no_mistakes_socket_blocker "$LOG_LINE"; then
+                   [ "$DAEMON_OBSERVATION" = daemon-reachable ]
+                 else
+                   [ "$REQUIRE_LAUNCH_EVIDENCE" = false ] && log_claims_pipeline_unreachable "$LOG_LINE"
+                 fi; } \
             && { [ "$RUN_STATUS" = running ] || [ "$RUN_STATUS" = fixing ]; } \
             && nm_run_activity_is_recent; then
             RUN_DETAIL="$RUN_DETAIL${SEP}status-log superseded: run alive, not a daemon failure (steer reattach)"
@@ -796,11 +919,13 @@ if [ "$HAVE_RUN" = 1 ]; then
   if [ "$RUN_STATE" = "done" ] && [ "$RUN_SOURCE" = full ]; then
     case "$RUN_DETAIL" in
       checks\ green:*)
-        [ -z "$RUN_PR" ] || RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
+        if [ -n "$RUN_PR" ]; then
+          RUN_DETAIL="$RUN_DETAIL${SEP}run PR: $RUN_PR"
+        fi
         ;;
     esac
   fi
-  emit "$RUN_STATE" run-step "$RUN_DETAIL"
+  emit_attributed_run "$RUN_STATE" run-step "$RUN_DETAIL" "$DAEMON_OBSERVATION"
 fi
 
 # --- fallback: no run attributed to this crew ------------------------------
@@ -813,7 +938,49 @@ fi
 # the current state.
 [ -n "$BACKEND_TARGET" ] || emit unknown none "no backend target recorded"
 require_current_endpoint
-if ! pane_readable "$BACKEND_TARGET"; then
+if [ "$KIND" = secondmate ]; then
+  [ "$STATE_PURPOSE" != action ] || emit unknown none "no current-state source available"
+  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+    MATE_AGENT=${FM_CREW_STATE_ENDPOINT_OBSERVATION:-unverified}
+  else
+    MATE_REGISTRY_BYTES=${FM_SNAPSHOT_REGISTRY_BYTES:-65536}
+    # shellcheck source=bin/fm-timeout-lib.sh
+    . "$SCRIPT_DIR/fm-timeout-lib.sh"
+    # shellcheck disable=SC2016 # The child Bash expands the backend path and forwarded arguments.
+    MATE_AGENT=$(FM_HOME="$FM_HOME" FM_ROOT="$FM_ROOT" fm_run_timed "$ENDPOINT_TIMEOUT" bash -c '
+      . "$1/fm-backend.sh"
+      shift
+      fm_backend_observed_agent_state "$@"
+    ' fm-secondmate-observation "$SCRIPT_DIR" "$META" "$ID" "$DATA/secondmates.md" "$MATE_REGISTRY_BYTES" 2>/dev/null) \
+      || true
+  fi
+  require_current_endpoint
+  case "${MATE_AGENT##*$'\n'}" in
+    alive) ;;
+    present) emit unknown none "no current-state source available (endpoint present, agent unverified)" ;;
+    missing) emit unknown none "backend target gone: $BACKEND_TARGET" ;;
+    dead) emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)" ;;
+    *) emit unknown none "backend unreachable ($TASK_BACKEND endpoint state unverified)" ;;
+  esac
+  emit unknown none "no current-state source available"
+fi
+
+if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] && [[ "$TASK_BACKEND" = herdr || "$TASK_BACKEND" = zellij ]]; then
+  if [ "${FM_CREW_STATE_SNAPSHOT:-0}" = 1 ]; then
+    IFS= read -r report_endpoint <&3 || report_endpoint=unverified
+  else
+    report_endpoint=$(fm_backend_run_timed "$((10#$ENDPOINT_TIMEOUT * 1000))" \
+      fm_backend_report_endpoint_state "$TASK_BACKEND" "$BACKEND_TARGET" "$EXPECTED_LABEL") || report_endpoint=unreadable
+  fi
+  require_current_endpoint
+  case "$report_endpoint" in
+    present) ;;
+    missing)
+      emit unknown none "backend target gone: $BACKEND_TARGET"
+      ;;
+    *) emit unknown none "backend unreachable ($TASK_BACKEND endpoint state unverified)" ;;
+  esac
+elif ! pane_readable "$BACKEND_TARGET"; then
   # A failed probe is not itself evidence the pane is gone: the herdr CLI can
   # error or stall under load, and tmux can fail to be executed at all (a
   # trimmed PATH) or answer non-definitively, while the pane is alive - a busy
@@ -834,7 +1001,7 @@ if ! pane_readable "$BACKEND_TARGET"; then
   #   anything else - the cheap probes themselves failed to answer or
   #             contradicted themselves, which is unknown, never death.
   # Backends with no classifier (orca, zellij, and cmux all report unverified)
-  # keep their historical capture-failure-means-gone reading.
+  # keep their historical endpoint-check-failure-means-gone reading.
   case "$TASK_BACKEND" in
     tmux|herdr)
       require_current_endpoint
@@ -860,28 +1027,28 @@ if ! pane_readable "$BACKEND_TARGET"; then
   esac
 fi
 
-# Secondmates idle on their own watcher (idle pane = healthy), so the busy
-# state is not meaningful for them; read their state from the status log only.
 # Only an exact busy verdict reports working here, and only an exact idle
 # verdict permits the status-log fallback below. Missing, malformed, stale, or
 # unverified semantic state remains unknown.
-if [ "$KIND" != secondmate ]; then
-  require_current_endpoint
-  BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
-  case "${BUSY_VERDICT%% *}" in
-    busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
-    idle) ;;
-    *) emit unknown pane "harness state unavailable ($BUSY_VERDICT)" ;;
-  esac
+require_current_endpoint
+if [ "$REQUIRE_LAUNCH_EVIDENCE" = true ] \
+  && { [ "$TASK_BACKEND" != herdr ] || [[ "$HARNESS" == cursor* || "$HARNESS" == muse* ]]; }; then
+  emit unknown pane "harness turn evidence is not bound to the current launch"
 fi
+BUSY_VERDICT=$(crew_busy_verdict "$BACKEND_TARGET")
+case "$REQUIRE_LAUNCH_EVIDENCE:${BUSY_VERDICT%% *}" in
+  true:busy|true:idle) emit unknown pane "harness turn evidence is not bound to the current launch" ;;
+  *:busy) emit working pane "harness busy (${BUSY_VERDICT#* })" ;;
+  *:idle) ;;
+  *) emit unknown pane "harness state unavailable ($BUSY_VERDICT)" ;;
+esac
 
 # Fall back to the status log's last line, but ONLY when its verb maps to a real
 # run-state. A decision-closing event - resolved: (fm-classify-lib.sh's
 # FM_CLASSIFY_RESOLVE_VERB), and any future decision-only sibling - is NOT a state:
 # it exists solely to CLOSE a keyed decision in the durable fold, so a trailing
 # resolved: must never become the current state or leak its resolution prose as the
-# detail. Skipping it lets a just-resolved idle crew (typically a secondmate, which
-# has no busy check above) fall through to the idle default instead of rendering
+# detail. Skipping it lets a just-resolved idle crew fall through instead of rendering
 # `unknown` with the resolution note as `doing`. map_log_state is the single owner of
 # the verb->state mapping (including the configurable paused verb), so reusing its
 # `unknown` verdict as the "not a state" test needs no second verb list here.

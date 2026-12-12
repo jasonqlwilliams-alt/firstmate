@@ -634,6 +634,17 @@ fm_fakebin() {
   printf '%s\n' "$fakebin"
 }
 
+fm_test_record_proc() {  # <proc-root> <pid> <command> <cwd>
+  local dir=$1/$2 pid=$2 command=$3 cwd=$4
+  mkdir -p "$dir"
+  printf '%s\n' "$command" > "$dir/comm"
+  printf '%s\0' "$command" > "$dir/cmdline"
+  printf '%s (%s) S' "$pid" "$command" > "$dir/stat"
+  printf ' 0%.0s' {1..18} >> "$dir/stat"
+  printf ' %s\n' "$pid" >> "$dir/stat"
+  ln -sfn "$cwd" "$dir/cwd"
+}
+
 fm_fake_tmux_window_ids() {  # <tmux args...>, reads ID and name pairs from stdin
   local id name target
   while [ "$#" -ge 2 ] && [ "$1" != -f ]; do shift; done
@@ -800,6 +811,14 @@ fm_git_init_commit() {
   printf '# %s\n' "$(basename "$dir")" > "$dir/README.md"
   git -C "$dir" add README.md
   git -C "$dir" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm initial
+}
+
+fm_fixture_run_status() {  # <worktree> <status> [outcome]
+  local dir=$1 head
+  [ -d "$dir/.git" ] || fm_git_init_commit "$dir" || return 1
+  head=$(git -C "$dir" rev-parse HEAD) || return 1
+  printf 'run:\n  branch: main\n  head: %s\n  status: %s\n  outcome: %s\n' \
+    "$head" "$2" "${3:-}" > "$dir/.git/fm-fixture-run"
 }
 
 # fm_git_add_origin <repo> <bare>: clone <repo> bare into <bare> and register it

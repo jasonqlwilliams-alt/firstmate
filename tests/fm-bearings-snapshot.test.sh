@@ -33,6 +33,14 @@ make_fakebin() {  # <dir>
   cat > "$fb/no-mistakes" <<'SH'
 #!/usr/bin/env bash
 [ "${FAKE_NM_SLEEP:-0}" = 1 ] && sleep 30
+case "$*" in
+  'axi status') [ ! -f .git/fm-fixture-run ] || cat .git/fm-fixture-run ;;
+  'daemon status')
+    if [ "${FM_FIXTURE_DAEMON_DOWN:-0}" = 1 ]; then
+      printf 'connection refused\n' >&2
+      exit 1
+    fi ;;
+esac
 exit 0
 SH
   cat > "$fb/tmux" <<'SH'
@@ -91,16 +99,11 @@ make_home() {  # <name>
   printf '%s\n' "$home"
 }
 
-record_claude_state() {  # <state-dir> <id> <busy|idle>
-  local state=$1 id=$2 semantic_state=$3 gen event
-  case "$semantic_state" in
-    busy) event=user-prompt-submit ;;
-    idle) event=stop ;;
-    *) fail "unsupported semantic fixture state: $semantic_state" ;;
-  esac
+record_claude_idle() {  # <state-dir> <id>
+  local state=$1 id=$2 gen
   gen=$("$ROOT/bin/fm-busy-event.sh" arm "$state" "$id")
-  "$ROOT/bin/fm-busy-event.sh" apply "$state" "$id" "$semantic_state" --gen "$gen" \
-    --source claude-hook --event "$event"
+  "$ROOT/bin/fm-busy-event.sh" apply "$state" "$id" idle --gen "$gen" \
+    --source claude-hook --event stop
 }
 
 fixture_mate_home() {  # <parent-home>
@@ -140,7 +143,7 @@ EOF
     "kind=ship" \
     "mode=no-mistakes" \
     "pr=https://github.com/kunchenguid/firstmate/pull/9"
-  record_claude_state "$home/state" ship-task busy
+  fm_fixture_run_status "$home/projects/ship-wt" running
   printf 'working: building the thing\n' > "$home/state/ship-task.status"
   fm_write_meta "$home/state/scout-x.meta" \
     "window=firstmate:fm-scout-x" \
@@ -149,19 +152,8 @@ EOF
     "harness=claude" \
     "kind=scout" \
     "mode=scout"
-  record_claude_state "$home/state" scout-x idle
+  record_claude_idle "$home/state" scout-x
   printf 'done: report ready\n' > "$home/state/scout-x.status"
-  fm_write_meta "$home/state/mate.meta" \
-    "window=firstmate:fm-mate" \
-    "worktree=$mate" \
-    "project=$mate" \
-    "harness=codex" \
-    "kind=secondmate" \
-    "mode=secondmate" \
-    "home=$mate" \
-    "projects=firstmate"
-  printf 'needs-decision [key=race]: pick subscribe order\n' > "$home/state/mate.status"
-  printf 'done: an unrelated subtask finished\n' >> "$home/state/mate.status"
   fm_write_meta "$home/state/external-wait.meta" \
     "window=firstmate:fm-external-wait" \
     "worktree=$home/projects/ship-wt" \
@@ -169,7 +161,7 @@ EOF
     "harness=claude" \
     "kind=ship" \
     "mode=no-mistakes"
-  record_claude_state "$home/state" external-wait idle
+  record_claude_idle "$home/state" external-wait
   printf 'paused: declared external-wait for upstream release\n' > "$home/state/external-wait.status"
   # The secondmate's OWN home backlog records a merge it managed. This lands in the
   # secondmate home, never the main backlog, so landed-work views only see it via the
@@ -188,7 +180,7 @@ EOF
   fm_write_meta "$mate/state/mate.meta" \
     "window=firstmate:fm-mate" "worktree=$mate/projects/mate" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" mate idle
+  record_claude_idle "$mate/state" mate
   printf 'needs-decision [key=race]: pick subscribe order\n' > "$mate/state/mate.status"
 }
 
@@ -373,32 +365,31 @@ test_domain_alpha_stale_parent_event_does_not_become_current_work() {
     (.in_flight | any(.[]; .id == "domain-alpha") | not)
       and (.secondmates | any(.[];
         .id == "domain-alpha"
-          and .state == "externally_held"
+          and .state == "unknown"
           and .provenance == "structured-home"
-          and .freshness == "fresh"
-          and .contradiction == true))
+          and .freshness == "stale"
+          and .contradiction == false))
       and (.gates | any(.[]; .id == "legal-release" and .owner == "domain-alpha"))
       and (.landed | any(.[]; .id == "phase7" and .owner == "domain-alpha"))
   ' >/dev/null || fail "stale parent Phase 7 event overrode authoritative Domain Alpha state: $json"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
-    FM_SNAPSHOT_NOW_EPOCH=1783792800 FM_SNAPSHOT_TERMINAL_LINES=2 FM_SNAPSHOT_TERMINAL_BYTES=64 \
+    FM_SNAPSHOT_NOW_EPOCH=1783792800 \
     NET_LOG="$home/net.log" FAKE_GH_FAIL=1 "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
     .secondmate_current.records[] | select(.id == "domain-alpha")
     | .provenance.selected == "structured-home"
-      and .freshness.status == "fresh"
+      and .freshness.status == "stale"
       and .terminal_evidence.provenance == "parent-direct-report-terminal"
       and .terminal_evidence.trust == "untrusted-supplement"
-      and .terminal_evidence.captured == true
-      and .terminal_evidence.lines == 2
-      and .terminal_evidence.bytes <= 64
+      and .terminal_evidence.captured == false
       and (.terminal_evidence | has("content") | not)
-      and .terminal_evidence.event_note_seen == true
-      and .terminal_evidence.contradiction == true
-      and .contradiction == true
-  ' >/dev/null || fail "bounded terminal contradiction evidence was not labeled and subordinate: $canonical"
+      and .terminal_evidence.event_note_seen == false
+      and .reconcile_inventory == null
+      and .terminal_evidence.contradiction == false
+      and .contradiction == false
+  ' >/dev/null || fail "the launch-unbound read retained terminal or reconciliation evidence: $canonical"
   [ ! -s "$home/net.log" ] || fail "Domain Alpha structured-home read made a network call: $(cat "$home/net.log")"
-  pass "Domain Alpha structured state overrides a stale parent Phase 7 event"
+  pass "Domain Alpha preserves its gate and landed history with current state unknown"
 }
 
 test_gnu_stat_uses_file_formats_without_bsd_fallback_pollution() {
@@ -482,6 +473,7 @@ test_active_child_overrides_old_parent_event() {
   home=$(make_home active-child-parent)
   mate="$TMP_ROOT/active-child-home"
   write_domain_alpha_fixture "$home" "$mate"
+  rm "$home/state/domain-alpha.meta"
   mkdir -p "$mate/projects/phase8"
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight
@@ -517,17 +509,20 @@ EOF
 }
 
 test_structured_child_decision_reaches_captains_call() {
-  local home mate fakebin json
+  local home mate fakebin json canonical shared_id
   home=$(make_home child-decision-parent)
   mate="$TMP_ROOT/child-decision-home"
   write_domain_alpha_fixture "$home" "$mate"
   mkdir -p "$mate/projects/phase8"
   cat > "$mate/data/backlog.md" <<'EOF'
 ## In flight
-- [ ] phase8 - Sample rollout Phase 8 (repo: sample) (kind: ship) (since 2026-07-13)
+- [ ] phase8 - Sample rollout Phase 8 (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
 
 ## Queued
 - [ ] phase8-decision-release - Choose sample release (repo: sample) (kind: captain) (hold: captain release choice pending) (hold-kind: captain)
+- [ ] phase8-decision-region - Choose release region (repo: sample) (kind: captain) (hold: captain region choice pending) (hold-kind: captain)
+- [ ] phase9 - Prepare deployment (repo: sample) (kind: ship)
+- [ ] queued-vendor-hold - Wait for vendor release (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
 
 ## Done
 - [x] phase7 - Sample rollout Phase 7 (repo: sample) (kind: ship) (done 2026-07-12)
@@ -535,16 +530,94 @@ EOF
   fm_write_meta "$mate/state/phase8.meta" \
     "window=firstmate:fm-phase8" "worktree=$mate/projects/phase8" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" phase8 idle
+  record_claude_idle "$mate/state" phase8
   printf 'needs-decision [key=release]: choose release A or B\n' > "$mate/state/phase8.status"
   fakebin=$(make_fakebin "$home")
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
-    (.secondmates | any(.[]; .id == "domain-alpha" and .state == "captain_decision"))
+    (.secondmates | any(.[]; .id == "domain-alpha" and .state == "unknown"))
       and (.decisions_open | any(.[]; .id == "domain-alpha/phase8-decision-release"
         and .key == "phase8-decision-release" and .verb == "captain-hold"))
+      and (.gates | any(.id == "phase9" and .owner == "domain-alpha"))
+      and (.gates | all(.id != "phase8" and .id != "queued-vendor-hold"))
+      and any(.omitted[]; .surface == "secondmate domain-alpha queued inventory incomplete")
+      and any(.omitted[]; .surface == "secondmate domain-alpha holds inventory incomplete")
       and (.in_flight | any(.[]; .id == "domain-alpha") | not)
   ' >/dev/null || fail "structured child captain hold did not reach Captain Call: $json"
+  jq -e '
+    any(.queued[]; .id == "phase8") and any(.holds[]; .id == "phase8")
+    and any(.queued[]; .id == "queued-vendor-hold") and any(.holds[]; .id == "queued-vendor-hold")
+  ' "$mate/state/home-summary.json" >/dev/null || fail "the child ledger did not include both ambiguous holds"
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "domain-alpha"
+      and [.decisions_open[].id] == ["phase8-decision-release", "phase8-decision-region"]
+      and all(.decisions_open[]; .source == "backlog")
+      and all(.queued[]; .id != "phase8" and .id != "queued-vendor-hold")
+      and all(.holds[]; .id != "phase8" and .id != "queued-vendor-hold")
+      and .counts.queued == null and .counts.holds == null
+      and any(.omitted[]; .surface == "queued" and .count == 2)
+      and any(.omitted[]; .surface == "holds" and .count == 2)
+      and .endpoints == [] and .reconcile_inventory == null)
+  ' >/dev/null || fail "fleet inventory did not distinguish the durable hold from endpoint-dependent claims"
+  json=$(FM_SNAPSHOT_SECONDMATE_DECISIONS=1 FM_SNAPSHOT_SECONDMATE_QUEUED=1 run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    any(.decisions_open[]; .id == "domain-alpha/phase8-decision-release")
+    and any(.omitted[]; .surface == "secondmate domain-alpha decisions_open inventory incomplete")
+    and any(.omitted[]; .surface == "secondmate domain-alpha holds inventory incomplete")
+  ' >/dev/null || fail "Captain Call hid a bounded decision or hold inventory"
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "domain-alpha"
+      and .counts.decisions_open == null and .counts.holds == null and .counts.queued == null
+      and any(.omitted[]; .surface == "decisions_open" and .count >= 1)
+      and any(.omitted[]; .surface == "holds" and .count == 4))
+  ' >/dev/null || fail "fleet inventory reported clipped slices as complete totals"
+
+  cat > "$mate/data/backlog.md" <<'EOF'
+## In flight
+
+## Queued
+- [ ] phase9 - Prepare deployment (repo: sample) (kind: ship)
+- [ ] phase10 - Deploy blocked-by: vendor - Wait for vendor release (repo: sample) (kind: ship)
+EOF
+  json=$(FM_SNAPSHOT_SECONDMATE_QUEUED=1 run "$home" "$fakebin" --json)
+  jq -e '.counts.holds == 1 and any(.holds[]; .id == "phase10") and all(.queued[]; .id != "phase10")' \
+    "$mate/state/home-summary.json" >/dev/null || fail "the capped queue did not hide the hold's supporting entry"
+  printf '%s' "$json" | jq -e '
+    any(.gates[]; .id == "phase9" and .owner == "domain-alpha")
+    and any(.omitted[]; .surface == "secondmate domain-alpha holds inventory incomplete")
+  ' >/dev/null || fail "the fleet hid an unverified hold after its supporting queue entry was capped"
+
+  shared_id=$(printf '%120s' '' | tr ' ' 'x')
+  cat > "$mate/data/backlog.md" <<EOF
+## In flight
+- [ ] phase8 - Existing Phase 8 hold (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
+- [ ] ${shared_id}-held - In-flight external hold (repo: sample) (kind: ship) (hold: vendor release pending) (hold-kind: external)
+- **release  review** - In-flight review hold (repo: sample) (kind: ship) (hold: vendor review pending) (hold-kind: external)
+
+## Queued
+- [ ] ${shared_id}-queued - Unrelated queued work (repo: sample) (kind: ship)
+- **release review** - Unrelated queued review (repo: sample) (kind: ship)
+- [ ] short-hold - Confirm the release blocked-by: vendor - Wait for the vendor (repo: sample) (kind: ship)
+
+## Done
+EOF
+  refresh_local_secondmate_ledgers "$home"
+  jq -e '. as $ledger
+    | any(.holds[]; .title == "In-flight external hold"
+      and (.id as $id | any($ledger.queued[]; .id == $id and .title == "Unrelated queued work")))
+    and any(.holds[]; .title == "In-flight review hold" and .id == "release review"
+      and any($ledger.queued[]; .id == "release review" and .title == "Unrelated queued review"))' \
+    "$mate/state/home-summary.json" >/dev/null || fail "the writer did not produce the display ID collision"
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "domain-alpha"
+      and [.holds[].id] == ["short-hold"] and .counts.holds == null
+      and any(.queued[]; .title == "Unrelated queued work")
+      and any(.queued[]; .title == "Unrelated queued review")
+      and any(.omitted[]; .surface == "holds" and .count == 3))
+  ' >/dev/null || fail "an ambiguous queue ID vouched for an unrelated hold or hid incomplete inventory"
   pass "a structured child captain hold reaches Captain's Call"
 }
 
@@ -586,7 +659,7 @@ write_parent_secondmate_event() {  # <parent> <id> <home> <note>
 }
 
 test_bad_secondmate_homes_never_revive_parent_work() {
-  local home fakebin missing invalid unreadable malformed unknown_child wt json
+  local home fakebin missing invalid unreadable malformed unknown_child wt json canonical
   home=$(make_home bad-homes)
   : > "$home/data/secondmates.md"
   missing="$TMP_ROOT/missing-home"
@@ -608,7 +681,8 @@ test_bad_secondmate_homes_never_revive_parent_work() {
   write_parent_secondmate_event "$home" unreadable "$unreadable" "old unreadable work"
 
   make_valid_secondmate_home malformed "$malformed"
-  printf '## In flight\nthis current row is not structured\n' > "$malformed/data/backlog.md"
+  printf '## In flight\nthis current row is not structured\n\n## Queued\n- [ ] invalid-queued - Queued work (repo: sample) (kind: ship)\n' \
+    > "$malformed/data/backlog.md"
   append_secondmate_registry "$home" malformed "$malformed"
   write_parent_secondmate_event "$home" malformed "$malformed" "old malformed work"
 
@@ -625,6 +699,13 @@ test_bad_secondmate_homes_never_revive_parent_work() {
 
   fakebin=$(make_fakebin "$home")
   json=$(run "$home" "$fakebin" --json)
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "malformed"
+      and .invalidity.kind == "unstructured_current" and .reconcile_inventory == null
+      and .queued == [] and .counts.queued == null
+      and any(.omitted[]; .surface == "queued" and .count == null))
+  ' >/dev/null || fail "the backlog diagnostic was lost or turned into a reconciliation request"
   chmod 700 "$unreadable/data"
   printf '%s' "$json" | jq -e '
     (.secondmates | length) == 5
@@ -632,18 +713,25 @@ test_bad_secondmate_homes_never_revive_parent_work() {
       and (.in_flight | map(.id) | all(. != "invalid" and . != "unreadable" and . != "malformed" and . != "unknown-child"))
       and (.secondmates | any(.[]; .id == "missing" and .provenance == "unknown"
         and .freshness == "unknown" and (.reason | contains("invalid home"))))
-      and ([.secondmates[] | select(.id == "invalid" or .id == "unreadable" or .id == "malformed")]
+      and ([.secondmates[] | select(.id == "invalid" or .id == "unreadable")]
         | all(.provenance == "parent-event-fallback" and .freshness == "historical-event"))
       and (.secondmates | any(.[]; .id == "unknown-child" and .provenance == "structured-home"
-        and .freshness == "fresh"))
+        and .freshness == "stale"))
       and (.secondmates | any(.[]; .id == "invalid" and (.reason | contains("marked for"))))
       and (.secondmates | any(.[]; .id == "unreadable" and (.reason | test("invalid home|unreadable"))))
       and (.secondmates | any(.[]; .id == "malformed" and (.reason | contains("unstructured current backlog row"))))
-      and (.secondmates | any(.[]; .id == "unknown-child" and (.reason | contains("child current state unavailable"))))
-      and ([.secondmate_reconcile[].id] == ["malformed", "unknown-child"])
-      and (.secondmate_reconcile[0].kind == "unstructured_current")
-      and (.secondmate_reconcile[1].kind == "child_current_unavailable")
+      and (.secondmates | any(.[]; .id == "unknown-child" and (.reason | contains("no receipt bound"))))
+      and all(.gates[]; .id != "invalid-queued")
+      and .secondmate_reconcile == []
   ' >/dev/null || fail "bad home outcomes revived stale work or lacked provenance: $json"
+  unlink "$home/state/malformed.meta"
+  json=$(run "$home" "$fakebin" --json)
+  printf '%s' "$json" | jq -e '
+    any(.secondmates[]; .id == "malformed" and .state == "unknown"
+      and (.reason | contains("unstructured current backlog row")))
+    and any(.secondmate_reconcile[]; .id == "malformed" and .kind == "unstructured_current")
+    and all(.gates[]; .id != "invalid-queued")
+  ' >/dev/null || fail "an untracked invalid ledger bypassed its existing fallback"
   pass "missing, invalid, unreadable, malformed, and unavailable-child homes stay explicit unknowns"
 }
 
@@ -701,7 +789,7 @@ test_secondmate_and_child_bounds_are_disclosed() {
     fm_write_meta "$mate/state/$child.meta" \
       "window=firstmate:fm-$child" "worktree=$mate/projects/$child" "project=sample" \
       "harness=claude" "kind=ship" "mode=no-mistakes"
-    record_claude_state "$mate/state" "$child" busy
+    fm_fixture_run_status "$mate/projects/$child" running
     printf 'working [key=%s]: active child %s\n' "$child" "$i" > "$mate/state/$child.status"
     i=$((i + 1))
   done
@@ -751,21 +839,21 @@ test_parent_decision_is_untrusted_contradiction_only() {
     "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
     .secondmate_current.records[] | select(.id == "authority")
-    | .current.state == "no_active_work"
+    | .current.state == "unknown"
       and .decisions_open == []
-      and .contradiction == true
+      and .contradiction == false
       and (.parent_event.open_decisions | any(.key == "stale" and .verb == "needs-decision"))
   ' >/dev/null || fail "parent decision crossed structured-home authority boundary: $canonical"
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
-    (.secondmates | any(.[]; .id == "authority" and .state == "no_active_work" and .contradiction == true))
+    (.secondmates | any(.[]; .id == "authority" and .state == "unknown" and .contradiction == false))
       and (.decisions_open | any(.[]; .id == "authority") | not)
   ' >/dev/null || fail "bearings promoted a stale parent decision: $json"
-  pass "parent decisions remain untrusted contradiction evidence"
+  pass "parent decisions remain historical without launch proof"
 }
 
-test_parent_evidence_reconciles_by_verb_and_key() {
-  local home hold blocked decision fakebin canonical mate child
+test_launch_unbound_parent_evidence_remains_historical() {
+  local home hold blocked decision fakebin canonical child ssh_bin id mate
   home=$(make_home keyed-parent-evidence)
   hold="$TMP_ROOT/keyed-parent-hold-home"
   blocked="$TMP_ROOT/keyed-parent-blocked-home"
@@ -813,42 +901,65 @@ EOF
 ## Done
 EOF
   fm_write_meta "$decision/state/$child.meta" \
-    "window=firstmate:fm-$child" "worktree=$decision/projects/$child" "project=sample" \
+    "window=firstmate:fm-phase8" "worktree=$decision/projects/$child" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$decision/state" "$child" idle
+  fm_fixture_run_status "$decision/projects/$child" awaiting_approval
   printf 'needs-decision [key=live-route]: choose the current route\n' > "$decision/state/$child.status"
   fakebin=$(make_fakebin "$home")
   refresh_local_secondmate_ledgers "$home"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
     "$ROOT/bin/fm-fleet-snapshot.sh" --json)
   printf '%s' "$canonical" | jq -e '
-    (.secondmate_current.records[] | select(.id == "hold")
-      | .current.state == "externally_held"
-        and .contradiction == true
-        and .terminal_evidence.captured == false
-        and (.parent_event.reconciliation.activities
-          | any(.verb == "paused" and .key == "legal-release" and .verdict == "corroborates"))
-        and (.parent_event.reconciliation.activities
-          | any(.verb == "paused" and .key == "default" and .verdict == "inconclusive" and .matched == null))
-        and (.parent_event.reconciliation.activities
-          | any(.verb == "working" and .key == "stale-work" and .verdict == "contradicts")))
-      and (.secondmate_current.records[] | select(.id == "blocked")
-        | .current.state == "externally_held"
-          and .contradiction == false
-          and (.parent_event.reconciliation.decisions
-            | any(.verb == "blocked" and .key == "vendor-release" and .verdict == "corroborates"))
-          and (.parent_event.reconciliation.decisions
-            | any(.verb == "blocked" and .key == "default" and .verdict == "inconclusive" and .matched == null)))
-      and (.secondmate_current.records[] | select(.id == "decision")
-        | .current.state == "captain_decision"
-          and .contradiction == true
-          and .terminal_evidence.captured == false
-          and (.parent_event.reconciliation.activities
-            | any(.verb == "working" and .key == "default" and .verdict == "inconclusive" and .matched == null))
-          and (.parent_event.reconciliation.decisions
-            | any(.verb == "needs-decision" and .key == "stale-route" and .verdict == "contradicts")))
-  ' >/dev/null || fail "parent evidence was not reconciled by verb and key: $canonical"
-  pass "parent evidence reconciliation distinguishes matching holds, blocks, and decisions"
+    [.secondmate_current.records[] | select(.id == "hold" or .id == "blocked" or .id == "decision")]
+    | length == 3
+      and all(.[]; .current.state == "unknown" and .contradiction == false
+        and .reconcile_inventory == null and .parent_event.reconciliation == null)
+      and any(.[]; .id == "hold" and any(.parent_event.open_activities[]; .key == "stale-work"))
+      and any(.[]; .id == "blocked" and any(.parent_event.open_decisions[]; .key == "vendor-release"))
+      and any(.[]; .id == "decision" and any(.parent_event.open_decisions[]; .key == "stale-route"))
+  ' >/dev/null || fail "launch-unbound observations lost historical evidence or supplied reconciliation: $canonical"
+  pass "keyed parent evidence remains historical without launch proof"
+
+  : > "$home/data/secondmates.md"
+  for id in hold blocked decision; do
+    mate=$(cd "${!id}" && pwd -P)
+    printf -- '- %s - Remote fixture (host: host-keyed; root: /remote/root; home: %s; scope: fixture; projects: sample; added 2026-07-11)\n' \
+      "$id" "$mate" >> "$home/data/secondmates.md"
+    fm_write_meta "$home/state/$id.meta" "kind=secondmate" "mode=secondmate" "harness=pi" \
+      "remote_host=host-keyed" "remote_root=/remote/root" "home=$mate"
+  done
+  ssh_bin=$(make_remote_ledger_ssh "$home/remote-ssh")
+  canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" FM_SSH_BIN="$ssh_bin/fake-ssh" \
+    FM_TEST_LEDGER_CALL_LOG="$home/ledger-calls.log" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
+    "$ROOT/bin/fm-fleet-snapshot.sh" --json)
+  printf '%s' "$canonical" | jq -e '
+    any(.secondmate_current.records[]; .id == "hold" and .remote
+      and .provenance.summary_source == "remote-ledger" and .current.state == "externally_held"
+      and .contradiction == true
+      and (.parent_event.reconciliation.activities
+        | any(.key == "legal-release" and .verb == "paused" and .verdict == "corroborates"
+          and .matched.id == "legal-release"))
+      and (.parent_event.reconciliation.activities
+        | any(.key == "default" and .verb == "paused" and .verdict == "inconclusive" and .matched == null))
+      and (.parent_event.reconciliation.activities
+        | any(.key == "stale-work" and .verb == "working" and .verdict == "contradicts" and .matched == null)))
+    and any(.secondmate_current.records[]; .id == "blocked" and .remote
+      and .provenance.summary_source == "remote-ledger"
+      and (.parent_event.reconciliation.decisions
+        | any(.key == "vendor-release" and .verb == "blocked" and .verdict == "corroborates"
+          and .matched.surface == "holds" and .matched.id == "vendor-release"))
+      and (.parent_event.reconciliation.decisions
+        | any(.key == "default" and .verb == "blocked" and .verdict == "inconclusive" and .matched == null)))
+    and any(.secondmate_current.records[]; .id == "decision" and .remote
+      and .provenance.summary_source == "remote-ledger" and .provenance.summary_valid
+      and .counts.decisions_open == 1
+      and any(.decisions_open[]; .id == "decision-child" and .key == "live-route" and .verb == "needs-decision")
+      and (.parent_event.reconciliation.activities
+        | any(.key == "default" and .verb == "working" and .verdict == "inconclusive" and .matched == null))
+      and (.parent_event.reconciliation.decisions
+        | any(.key == "stale-route" and .verb == "needs-decision" and .verdict == "contradicts" and .matched == null)))
+  ' >/dev/null || fail "the validated remote ledger did not reconcile keyed parent evidence"
+  pass "a validated remote ledger reconciles keyed parent evidence"
 }
 
 test_nonprogressing_child_states_are_explicit() {
@@ -869,7 +980,7 @@ EOF
   fm_write_meta "$mate/state/parked.meta" \
     "window=firstmate:fm-parked" "worktree=$mate/projects/parked" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" parked idle
+  fm_fixture_run_status "$mate/projects/parked" awaiting_approval
   printf 'needs-decision [key=parked]: choose a route\n' > "$mate/state/parked.status"
   fakebin=$(make_fakebin "$home")
   refresh_local_secondmate_ledgers "$home"
@@ -916,8 +1027,8 @@ EOF
   fm_write_meta "$mate/state/failed.meta" \
     "window=firstmate:fm-failed" "worktree=$mate/projects/failed" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" "done" idle
-  record_claude_state "$mate/state" failed idle
+  fm_fixture_run_status "$mate/projects/done" completed passed
+  fm_fixture_run_status "$mate/projects/failed" failed
   printf 'done: complete\n' > "$mate/state/done.status"
   printf 'failed: stopped\n' > "$mate/state/failed.status"
   rm "$mate/state/parked.meta" "$mate/state/parked.status"
@@ -1584,10 +1695,6 @@ test_projection_and_toon_fail_closed() {
   pass "projection and TOON rendering failures exit nonzero with diagnostics"
 }
 
-# The Lavish-103 defect, end to end: a COMPLETED scout that raised a decision and
-# then finished (done), whose report body reads like that decision, must surface as
-# a report POINTER only - never in decisions_open. Report prose must never open or
-# reopen a pending decision; only the keyed durable state does.
 test_completed_scout_report_not_pending() {
   local home fakebin json
   home=$(make_home completed-scout); write_fixture "$home"
@@ -1600,7 +1707,8 @@ test_completed_scout_report_not_pending() {
     "harness=codex" \
     "kind=scout" \
     "mode=scout"
-  printf 'needs-decision: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'needs-decision [key=approach]: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'resolved [key=approach]: selected approach A\n' >> "$home/state/lavish-103.status"
   printf 'done: report ready at data/lavish-103/report.md\n' >> "$home/state/lavish-103.status"
   printf '# Lavish 103\nThe open question is whether to adopt approach A or B; this needs a captain decision.\n' > "$home/data/lavish-103/report.md"
   json=$(run "$home" "$fakebin" --json)
@@ -2074,10 +2182,9 @@ $(printf 'mate-landed-%02d' "$i")"
 test_live_blocker_is_not_charted_queue_work() {
   local home fakebin json
   home=$(make_home live-blocker); write_fixture "$home"
-  printf 'blocked [key=synthetic-dependency]: firstmate can refresh the synthetic token\n' > "$home/state/ship-task.status"
-  record_claude_state "$home/state" ship-task idle
+  printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' > "$home/state/ship-task.status"
   fakebin=$(make_fakebin "$home")
-  json=$(run "$home" "$fakebin" --json)
+  json=$(FM_FIXTURE_DAEMON_DOWN=1 run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
     (.in_flight | any(.[]; .id == "ship-task" and .state == "blocked"))
       and (.decisions_open | any(.[]; .id == "ship-task") | not)
@@ -2254,7 +2361,7 @@ seed_working_child() {  # <mate-home> <id> <doing> [repo]
   fm_write_meta "$mate/state/$id.meta" \
     "window=firstmate:fm-$id" "worktree=$mate/projects/$id" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" "$id" busy
+  fm_fixture_run_status "$mate/projects/$id" running
   printf 'working: %s\n' "$doing" > "$mate/state/$id.status"
 }
 
@@ -2289,7 +2396,7 @@ EOF
       fm_write_meta "$home/state/$id.meta" \
         "window=firstmate:fm-$id" "worktree=$home/projects/$id" "project=sample" \
         "harness=claude" "kind=ship" "mode=no-mistakes"
-      record_claude_state "$home/state" "$id" busy
+      fm_fixture_run_status "$home/projects/$id" running
       printf 'working: active held work\n' > "$home/state/$id.status"
     done
   done
@@ -2520,7 +2627,7 @@ EOF
   fm_write_meta "$home/state/main-ship.meta" \
     "window=firstmate:fm-main-ship" "worktree=$home/projects/main-wt" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$home/state" main-ship busy
+  fm_fixture_run_status "$home/projects/main-wt" running
   printf 'working: no-mistakes review round 2\n' > "$home/state/main-ship.status"
 
   printf '## In flight\n' > "$mate/data/backlog.md"
@@ -2531,7 +2638,7 @@ EOF
   fm_write_meta "$mate/state/mate-child.meta" \
     "window=firstmate:fm-mate-child" "worktree=$mate/projects/mate-child" "project=sample" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$mate/state" mate-child busy
+  fm_fixture_run_status "$mate/projects/mate-child" running
   printf 'working: waiting on the pipeline\n' > "$mate/state/mate-child.status"
 
   fakebin=$(make_fakebin "$home")
@@ -2703,7 +2810,7 @@ EOF
   fm_write_meta "$hibit/state/hibit-worker.meta" \
     "window=firstmate:fm-hibit-worker" "worktree=$hibit/projects/worker" "project=hibit" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$hibit/state" hibit-worker busy
+  fm_fixture_run_status "$hibit/projects/worker" running
   printf 'working: finalizing progress\n' > "$hibit/state/hibit-worker.status"
 
   cat > "$wheel/data/backlog.md" <<'EOF'
@@ -2718,7 +2825,7 @@ EOF
   fm_write_meta "$wheel/state/wheel-worker.meta" \
     "window=firstmate:fm-wheel-worker" "worktree=$wheel/projects/worker" "project=wheelhouse" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$wheel/state" wheel-worker busy
+  fm_fixture_run_status "$wheel/projects/worker" running
   printf 'working: active validation\n' > "$wheel/state/wheel-worker.status"
 
   cat > "$sshhip/data/backlog.md" <<'EOF'
@@ -2748,7 +2855,7 @@ EOF
   fm_write_meta "$ha/state/prep.meta" \
     "window=firstmate:fm-prep" "worktree=$ha/projects/prep" "project=home-assistant" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$ha/state" prep busy
+  fm_fixture_run_status "$ha/projects/prep" running
   printf 'working: preparing canary\n' > "$ha/state/prep.status"
 
   fakebin=$(make_fakebin "$home")
@@ -2855,7 +2962,7 @@ EOF
   fm_write_meta "$wheel/state/production-observation.meta" \
     "window=firstmate:fm-production-observation" "worktree=$wheel/projects/worker" "project=wheelhouse" \
     "harness=claude" "kind=scout" "mode=scout"
-  record_claude_state "$wheel/state" production-observation idle
+  record_claude_idle "$wheel/state" production-observation
   printf 'paused: observation is deliberately held\n' > "$wheel/state/production-observation.status"
   refresh_local_secondmate_ledgers "$home"
   canonical=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
@@ -2870,7 +2977,7 @@ EOF
   fm_write_meta "$sshhip/state/unreadable-child.meta" \
     "window=firstmate:fm-unreadable-child" "worktree=$sshhip/projects/child" "project=sshhip" \
     "harness=claude" "kind=ship" "mode=no-mistakes"
-  record_claude_state "$sshhip/state" unreadable-child busy
+  fm_fixture_run_status "$sshhip/projects/child" running
   printf 'working: app store submission restored\n' > "$sshhip/state/unreadable-child.status"
   json=$(run "$home" "$fakebin" --json)
   printf '%s' "$json" | jq -e '
@@ -3065,12 +3172,12 @@ SH
 }
 
 test_current_state_uses_captured_status_observation() {
-  local home fakebin real_cp worktree json
+  local home fakebin real_node worktree json
   home=$(make_home captured-status-race)
   fakebin=$(make_fakebin "$home")
-  real_cp=$(command -v cp)
+  real_node=$(command -v node)
   worktree="$home/projects/captured-status"
-  mkdir -p "$worktree"
+  fm_fixture_run_status "$worktree" running
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
 - [ ] captured-status - Captured status fixture (repo: firstmate) (kind: ship)
@@ -3081,36 +3188,36 @@ test_current_state_uses_captured_status_observation() {
 EOF
   fm_write_meta "$home/state/captured-status.meta" \
     "window=fixture:captured-status" "worktree=$worktree" "project=firstmate" \
-    "harness=claude" "kind=ship" "mode=no-mistakes" "spawn_gen=stable-generation"
+    "harness=claude" "kind=ship" "mode=no-mistakes"
   printf 'working: captured state\n' > "$home/state/captured-status.status"
-  record_claude_state "$home/state" captured-status idle
-  cat > "$fakebin/cp" <<'SH'
+  cat > "$fakebin/node" <<'SH'
 #!/usr/bin/env bash
-"$REAL_CP" "$@" || exit
-for arg in "$@"; do
-  if [ "$arg" = "$RACE_STATUS" ] && mkdir "$RACE_ONCE" 2>/dev/null; then
-    printf 'needs-decision[new]: appended after capture\n' >> "$RACE_STATUS"
-    break
+if [ "${1:-}" = - ] && [ "${2:-}" = "$RACE_STATUS" ]; then
+  "$REAL_NODE" "$@" || exit
+  if mkdir "$RACE_ONCE" 2>/dev/null; then
+    printf 'blocked [key=pipeline]: no-mistakes daemon: connection refused\n' >> "$RACE_STATUS"
   fi
-done
+else
+  exec "$REAL_NODE" "$@"
+fi
 SH
-  chmod +x "$fakebin/cp"
+  chmod +x "$fakebin/node"
 
   json=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
-    FM_SNAPSHOT_NOW_EPOCH=1783792800 NET_LOG="$home/net.log" REAL_CP="$real_cp" \
-    RACE_ONCE="$home/status-race-once" RACE_STATUS="$home/state/captured-status.status" \
+    FM_SNAPSHOT_NOW_EPOCH=1783792800 NET_LOG="$home/net.log" REAL_NODE="$real_node" \
+    FM_FIXTURE_DAEMON_DOWN=1 RACE_ONCE="$home/status-race-once" RACE_STATUS="$home/state/captured-status.status" \
     "$ROOT/bin/fm-fleet-snapshot.sh" --json) \
     || fail "fleet snapshot failed during captured status race"
   printf '%s' "$json" | jq -e '
     .tasks[] | select(.id == "captured-status")
     | .current_state.state == "working"
-      and .current_state.source == "status-log"
+      and .current_state.source == "run-step"
       and .paths.status_log.last_event.raw == "working: captured state"
       and .hints.pending_decision == false
       and .hints.open_decisions == []
   ' >/dev/null || fail "current state escaped the captured status observation: $json"
   [ "$(tail -n 1 "$home/state/captured-status.status")" = \
-      "needs-decision[new]: appended after capture" ] \
+      "blocked [key=pipeline]: no-mistakes daemon: connection refused" ] \
     || fail "captured status race fixture did not append the live decision"
   pass "current state and decision hints share one captured status observation"
 }
@@ -3147,6 +3254,8 @@ EOF
     "window=fixture:fm-generation-race" "worktree=$worktree" "project=firstmate" \
     "harness=claude" "kind=ship" "mode=no-mistakes" "spawn_gen=old-generation"
   printf 'working: old generation\n' > "$home/state/generation-race.status"
+  mkdir -p "$home/data/generation-race"
+  printf 'Durable scout report\n' > "$home/data/generation-race/report.md"
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 set -e
@@ -3169,8 +3278,6 @@ spawn_gen=new-generation
 EOF
       mv "$tmp" "$RACE_META"
       printf 'needs-decision[replacement]: replacement-only decision https://github.com/acme/firstmate/pull/999\n' > "$RACE_STATUS"
-      mkdir -p "$(dirname "$RACE_REPORT")"
-      printf 'replacement-only report\n' > "$RACE_REPORT"
     fi
     printf '%%1\n'
     ;;
@@ -3181,15 +3288,14 @@ SH
   json=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-07-11T18:00:00Z \
     FM_SNAPSHOT_NOW_EPOCH=1783792800 NET_LOG="$home/net.log" \
     RACE_ONCE="$home/relaunch-once" RACE_META="$home/state/generation-race.meta" \
-    RACE_STATUS="$home/state/generation-race.status" \
-    RACE_REPORT="$home/data/generation-race/report.md" RACE_WORKTREE="$worktree" \
+    RACE_STATUS="$home/state/generation-race.status" RACE_WORKTREE="$worktree" \
     "$ROOT/bin/fm-fleet-snapshot.sh" --json) \
     || fail "fleet snapshot failed during endpoint generation race"
   assert_grep 'spawn_gen=new-generation' "$home/state/generation-race.meta" \
     "the pane lookup did not publish a replacement generation"
-  printf '%s' "$json" | jq -e '
-    .tasks[] | select(.id == "generation-race")
-    | .spawn_gen == "old-generation"
+  printf '%s' "$json" | jq -e --arg report "$home/data/generation-race/report.md" '
+    any(.scout_reports[]; .id == "generation-race" and .path == $report and .kind == "ship")
+    and any(.tasks[]; .id == "generation-race" and .spawn_gen == "old-generation"
       and .current_state.state == "unknown"
       and .endpoint.exists == null
       and .endpoint.agent_alive == "unknown"
@@ -3200,7 +3306,7 @@ SH
       and .hints.pending_decision == false
       and .hints.open_decisions == []
       and .hints.scout_report_present == false
-      and .hints.last_event_text == ""
+      and .hints.last_event_text == "")
   ' >/dev/null || fail "replacement live state crossed task generations: $json"
   pass "reused live state is discarded when task generation changes"
 }
@@ -3312,6 +3418,26 @@ SH
   [ -f "$home/composition-failed" ] || fail "task-row failure injection never ran"
   [ ! -s "$home/failed.json" ] || fail "failed composition published a partial inventory"
   pass "large local snapshot preserves serial parity and refuses a failed parallel row"
+}
+
+test_trusted_ledger_bounds_keep_baseline_notices() {
+  local parent fakebin ledger json
+  parent=$(make_home trusted-ledger-bounds)
+  make_remote_ledger_fleet "$parent" 1
+  fakebin=$(make_remote_ledger_ssh "$parent/remote-ssh")
+  ledger="$TMP_ROOT/remote-ledger-home-1/state/home-summary.json"
+  jq '.counts.queued = 3 | .counts.decisions_open = 3
+    | .omitted = [{surface:"queued",count:1},{surface:"decisions_open",count:1}]' "$ledger" > "$ledger.bounded"
+  mv "$ledger.bounded" "$ledger"
+  json=$(run_remote_ledger_bearings "$parent" "$fakebin" 1100)
+  printf '%s' "$json" | jq -e '
+    any(.secondmates[]; .id == "ledger-1" and .state == "captain_decision" and .freshness == "fresh")
+    and any(.decisions_open[]; .id == "ledger-1/remote-parked")
+    and any(.gates[]; .id == "remote-aged" and .owner == "ledger-1")
+    and all(.omitted[]; .surface != "secondmate ledger-1 queued inventory incomplete"
+      and .surface != "secondmate ledger-1 decisions_open inventory incomplete")
+  ' >/dev/null || fail "ordinary bounds on a trusted remote ledger changed the inventory notices"
+  pass "trusted ledger bounds retain baseline inventory notices"
 }
 
 test_remote_ledgers_share_one_concurrent_budget_and_fall_back_to_cache() {
@@ -3541,6 +3667,7 @@ test_current_state_uses_captured_status_observation
 test_duplicate_tmux_presence_stays_unknown
 test_relaunched_task_does_not_inherit_reused_endpoint_state
 test_large_local_snapshot_overlaps_local_reads_without_projection_drift
+test_trusted_ledger_bounds_keep_baseline_notices
 test_remote_ledgers_share_one_concurrent_budget_and_fall_back_to_cache
 test_a_remote_home_without_any_ledger_is_explicitly_unreadable_without_remote_compute
 test_domain_alpha_stale_parent_event_does_not_become_current_work
@@ -3552,7 +3679,7 @@ test_bad_secondmate_homes_never_revive_parent_work
 test_oversized_secondmate_summary_stays_strict_unknown
 test_secondmate_and_child_bounds_are_disclosed
 test_parent_decision_is_untrusted_contradiction_only
-test_parent_evidence_reconciles_by_verb_and_key
+test_launch_unbound_parent_evidence_remains_historical
 test_nonprogressing_child_states_are_explicit
 test_registry_unavailability_and_bounds_are_explicit
 test_current_landed_baseline_is_repeatable_and_prior_report_independent

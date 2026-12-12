@@ -320,6 +320,16 @@ STATUS_APPEND_BIN=$(shell_quote "$SCRIPT_DIR/fm-status-append.sh")
 STATUS_PROTOCOL="   \`$STATUS_APPEND_BIN $STATUS_FILE \"{state}: {one short line}\"\`
    A \`[key=<slug>]\` on that line must not start with a prefix reserved by \`bin/fm-classify-lib.sh\`. The append command names the prefix, refuses the line, and asks you to pick another key."
 
+IFS= read -r -d '' PIPELINE_DAEMON_RULE <<'EOF' || true
+7. Never stop, restart, or update the shared `no-mistakes` daemon. Only firstmate manages it because restarting it interrupts every lane's in-flight runs.
+   Before you append `blocked:` about the pipeline, run bounded `no-mistakes daemon status` and `no-mistakes axi status` checks.
+   If the daemon status confirms an outage, append `blocked: no-mistakes daemon: {the daemon error}` and stop even if the persisted run record still says running or fixing.
+   A run record failed with a daemon error is also a real block.
+   If the daemon answers and the run is still running or fixing, reattach and keep going.
+   A drive timeout or generic unreachability alone cannot confirm a daemon outage because the fix round can continue after the waiting call ends.
+EOF
+PIPELINE_DAEMON_RULE=${PIPELINE_DAEMON_RULE%$'\n'}
+
 if [ "$HERDR_LAB" -eq 1 ]; then
 HERDR_LAB_HELPER=$(shell_quote "$FM_ROOT/bin/fm-herdr-lab.sh")
 # shellcheck disable=SC2016  # single quotes are deliberate: these lines are literal brief text whose backtick-wrapped $(...) and "$HERDR_LAB_SESSION" snippets must reach the reading agent verbatim, not expand at scaffold time; only the '"$VAR"' break-outs interpolate.
@@ -408,18 +418,7 @@ $STATUS_PROTOCOL
    append \`needs-decision: {summary of options}\` and stop. Firstmate will reply with the decision.
    A decision or blocker you opened stays open until a \`resolved\` line carrying its exact key lands; a later \`done:\` or \`working:\` line never closes it, even when the answer is what started that work.
    Firstmate's reply normally writes that closing line at answer time; when a blocker or wait clears WITHOUT a firstmate reply, append \`resolved: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume.
-7. Never stop, restart, or update the shared \`no-mistakes\` daemon - it is one instance serving
-   every lane/home, so restarting it kills other lanes' in-flight pipeline runs; only firstmate
-   manages the daemon.
-   Before you append \`blocked:\` about the pipeline, run \`no-mistakes daemon status\` and
-   \`no-mistakes axi status\`. If the daemon socket refuses connections or is missing, append
-   \`blocked: {the daemon error}\` and stop even when the local run record still says running or
-   fixing, because that record can be stale after the daemon exits. A run record failed with a
-   daemon error is also a real block.
-   Only after ruling out socket refusal, if the run is still running or fixing, reattach and keep
-   going. A drive-call error, timeout, slow read, or generic unreachability is NOT a daemon error:
-   the daemon accepts \`respond\` immediately and runs the round in the background, so a killed or
-   timed-out call was only waiting for a read while the run kept working.
+$PIPELINE_DAEMON_RULE
 
 $INBOX_SECTION
 
@@ -502,18 +501,7 @@ $STATUS_PROTOCOL
 $ASK_USER_BLOCK
    A decision or blocker you opened stays open until a \`resolved\` line carrying its exact key lands; a later \`done:\` or \`working:\` line never closes it, even when the answer is what started that work.
    Firstmate's reply normally writes that closing line at answer time; when a blocker or wait clears WITHOUT a firstmate reply, append \`resolved: {how it cleared}\` yourself (same \`[key=<slug>]\` if you opened it with one) as you resume.
-7. Never stop, restart, or update the shared \`no-mistakes\` daemon - it is one instance serving
-   every lane/home, so restarting it kills other lanes' in-flight pipeline runs; only firstmate
-   manages the daemon.
-   Before you append \`blocked:\` about the pipeline, run \`no-mistakes daemon status\` and
-   \`no-mistakes axi status\`. If the daemon socket refuses connections or is missing, append
-   \`blocked: {the daemon error}\` and stop even when the local run record still says running or
-   fixing, because that record can be stale after the daemon exits. A run record failed with a
-   daemon error is also a real block.
-   Only after ruling out socket refusal, if the run is still running or fixing, reattach and keep
-   going. A drive-call error, timeout, slow read, or generic unreachability is NOT a daemon error:
-   the daemon accepts \`respond\` immediately and runs the round in the background, so a killed or
-   timed-out call was only waiting for a read while the run kept working.
+$PIPELINE_DAEMON_RULE
 
 $INBOX_SECTION
 

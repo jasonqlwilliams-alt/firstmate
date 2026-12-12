@@ -353,6 +353,16 @@ fm_backend_tmux_foreground_pids() {  # <target>
       done
 }
 
+fm_backend_tmux_processes_on_tty() {
+  local tty=$1
+  [ -n "$tty" ] || return 0
+  LC_ALL=C ps -t "${tty#/dev/}" -o pid=,pgid=,tpgid= 2>/dev/null
+}
+
+fm_backend_tmux_foreground_rows() {  # <tty-process-rows>
+  awk 'NF >= 3 && $2 == $3 { print $1, $2 }' <<< "$1"
+}
+
 # The foreground process-group leader: pid == pgid == tpgid. Children that
 # share the group (npx, uv, MCP servers) have pid != pgid and must not supply
 # the pane PATH used for relaunch executable resolution.
@@ -513,6 +523,79 @@ EOF
     shell) printf 'dead' ;;
     *) printf 'ambiguous' ;;
   esac
+}
+
+fm_backend_tmux_window_panes() {
+  local window panes
+  window=$(fm_tmux_exact_target "$1") || return $?
+  if panes=$(tmux list-panes -t "$window" -F '#{pane_id}' 2>&1); then
+    printf '%s' "$panes"
+  else
+    fm_tmux_read_failure_status "$panes"
+  fi
+}
+
+fm_backend_tmux_classify_observed_processes() {  # <tty-process-rows> <expected-harness> <canonical-home>
+  local processes=$1 harness=$2 home=$3 pid pgid tpgid shell_seen=0
+  local other_seen=0
+  while read -r pid pgid tpgid _; do
+    [ -n "$pid" ] || continue
+    if [ -z "$tpgid" ] || [ "$pgid" != "$tpgid" ]; then
+      other_seen=1
+      continue
+    fi
+    case "$(fm_agent_process_state_at_home "$pid" "$harness" "$home")" in
+      agent) printf 'alive'; return 0 ;;
+      shell) shell_seen=1 ;;
+      *) other_seen=1 ;;
+    esac
+  done <<< "$processes"
+  if [ "$shell_seen" -eq 1 ] && [ "$other_seen" -eq 0 ]; then
+    printf 'dead'
+  else
+    printf 'present'
+  fi
+}
+
+fm_backend_tmux_observed_agent_state() {  # <target> [<expected-harness> <canonical-home>]
+  local target=$1 harness=${2:-} home=${3:-} pane tty lookup_rc=0
+  local verdict=present current_panes processes current_processes
+  [[ "$target" = *:* ]] || { printf 'unverified'; return 0; }
+  pane=$(fm_backend_tmux_window_panes "$target") || lookup_rc=$?
+  case "$lookup_rc" in
+    0) ;;
+    1) printf 'missing'; return 0 ;;
+    *) printf 'unverified'; return 0 ;;
+  esac
+  [ -n "$harness" ] && [[ "$pane" =~ ^%[0-9]+$ ]] || { printf 'present'; return 0; }
+  if ! tty=$(tmux display-message -p -t "$pane" '#{pane_tty}' 2>&1); then
+    case "$tty" in
+      "can't find pane:"*) fm_tmux_exact_target "$target" >/dev/null || lookup_rc=$? ;;
+      *) fm_tmux_read_failure_status "$tty" || lookup_rc=$? ;;
+    esac
+    case "$lookup_rc" in
+      0) printf 'present' ;;
+      1) printf 'missing' ;;
+      *) printf 'unverified' ;;
+    esac
+    return 0
+  fi
+  processes=$(fm_backend_tmux_processes_on_tty "$tty") || processes=
+  verdict=$(fm_backend_tmux_classify_observed_processes "$processes" "$harness" "$home")
+  if [ "$verdict" != present ]; then
+    if ! current_processes=$(fm_backend_tmux_processes_on_tty "$tty") \
+      || [ "$(fm_backend_tmux_foreground_rows "$current_processes")" != "$(fm_backend_tmux_foreground_rows "$processes")" ] \
+      || [ "$(fm_backend_tmux_classify_observed_processes "$current_processes" "$harness" "$home")" != "$verdict" ]; then
+      verdict=present
+    fi
+  fi
+  current_panes=$(fm_backend_tmux_window_panes "$target") || lookup_rc=$?
+  case "$lookup_rc" in
+    0) [ "$current_panes" = "$pane" ] || verdict=present ;;
+    1) verdict=missing ;;
+    *) verdict=unverified ;;
+  esac
+  printf '%s' "$verdict"
 }
 
 # Backward-compatible three-state view for callers that only need a yes/no

@@ -47,30 +47,34 @@
 #     omitted[]; --all-decisions reveals every captain hold available within the
 #     bounded snapshot.
 #   tasks[]: one row per task metadata record captured at snapshot start, sorted
-#     by id. A record removed before capture is omitted. If a captured task's
-#     generation changes while observations run, its selected metadata remains
-#     but mutable current-state, status, report, and endpoint evidence is discarded
-#     rather than attributed to the replacement generation.
+#     by id. A record removed before capture is omitted. Present nonregular
+#     metadata, including symlinks, is refused at capture and acceptance and
+#     represented by an id and diagnostic with no task kind. A replaced
+#     generation loses its sampled current state, status, report, and endpoint
+#     evidence. An inconclusive generation check can retain durable decisions.
 #     Local current_state is parsed from bin/fm-crew-state.sh <id> and preserves
 #     state, source, detail, and raw line separately. Remote secondmate rows use
 #     an explicit unknown value because their endpoint liveness belongs to
 #     supervision rather than this snapshot path.
-#     paths.status_log.last_event is historical wake-event data only, never
-#     current state.
+#     paths.status_log.last_event is historical wake-event data. The available
+#     flag distinguishes an empty history from a failed safe capture.
 #     hints.open_decisions is the keyed open-decision set returned by
 #     fm-classify-lib.sh's authoritative status_open_decisions fold and reconciled
 #     against current_state; hints.pending_decision and hints.blocked_event are
-#     booleans derived from that set.
+#     booleans derived from that set. A confirmed reachable daemon can remove a
+#     recovered socket blocker from the projection while leaving unrelated keys
+#     and the source history intact.
 #     endpoint.exists reflects the local backend presence read. A foreign
 #     Herdr pane is absent for the task. An unreadable Herdr binding yields
 #     null. A current retained-copy park mark skips the probe and yields
 #     endpoint.exists=null and endpoint.status="unknown" in both the task row
 #     and the home summary.
-#     endpoint.agent_alive is populated for local secondmates only, where it is
-#     useful return-channel supervision data; remote secondmates use "unknown"
-#     without a probe, and other tasks use "not_checked".
+#     endpoint.agent_alive can carry verified agent liveness for local
+#     secondmates. Presence alone leaves liveness unknown. A confirmed missing
+#     Herdr pane can record agent death even for ordinary workers. Remote
+#     secondmates use "unknown" without a probe.
 #   scout_reports[]: present data/<id>/report.md pointers.
-#   main_inventory: {valid,reason,orphan_in_flight[],unowned_current[],unstructured_current_count} -
+#   main_inventory: {valid,reason,orphan_in_flight[],unowned_current[],refused_metadata[],unstructured_current_count} -
 #     main-home current-inventory checks shared with secondmate_home_summary_json
 #     (orphan structured in-flight ids with no worker or registered custom check,
 #     unowned non-held child metadata, and unstructured
@@ -88,8 +92,12 @@
 #     queued, landed, endpoints, counts, and omitted. provenance.summary_source
 #     distinguishes "local-ledger", "remote-ledger", and "remote-ledger-cache";
 #     freshness is "cached" only for the cache source, and observed_at/age_seconds
-#     come from the selected summary's generation. Every successfully sampled home also carries
-#     reconcile_inventory independently of projection trust.
+#     come from the selected summary's generation. A sampled ledger can supply
+#     reconcile_inventory independently of projection trust. The field is null
+#     when a local ledger lacks a receipt bound to the current launch or the
+#     local task generation changes during the snapshot. In these cases, an
+#     eligible local ledger can retain independently supported inventory, with
+#     null counts and omissions for unavailable surfaces.
 #     Actionable captain holds appear in decisions_open; every captain hold remains
 #     in the bounded queued inventory with its structured classification metadata.
 #     Before that queued bound is applied, non-captain-actionable rows are selected
@@ -99,26 +107,10 @@
 #     Structured-home input must declare the current home-summary and hold-classifier
 #     schemas; a live ledger or cached copy missing either declaration or declaring
 #     an unsupported version is unavailable even when it contains no captain holds.
-#     These schemas also accept v1 summaries from older producers.
-#     A done in-flight child can remain valid when its attributed current run-step
-#     reports passed checks and an exact run PR URL. If task metadata registers
-#     a PR, it must match that URL; absent metadata PR does not erase current
-#     run attribution. No-checks, another PR, or a later pending run cannot
-#     inherit an older green verdict through that run-step check.
-#     The home summary excludes a failed in-flight child from terminal_in_flight
-#     when the selected current state comes from run-step with the exact detail
-#     "run cancelled" or "run cancelled · status-log superseded (run failed)",
-#     the task metadata records a valid PR URL, the latest done status event is
-#     "PR <that url> checks green", and local state has no matching closure
-#     record, merge-notified marker, or valid merge retirement receipt.
-#     The exemption applies only to terminal_in_flight and is decided from
-#     local evidence using PR identity independently of commit heads. The next
-#     snapshot can reflect a retry or PR registration that occurs after the
-#     relevant inputs were sampled.
-#     Regression coverage lives in tests/fm-fleet-snapshot-view.test.sh.
-#     Other terminal in-flight children remain contradictions unless the task
-#     has both a hold reason and hold kind. Held children stay visible but do
-#     not invalidate the home for terminal, unowned, or unknown child state.
+#     A terminal Crew State verdict (done or failed) is a contradiction for
+#     an in-flight child unless the task has both a hold reason and hold kind.
+#     Held children stay visible but do not invalidate the home for terminal,
+#     unowned, or unknown child state.
 #     A validated pending-close receipt is instead disclosed as unavailable for
 #     its task generation, not as an orphan or contradiction.
 #   secondmate_landed: {records[],truncated[],unreadable[],partial[]} - the
@@ -239,6 +231,9 @@ esac
 # shellcheck source=bin/fm-ff-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-ff-lib.sh"  # validate_secondmate_home: shared seeded-home boundary checks
+# shellcheck source=bin/fm-home-summary-lib.sh
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-home-summary-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-timeout-lib.sh"  # fm_run_timed: the shared hard bound
@@ -261,6 +256,7 @@ refreshes only its parent-side remote-summary cache as an observational side eff
 validated registered-home handoff. It is local-only, skips nested secondmate
 aggregation, includes generated_epoch for freshness arithmetic, and marks
 inventory contradictions or unavailable child state invalid.
+Local secondmate endpoint state follows fm-crew-state.sh.
 kind=secondmate meta records are not child inventory for unowned_current or
 terminal_in_flight; they never have backlog rows.
 Its invalidity object names the normalized failure kind and affected ids.
@@ -335,8 +331,10 @@ last_nonempty_line() {  # <file>
 # A local crew-state read is bounded so one slow child cannot extend this
 # snapshot without limit. Remote secondmate endpoint liveness is never read here.
 # A local read that hits the bound folds to state unknown.
-crew_state_json() {  # <id> <captured-meta> <captured-status>
-  local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep
+crew_state_json() {  # <id> <captured-meta> <captured-status> [endpoint-observation]
+  local id=$1 captured_meta=$2 captured_status=$3 raw rest state source detail sep started
+  local daemon_reachable=false run_branch='' run_head=''
+  started=$(date +%s) || return 1
   raw=$(
     fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
       env FM_ROOT_OVERRIDE="$FM_ROOT" \
@@ -344,12 +342,27 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       FM_STATE_OVERRIDE="$STATE" \
       FM_CREW_STATE_META_OVERRIDE="$captured_meta" \
       FM_CREW_STATE_STATUS_OVERRIDE="$captured_status" \
+      FM_CREW_STATE_SNAPSHOT=1 \
+      FM_CREW_STATE_ENDPOINT_OBSERVATION="${4:-}" \
+      FM_CREW_STATE_DEADLINE_EPOCH="$((started + 10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT))" \
       FM_DATA_OVERRIDE="$DATA" \
       FM_PROJECTS_OVERRIDE="$PROJECTS" \
       FM_CONFIG_OVERRIDE="$CONFIG" \
       "$SCRIPT_DIR/fm-crew-state.sh" "$id" 2>/dev/null || true
   )
-  raw=$(printf '%s\n' "$raw" | head -1)
+  case "$raw" in
+    run-checkout$'\t'*$'\n'*)
+      IFS=$'\t' read -r _ run_branch run_head <<< "${raw%%$'\n'*}"
+      raw=${raw#*$'\n'}
+      ;;
+  esac
+  case "$raw" in
+    daemon-reachable$'\n'*)
+      daemon_reachable=true
+      raw=${raw#*$'\n'}
+      ;;
+  esac
+  raw=${raw%%$'\n'*}
   sep=' · '
   state=unknown
   source=none
@@ -366,12 +379,31 @@ crew_state_json() {  # <id> <captured-meta> <captured-status>
       ;;
   esac
   jq -n --arg raw "$raw" --arg state "$state" --arg source "$source" --arg detail "$detail" \
-    '{state:$state,source:$source,detail:$detail,raw:$raw}'
+    --argjson daemon_reachable "$daemon_reachable" --arg branch "$run_branch" --arg head "$run_head" \
+    '{state:$state,source:$source,detail:$detail,raw:$raw,daemon_reachable:$daemon_reachable}
+     | if $head == "" then . else . + {run_checkout:{branch:$branch,head:$head}} end'
+}
+
+open_decision_rows_json() {
+  local decision
+  {
+    if [ "${1:-false}" = true ]; then
+      while IFS= read -r decision || [ -n "$decision" ]; do
+        status_daemon_socket_blocker_note "$decision" >/dev/null || printf '%s\n' "$decision"
+      done
+    else
+      cat
+    fi
+  } | jq -R -s '[ splits("\n") | select(length > 0)
+    | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
+    | select(. != null) ]'
 }
 
 status_event_json() {  # <observed-status-log> [<contract-path>]
-  local log=$1 path=${2:-$1} present=0 raw='' verb='' note=''
-  if [ -f "$log" ]; then
+  local log=$1 path=${2:-$1} present=0 available=true raw='' verb='' note=''
+  if [ -z "$log" ] || [ -f "$log.unavailable" ]; then
+    available=false
+  elif [ -f "$log" ]; then
     present=1
     raw=$(last_nonempty_line "$log" || true)
     verb=$(status_line_verb "$raw")
@@ -382,8 +414,9 @@ status_event_json() {  # <observed-status-log> [<contract-path>]
     --arg raw "$raw" \
     --arg verb "$verb" \
     --arg note "$note" \
+    --argjson available "$available" \
     --argjson present "$(bool_json "$present")" \
-    '{path:$path,present:$present,kind:"event_history",last_event:{state:$verb,note:$note,raw:$raw}}'
+    '{path:$path,present:$present,available:$available,kind:"event_history",last_event:{state:$verb,note:$note,raw:$raw}}'
 }
 
 first_pr_url_in_file() {  # <file>
@@ -602,18 +635,6 @@ snapshot_wait_current_reads() {  # <pid>...
   return "$rc"
 }
 
-snapshot_capture_optional() {  # <source> <destination>
-  local source=$1 destination=$2
-  [ -f "$source" ] || return 0
-  cp -p -- "$source" "$destination" && return 0
-  # Teardown may remove an optional observation after the existence check.
-  if [ ! -e "$source" ]; then
-    rm -f -- "$destination"
-    return 0
-  fi
-  return 1
-}
-
 snapshot_mark_optional_present() {  # <source> <destination>
   local source=$1 destination=$2
   [ -f "$source" ] || return 0
@@ -621,26 +642,20 @@ snapshot_mark_optional_present() {  # <source> <destination>
 }
 
 snapshot_task_generation_is_current() {  # <captured-meta> <id>
-  local captured_meta=$1 id=$2 current_meta captured_gen current_gen captured_contents current_contents
-  current_meta="$STATE/$id.meta"
-  [ -f "$current_meta" ] || return 1
-  captured_gen=$(meta_value "$captured_meta" spawn_gen)
-  if [ -n "$captured_gen" ]; then
-    current_gen=$(meta_value "$current_meta" spawn_gen)
-    [ "$current_gen" = "$captured_gen" ]
-  else
-    # Legacy metadata has no generation token. Exact equality is the strongest
-    # available identity check and still detects ordinary teardown/relaunches.
-    captured_contents=$(<"$captured_meta") || return 1
-    current_contents=$(<"$current_meta") || return 1
-    [ "$current_contents" = "$captured_contents" ]
+  local status=0
+  fm_backend_metadata_generation_is_current "$1" "$STATE/$2.meta" || status=$?
+  if [ "$status" -eq 3 ]; then
+    : > "$1.refused" || return 2
   fi
+  return "$status"
 }
 
 prefetch_task_observations() {  # <meta> <id>
   local meta=$1 id=$2 remote_host current_file endpoint_file current_pid='' current_rc=0
   local status_log status_capture report_path report_capture
-  local kind backend target endpoint_exists=null agent_alive=not_checked generation_current=1
+  local kind='' backend target endpoint_exists=null agent_alive=not_checked generation_status=0 generation_detail
+  local endpoint_sample presence_rc endpoint_observation=unverified
+  [ ! -f "$meta.refused" ] || return 0
   remote_host=$(meta_value "$meta" remote_host)
   current_file="$SNAPSHOT_TASK_DIR/$id.json"
   endpoint_file="$SNAPSHOT_TASK_DIR/$id.endpoint"
@@ -649,9 +664,13 @@ prefetch_task_observations() {  # <meta> <id>
   report_path="$DATA/$id/report.md"
   report_capture="$SNAPSHOT_TASK_DIR/$id.report"
 
-  snapshot_task_generation_is_current "$meta" "$id" || generation_current=0
-  if [ "$generation_current" = 1 ]; then
-    snapshot_capture_optional "$status_log" "$status_capture" || current_rc=1
+  snapshot_task_generation_is_current "$meta" "$id" || generation_status=$?
+  [ ! -f "$meta.refused" ] || return 0
+  if [ "$generation_status" != 0 ] || ! status_capture_file "$status_log" "$status_capture"; then
+    if [ -e "$status_capture" ] || [ -L "$status_capture" ]; then return 1; fi
+    : > "$status_capture.unavailable" || current_rc=1
+  fi
+  if [ "$generation_status" = 0 ]; then
     snapshot_mark_optional_present "$report_path" "$report_capture" || current_rc=1
   fi
 
@@ -659,37 +678,99 @@ prefetch_task_observations() {  # <meta> <id>
     jq -n '{state:"unknown",source:"none",detail:"remote endpoint liveness not collected by fleet snapshot",raw:""}' \
       > "$current_file" || current_rc=1
     agent_alive=unknown
-  elif [ "$generation_current" = 1 ]; then
+  elif [ "$generation_status" = 0 ]; then
     kind=$(meta_value "$meta" kind)
     backend=$(fm_backend_of_meta "$meta")
     target=$(fm_backend_target_of_meta "$meta")
-    crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
-    current_pid=$!
-    if [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
-      && snapshot_task_generation_is_current "$meta" "$id"; then
-      if FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_target_exists "$backend" "$target" "fm-$id" >/dev/null 2>&1; then
-        endpoint_exists=true
-      elif [ "$?" -eq 2 ] && [[ "$backend" = tmux || "$backend" = herdr ]]; then
-        endpoint_exists=null
+    case "$backend" in herdr|zellij) agent_alive=unknown ;; esac
+    if [ "$kind" != secondmate ] && [[ "$backend" = herdr || "$backend" = zellij ]]; then
+      (
+        if [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+          && snapshot_task_generation_is_current "$meta" "$id"; then
+          endpoint_observation=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" \
+            fm_backend_run_timed "$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))" \
+              fm_backend_report_endpoint_state "$backend" "$target" "fm-$id") || endpoint_observation=unverified
+        fi
+        printf '%s\n' "$endpoint_observation" > "$endpoint_file" || exit 1
+        printf '%s\n' "$endpoint_observation"
+      ) | (
+        crew_state_json "$id" "$meta" "$status_capture" 3<&0 </dev/null > "$current_file"
+        current_rc=$?
+        IFS= read -r _ || true
+        exit "$current_rc"
+      ) || current_rc=1
+      if IFS= read -r endpoint_observation < "$endpoint_file"; then
+        case "$endpoint_observation" in
+          present) endpoint_exists=true ;;
+          missing)
+            endpoint_exists=false
+            [ "$backend" = zellij ] || agent_alive=dead ;;
+        esac
       else
-        endpoint_exists=false
+        current_rc=1
+      fi
+    else
+      if [ "$kind" != secondmate ]; then
+        crew_state_json "$id" "$meta" "$status_capture" > "$current_file" &
+        current_pid=$!
+      fi
+      if [ "$kind" = secondmate ] && [[ "$backend" != tmux && "$backend" != herdr && "$backend" != zellij ]]; then
+        agent_alive=unknown
+      elif [ -n "$target" ] && ! fm_backend_endpoint_parked_retained "$meta" "$STATE" \
+        && snapshot_task_generation_is_current "$meta" "$id"; then
+        if [ "$kind" = secondmate ]; then
+          agent_alive=unknown
+          # shellcheck disable=SC2016 # The child Bash expands the endpoint metadata variable and positional arguments.
+          endpoint_sample=$(fm_run_timed "$FM_SNAPSHOT_CREW_STATE_TIMEOUT" \
+            env FM_BACKEND_HERDR_ENDPOINT_META="$meta" bash -c '
+              . "$1/fm-backend.sh"
+              fm_backend_observed_agent_state "$FM_BACKEND_HERDR_ENDPOINT_META" "$2" "$3" "$4"
+            ' fm-secondmate-endpoint "$SCRIPT_DIR" "$id" \
+              "$DATA/secondmates.md" "$FM_SNAPSHOT_REGISTRY_BYTES" 2>/dev/null) || true
+          endpoint_observation=${endpoint_sample##*$'\n'}
+          case "$endpoint_observation" in
+            alive) endpoint_exists=true; agent_alive=alive ;;
+            dead) endpoint_exists=true; agent_alive=dead ;;
+            present) endpoint_exists=true ;;
+            missing)
+              endpoint_exists=false
+              [ "$backend" = zellij ] || agent_alive=dead ;;
+            *) endpoint_observation=unverified ;;
+          esac
+        else
+          presence_rc=0
+          fm_backend_target_exists "$backend" "$target" "fm-$id" \
+            >/dev/null 2>&1 || presence_rc=$?
+          case "$presence_rc:$backend" in
+            0:*) endpoint_exists=true ;;
+            2:tmux) endpoint_exists=null ;;
+            *) endpoint_exists=false ;;
+          esac
+        fi
       fi
       if [ "$kind" = secondmate ]; then
-        agent_alive=$(FM_BACKEND_HERDR_ENDPOINT_META="$meta" fm_backend_agent_alive "$backend" "$target" 2>/dev/null || printf unknown)
+        crew_state_json "$id" "$meta" "$status_capture" "$endpoint_observation" > "$current_file" || current_rc=1
       fi
     fi
-  else
-    jq -n '{state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}' \
-      > "$current_file" || current_rc=1
-    agent_alive=unknown
   fi
 
   [ -z "$current_pid" ] || wait "$current_pid" || current_rc=1
   # All mutable observations must belong to the metadata generation captured in
   # the manifest. If teardown/relaunch raced any read, discard the whole sample.
-  if ! snapshot_task_generation_is_current "$meta" "$id"; then
-    rm -f -- "$status_capture" "$report_capture"
-    jq -n '{state:"unknown",source:"none",detail:"task generation changed during snapshot",raw:""}' \
+  if [ "$generation_status" = 0 ]; then
+    snapshot_task_generation_is_current "$meta" "$id" || generation_status=$?
+  fi
+  [ ! -f "$meta.refused" ] || return 0
+  if [ "$generation_status" != 0 ]; then
+    rm -f -- "$report_capture"
+    if [ "$generation_status" = 1 ]; then
+      rm -f -- "$status_capture"
+      : > "$status_capture.unavailable" || current_rc=1
+      generation_detail="task generation changed during snapshot"
+    else
+      generation_detail="task generation could not be revalidated during snapshot"
+    fi
+    jq -n --arg detail "$generation_detail" '{state:"unknown",source:"none",detail:$detail,raw:""}' \
       > "$current_file" || current_rc=1
     endpoint_exists=null
     agent_alive=unknown
@@ -698,10 +779,9 @@ prefetch_task_observations() {  # <meta> <id>
   return "$current_rc"
 }
 
-# Current-state and endpoint reads are independent observations. Start each
-# task's pair together so five local workers pay one slow no-mistakes response
-# window rather than five in series, while every command bound remains owned by
-# fm-timeout-lib.sh.
+# Collect local workers concurrently so they share a slow no-mistakes response
+# window. Secondmates and Herdr and Zellij workers reuse their independently
+# bounded endpoint observation in current-state reporting.
 prefetch_task_current_states() {
   local meta captured_meta id active=0 index=0 rc=0
   local -a pids=()
@@ -711,10 +791,12 @@ prefetch_task_current_states() {
   # Publishers replace metadata atomically, so copying before workers start gives
   # composition one coherent task manifest even if publication or teardown races it.
   for meta in "$STATE"/*.meta; do
-    [ -e "$meta" ] || continue
+    [ -L "$meta" ] || [ -e "$meta" ] || continue
     id=$(basename "$meta" .meta)
     captured_meta="$SNAPSHOT_TASK_DIR/$id.meta"
-    if ! cp -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
+    if fm_backend_metadata_is_refused "$meta"; then
+      : > "$captured_meta.refused" || return 1
+    elif ! cp -P -- "$meta" "$captured_meta" 2>"$captured_meta.copy-error"; then
       # Teardown may unlink a task after the glob selected it but before cp opens
       # it. That task is no longer in the inventory; other copy failures remain
       # fatal rather than silently producing a partial snapshot.
@@ -727,6 +809,9 @@ prefetch_task_current_states() {
       return 1
     fi
     rm -f -- "$captured_meta.copy-error"
+    if [ -L "$captured_meta" ]; then
+      rm -f -- "$captured_meta" && : > "$captured_meta.refused" || return 1
+    fi
     SNAPSHOT_TASK_METAS[SNAPSHOT_TASK_META_COUNT]=$captured_meta
     SNAPSHOT_TASK_META_COUNT=$((SNAPSHOT_TASK_META_COUNT + 1))
   done
@@ -752,31 +837,36 @@ prefetch_task_current_states() {
   fi
 }
 
-snapshot_pr_awaiting_merge() {  # <id> <registered-pr> <captured-status>
-  local id=$1 pr=$2 status_log=$3 line last_done=''
-  [ -f "$status_log" ] && fm_pr_url_parse "$pr" || return 1
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      *done*:*) [ "$(status_line_verb "$line")" != 'done' ] || last_done=$line ;;
-    esac
-  done < "$status_log"
-  [ "$(status_line_note "$last_done")" = "PR $pr checks green" ] || return 1
-  ! fm_pr_poll_merge_already_notified "$STATE" "$id" \
-      "$FM_PR_PROVIDER" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" \
-    && ! { fm_pr_poll_retirement_receipt_valid "$STATE" "$id" && [ "$FM_PR_RETIRE_URL" = "$pr" ]; } \
-    && ! fm_pr_poll_closed_recorded "$STATE" "$id" "$pr"
-}
+# shellcheck disable=SC2016 # jq binds the status event and observation time as function parameters.
+FM_REFUSED_METADATA_JQ='
+  def metadata_refused_reason: "task metadata is not a regular file";
+  def refused_task($status_event; $observed):
+    {id,kind:null,backend:"unknown",
+     paths:{meta:{path:.paths.meta.path,present:true},
+            status_log:($status_event + {path:.paths.status_log.path})},
+     current_state:{state:"unknown",source:"none",detail:metadata_refused_reason,
+                    raw:"",observed_at:$observed,freshness:"fresh"},
+     endpoint:{target:null,exists:null,agent_alive:"unknown",status:"unknown",
+               observed_at:$observed,freshness:"fresh"}};
+'
 
 task_json_one() {  # <captured-meta>
   local meta=$1 original_meta id kind harness mode yolo project worktree home projects spawn_gen backend target status_log report_path
   local remote_host remote_root current_file endpoint_file observation_line
   local pr pr_source event_json current_json endpoint_exists agent_alive meta_json status_json report_json worktree_json home_json
-  local last_event_raw current_state current_source current_detail pending_decision blocked_event report_present=0 pr_from_status
-  local cancelled_pr_awaiting_merge=false
-  local open_decisions_tsv open_decisions_json
+  local last_event_raw current_state current_source pending_decision blocked_event report_present=0 pr_from_status
+  local open_decisions_tsv open_decisions_json durable_decisions_json outage_history=no daemon_reachable
 
   id=${meta##*/}; id=${id%.meta}
   original_meta="$STATE/$id.meta"
+  if [ -f "$meta.refused" ]; then
+    event_json=$(status_event_json "" "$STATE/$id.status") || return 1
+    jq -n --arg id "$id" --arg path "$original_meta" --arg observed "$SNAPSHOT_NOW" --argjson event "$event_json" "$FM_REFUSED_METADATA_JQ"'
+      {id:$id,paths:{meta:{path:$path},status_log:$event}}
+      | refused_task($event; $observed)
+    '
+    return $?
+  fi
   kind=$(meta_value "$meta" kind)
   [ -n "$kind" ] || kind=ship
   harness=$(meta_value "$meta" harness)
@@ -816,49 +906,41 @@ task_json_one() {  # <captured-meta>
   }
   event_json=$(status_event_json "$status_log" "$STATE/$id.status")
   last_event_raw=$(printf '%s' "$event_json" | jq -r '.last_event.raw // ""')
-  IFS=$'\t' read -r current_state current_source current_detail < <(
-    printf '%s' "$current_json" | jq -r '[.state // "", .source // "", .detail // ""] | @tsv'
+  IFS=$'\t' read -r current_state current_source daemon_reachable < <(
+    printf '%s' "$current_json" | jq -r '
+      [.state // "", .source // "", (.daemon_reachable == true)] | @tsv'
   )
-  if [ "$OUTPUT_MODE" = secondmate-home-summary ] \
-    && [ "$current_state" = failed ] && [ "$current_source" = run-step ] \
-    && [ "$pr_source" = meta ]; then
-    case "$current_detail" in
-      'run cancelled'|'run cancelled · status-log superseded (run failed)')
-        if snapshot_pr_awaiting_merge "$id" "$pr" "$status_log"; then
-          cancelled_pr_awaiting_merge=true
-        fi
-        ;;
-    esac
-  fi
 
   # Durable keyed open-decision set: fold the WHOLE status stream
   # (fm-classify-lib.sh's status_open_decisions) so a later unrelated event can
   # never mask a still-open captain decision. The set is derived purely from the
   # keyed fold - never from report bodies or decision-like prose - and then
-  # reconciled against the crew LIFECYCLE, which only clears a stale decision the
-  # crew has provably moved past. Two lifecycle signals clear it, neither of which
-  # reads any report content:
-  #   - a live activity read (run-step or busy pane) that is working/done, so a
-  #     crew that resumed past a gate is not still reported as parked; and
-  #   - a TERMINAL done/failed state on a single-owner task (scout or ship), whose
-  #     deliverable is its report or PR, so a COMPLETED scout surfaces only as a
-  #     report POINTER, never as a reopened pending decision.
+  # reconciled against the crew lifecycle.
   # Secondmates are excluded from lifecycle clearing: they are persistent and
   # multiplex many concerns onto one stream, so activity on one concern must
   # never clear another concern's keyed decision. A parked/blocked state, or a
   # non-authoritative status-log/none read on a still-live task, keeps the fold's
   # open decision surfacing.
-  open_decisions_tsv=$(status_open_decisions "$status_log")
-  if [ "$kind" != secondmate ] && \
-     { { { [ "$current_source" = run-step ] || [ "$current_source" = pane ]; } \
-         && [ "$current_state" != parked ] && [ "$current_state" != blocked ]; } \
-       || { [ "$current_state" = "done" ] || [ "$current_state" = "failed" ]; }; }; then
-    open_decisions_tsv=""
+  if [ "$kind" != secondmate ] && [ -z "$remote_host" ] \
+    && { [ "$backend" = herdr ] || ! status_requires_current_launch_evidence "$backend"; }; then
+    open_decisions_tsv=$(status_open_decisions "$status_log" with-outage-history)
+    outage_history=${open_decisions_tsv%%$'\n'*}
+    open_decisions_tsv=${open_decisions_tsv#"$outage_history"}
+    open_decisions_tsv=${open_decisions_tsv#$'\n'}
+  else
+    open_decisions_tsv=$(status_open_decisions "$status_log")
   fi
-  open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
-    [ splits("\n") | select(length > 0)
-      | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
-      | select(. != null) ]')
+  [ "$kind" != secondmate ] || daemon_reachable=false
+  durable_decisions_json=$(printf '%s' "$open_decisions_tsv" | open_decision_rows_json "$daemon_reachable")
+  open_decisions_json=$durable_decisions_json
+  if [ "$kind" != secondmate ] && [ "$daemon_reachable" != true ] && [ "$outage_history" = no ] \
+    && { [ "$backend" = herdr ] || [ -n "$remote_host" ] \
+      || ! status_requires_current_launch_evidence "$backend"; }; then
+    case "$backend:$current_source:$current_state" in
+      *:run-step:unknown|herdr:pane:unknown|*:*:parked|*:*:blocked) ;;
+      *:run-step:*|*:pane:*|*:*:done|*:*:failed) open_decisions_json='[]' ;;
+    esac
+  fi
   pending_decision=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "needs-decision") then 1 else 0 end')
   blocked_event=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "blocked") then 1 else 0 end')
 
@@ -914,10 +996,10 @@ task_json_one() {  # <captured-meta>
     --argjson home_path "$home_json" \
     --argjson endpoint_exists "$endpoint_exists" \
     --argjson open_decisions "$open_decisions_json" \
+    --argjson durable_decisions "$durable_decisions_json" \
     --argjson pending_decision "$(bool_json "$pending_decision")" \
     --argjson blocked_event "$(bool_json "$blocked_event")" \
     --argjson report_present "$(bool_json "$report_present")" \
-    --argjson cancelled_pr_awaiting_merge "$cancelled_pr_awaiting_merge" \
     '{
       id:$id,
       kind:$kind,
@@ -936,7 +1018,8 @@ task_json_one() {  # <captured-meta>
         report:$report
       },
       secondmate_projects:($projects | if . == "" then [] else split(",") | map(gsub("^[[:space:]]+|[[:space:]]+$"; "")) | map(select(. != "")) end),
-      current_state:($current_state + {observed_at:$observed_at,freshness:"fresh"}),
+      current_state:($current_state | del(.daemon_reachable)
+        + {observed_at:$observed_at,freshness:"fresh",durable_decisions:$durable_decisions}),
       endpoint:{target:($target | if . == "" then null else . end),exists:$endpoint_exists,agent_alive:$agent_alive,
         status:(if $endpoint_exists == false then "absent"
                 elif $agent_alive == "alive" or $agent_alive == "dead" then $agent_alive
@@ -960,7 +1043,7 @@ task_json_one() {  # <captured-meta>
            steer:"bin/fm-send.sh fm-\($id) \u0027<instruction>\u0027",
            return_channel_note:null}
         end)
-    } + (if $cancelled_pr_awaiting_merge then {cancelled_pr_awaiting_merge:true} else {} end)'
+    }'
 }
 
 # Independent row composition uses the same cap as the preceding observations.
@@ -1005,9 +1088,11 @@ snapshot_pending_teardowns_json() {
   for marker in "$STATE"/*.backlog-close; do
     [ -f "$marker" ] || continue
     id=${marker##*/}; id=${id%.backlog-close}
+    [ ! -L "$STATE/$id.meta" ] || continue
     fm_backlog_close_marker_validate "$marker" "$DATA" "$id" "$STATE" || continue
     gen=$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN
     if [ -e "$STATE/$id.meta" ]; then
+      [ -f "$STATE/$id.meta" ] || continue
       current_gen=$(meta_value "$STATE/$id.meta" spawn_gen)
       [ "$current_gen" = "$gen" ] || continue
     fi
@@ -1036,11 +1121,12 @@ registered_check_ids_json() {  # <backlog-json-file>
 
 # Main-home inventory shares the home summary's orphan checks. Metadata remains
 # the sole source of workers; pending teardown is disclosed as unavailable.
-main_inventory_json() {  # <backlog-json-file> <tasks-json-file>
+main_inventory_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json> <secondmate-current-json-file>
   jq -n \
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
-    --argjson checks "$(registered_check_ids_json "$1")" \
+    --argjson checks "$3" \
+    --slurpfile secondmates "$4" \
     --slurpfile tasks "$2" '
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
@@ -1057,21 +1143,30 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file>
          | select(.requires_child_metadata)
          | select(check_owned | not)
          | select(transitioning | not)
-         | select(.id as $id | [$tasks[].id] | index($id) | not)
+         | select(.id as $id | [$tasks[] | select(.kind != null) | .id] | index($id) | not)
          | .id ]) as $orphan_in_flight
     | ([ $tasks[]
-         | select(.kind != "secondmate")
+         | select(.kind != null and .kind != "secondmate")
          | select(transitioning | not)
          | select(held_child($backlog) | not)
          | select(.id as $id | [$owned_in_flight[].id] | index($id) | not)
          | .id ]) as $unowned_children
+    | ([ $tasks[]
+         | select(.kind == null)
+         | .id as $id
+         | .current_state.detail as $reason
+         | select($orphan_in_flight | index($id) == null)
+         | select(all($secondmates[0].records[]?; .id != $id or .current.reason != $reason))
+         | $id ]) as $refused_metadata
     | (($unstructured_current | length) == 0
        and ($orphan_in_flight | length) == 0
        and ($unowned_children | length) == 0
+       and ($refused_metadata | length) == 0
        and ($pending | length) == 0) as $valid
     | (if ($unstructured_current | length) > 0 then "unstructured current backlog row"
        elif ($orphan_in_flight | length) > 0 then "in-flight backlog item has no child metadata"
        elif ($unowned_children | length) > 0 then "live child state has no in-flight backlog item"
+       elif ($refused_metadata | length) > 0 then "task metadata is not a regular file: " + ($refused_metadata | join(", "))
        elif ($pending | length) > 0 then "task teardown pending: " + ($pending | join(", "))
        else null end) as $reason
     | {
@@ -1079,15 +1174,28 @@ main_inventory_json() {  # <backlog-json-file> <tasks-json-file>
         reason:$reason,
         orphan_in_flight:$orphan_in_flight,
         unowned_current:$unowned_children,
+        refused_metadata:$refused_metadata,
         unstructured_current_count:($unstructured_current | length)
       }'
 }
 
 # Project one home's canonical structured inventory into the bounded shape a
-# validated parent read needs.
-# This mode never reads parent events or terminal text and never aggregates
-# nested secondmates.
-secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
+# validated parent read needs. It does not collect nested inventory.
+# shellcheck disable=SC2016 # jq binds the inventory parameters and reduction variables.
+FM_BACKLOG_INVENTORY_JQ_DEFS='
+  def mark_inventory_unavailable($surfaces):
+    .omitted |= map(select(.surface as $surface | $surfaces | index($surface) == null))
+    | reduce $surfaces[] as $surface
+        (.; .counts[$surface] = null | .omitted += [{surface:$surface,count:null}]);
+  def disclose_backlog_gaps($kind):
+    if $kind == "missing_backlog" then
+      mark_inventory_unavailable(["active_children","decisions_open","holds","queued","landed"])
+    elif $kind == "unstructured_current" then
+      mark_inventory_unavailable(["active_children","decisions_open","holds","queued"])
+    else . end;
+'
+
+secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file> <registered-check-ids-json>
   jq -n \
     --arg generated "$SNAPSHOT_NOW" \
     --argjson generated_epoch "$SNAPSHOT_EPOCH" \
@@ -1098,8 +1206,8 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
     --argjson landed_n "$FM_SNAPSHOT_SECONDMATE_LANDED_PER_HOME" \
     --slurpfile backlog "$1" \
     --argjson pending "$PENDING_TEARDOWNS_JSON" \
-    --argjson checks "$(registered_check_ids_json "$1")" \
-    --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS"'
+    --argjson checks "$3" \
+    --slurpfile tasks "$2" "$FM_LANDED_JQ_DEFS$FM_BACKLOG_INVENTORY_JQ_DEFS"'
     def transitioning: .id as $id | $pending | index($id) != null;
     def held_child($backlog): .id as $id
       | any($backlog.records[]?; .structured and .state != "done" and .id == $id
@@ -1148,15 +1256,15 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
             local_note:((.local_note // null) | if . == null then null else trunc(120) end),
             since:((.since // null) | if . == null then null else trunc(40) end),completion} ]
        | sort_by([(.completion.date // ""), .id]) | reverse) as $landed_all
-    | ([ $tasks[] | select(held_child($backlog) | not)
+    | ([ $tasks[] | select(.kind == null or (held_child($backlog) | not))
                     | select(.current_state.state == "unknown") ]) as $unknown_children
     | ([ $owned_in_flight[]
          | select(.requires_child_metadata)
          | select(check_owned | not)
          | select(transitioning | not)
-         | select(.id as $id | [$tasks[].id] | index($id) | not) ]) as $orphan_in_flight
+         | select(.id as $id | [$tasks[] | select(.kind != null) | .id] | index($id) | not) ]) as $orphan_in_flight
     | ([ $tasks[]
-         | select(.kind != "secondmate")
+         | select(.kind != null and .kind != "secondmate")
          | select(held_child($backlog) | not)
          | select(transitioning | not)
          | select(.id as $id | [$owned_in_flight[].id] | index($id) | not)
@@ -1167,13 +1275,6 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
          | select(held_child($backlog) | not)
          | select(transitioning | not)
          | select(.id == $work.id and (.current_state.state == "done" or .current_state.state == "failed"))
-         | select(.cancelled_pr_awaiting_merge != true)
-         | select((.current_state.state == "done"
-                   and .current_state.source == "run-step"
-                   and (.current_state.detail | startswith("checks green:"))
-                   and ((.current_state.detail | split(" · run PR: ")) as $run_pr
-                        | ($run_pr | length) == 2 and $run_pr[1] != ""
-                          and (.pr.source != "meta" or .pr.url == $run_pr[1]))) | not)
          | {id,state:.current_state.state} ]) as $terminal_in_flight
     | ([if $backlog.present != true then
           {kind:"missing_backlog",ids:[],reason:"missing structured backlog"}
@@ -1207,6 +1308,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
     | ($captain_holds_all
        + ([ $tasks[] as $t | ($t.hints.open_decisions // [])[]
             | {id:$t.id,key,verb,summary:(.summary | trunc(160)),reason:null,source:"status"} ])) as $decisions_all
+    | any($tasks[]; .paths.status_log.available == false) as $decisions_unavailable
     | ([ $queued_all[]
          | select((.unresolved_blocker_ids | length) > 0 or (.hold_reason != null and .hold_kind != null))
          | {id:(.id | trunc(120)),title:(.title | trunc(90)),
@@ -1286,7 +1388,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
           endpoint:(.endpoint + {target:((.endpoint.target // null) | if . == null then null else trunc(240) end)})}][:$child_n]),
         counts:{
           active_children:($active_all | length),
-          decisions_open:($decisions_all | length),
+          decisions_open:(if $decisions_unavailable then null else ($decisions_all | length) end),
           holds:($holds_all | length),
           queued:($queued_all | length),
           landed:($landed_all | length),
@@ -1294,12 +1396,15 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
         },
         omitted:[
           (if ($active_all | length) > $child_n then {surface:"active_children",count:(($active_all | length) - $child_n)} else empty end),
-          (if ($decisions_all | length) > $decisions_n then {surface:"decisions_open",count:(($decisions_all | length) - $decisions_n)} else empty end),
+          (if $decisions_unavailable then {surface:"decisions_open",count:null}
+           elif ($decisions_all | length) > $decisions_n then {surface:"decisions_open",count:(($decisions_all | length) - $decisions_n)}
+           else empty end),
           (if ($queued_all | length) > $queued_n then {surface:"queued",count:(($queued_all | length) - $queued_n)} else empty end),
           (if ($tasks | length) > $child_n then {surface:"endpoints",count:(($tasks | length) - $child_n)} else empty end),
           (if $landed_n > 0 and ($landed_all | length) > $landed_n then {surface:"landed",count:(($landed_all | length) - $landed_n)} else empty end)
         ]
-      }'
+      }
+    | disclose_backlog_gaps($invalidity.kind)'
 }
 
 # Current registered-secondmate aggregation.
@@ -1344,34 +1449,38 @@ registry_secondmates_json() {
     observed=$6
     parse_filter=$7
     output_filter=$8
-    content=$(LC_ALL=C head -c "$((max_bytes + 1))" "$f" || exit 3; printf "\036") || exit 3
+    [ "$max_bytes" -gt 0 ] && [ "$max_bytes" -lt 9223372036854775807 ] || exit 3
+    content=$(
+      set -o pipefail
+      LC_ALL=C head -c "$((10#$max_bytes + 1))" "$f" | (
+        if IFS= read -r -d "" prefix; then exit 3; fi
+        printf "%s\036" "$prefix"
+      )
+    ) || exit 3
     content=${content%$'\036'}
     bytes=$(printf "%s" "$content" | LC_ALL=C wc -c | tr -d " ")
     byte_truncated=false
     if [ "$bytes" -gt "$max_bytes" ]; then
       byte_truncated=true
-      content=$(printf "%s" "$content" | LC_ALL=C head -c "$max_bytes")
+      content=$(
+        LC_ALL=C
+        printf "%s\036" "${content%?}"
+      )
+      content=${content%$'\036'}
       complete=${content%$'\n'*}
       if [ "$complete" != "$content" ]; then
-        content=$complete
+        content="$complete"$'\n'
       else
         content=
       fi
     fi
-    if [ -n "$content" ]; then
-      lines=$(printf "%s\n" "$content" | awk "END {print NR}")
-    else
-      lines=0
-    fi
+    lines=$(printf "%s" "$content" | awk "END {print NR+0}")
     line_truncated=false
     if [ "$lines" -gt "$max_lines" ]; then line_truncated=true; fi
-    window=$(printf "%s\n" "$content" | LC_ALL=C head -n "$max_lines") || exit 3
-    if [ -n "$window" ]; then
-      lines_in_window=$(printf "%s\n" "$window" | awk "END {print NR}")
-    else
-      lines_in_window=0
-    fi
-    records=$(printf "%s\n" "$window" | jq -Rn "$parse_filter") || exit 3
+    window=$(printf "%s" "$content" | LC_ALL=C head -n "$max_lines" && printf "\036") || exit 3
+    window=${window%$'\036'}
+    lines_in_window=$(printf "%s" "$window" | awk "END {print NR+0}")
+    records=$(printf "%s" "$window" | jq -Rn "$parse_filter") || exit 3
     records_in_window=$(printf "%s" "$records" | jq "length") || exit 3
     records_truncated=false
     if [ "$records_in_window" -gt "$max_records" ]; then records_truncated=true; fi
@@ -1404,7 +1513,12 @@ JQ
   output_filter=$(cat <<'JQ'
       {present:true,available:true,reason:null,provenance:"registered-table",path:$path,
        freshness:{status:"fresh",observed_at:$observed},
-       records:(if length > $max_records then .[:$max_records] else . end),
+       records:(if length > $max_records then .[:$max_records] else . end
+         | if $byte_truncated or $line_truncated then
+             map(if .remote == false and .registry_error == null then
+                   .registry_error = "incomplete registered secondmate table cannot verify a unique local route"
+                 else . end)
+           else . end),
        input_truncated:($byte_truncated or $line_truncated),records_truncated:$records_truncated,
        complete:(($byte_truncated or $line_truncated or $records_truncated) | not),
        reasons:[
@@ -1437,37 +1551,14 @@ JQ
 # fm-timeout-lib's single fleet-wide deadline. A timed-out child therefore cannot
 # survive the snapshot and convoy a later read.
 SNAPSHOT_COLLECT_DIR=
-SNAPSHOT_SUMMARY_FILTER=
 SNAPSHOT_CACHE_AVAILABLE=0
 SNAPSHOT_COLLECTION_TIMED_OUT=0
 
 summary_file_read() {  # <file> <expected-home> <output-file>
-  local file=$1 home=$2 output=$3 captured bytes rc
-  [ -f "$file" ] && [ ! -L "$file" ] || return 1
-  captured=$(umask 077; mktemp "$SNAPSHOT_COLLECT_DIR/.selected-summary.XXXXXX") || return 1
-  if ! LC_ALL=C head -c "$((FM_SNAPSHOT_SECONDMATE_MAX_BYTES + 1))" "$file" > "$captured"; then
-    rm -f -- "$captured"
-    return 1
-  fi
-  bytes=$(LC_ALL=C wc -c < "$captured" | tr -d ' ')
-  case "$bytes" in
-    ''|*[!0-9]*) rm -f -- "$captured"; return 1 ;;
-  esac
-  if [ "$bytes" -gt "$FM_SNAPSHOT_SECONDMATE_MAX_BYTES" ] \
-    || ! jq -e -s --arg home "$home" -f "$SNAPSHOT_SUMMARY_FILTER" "$captured" >/dev/null 2>&1; then
-    rm -f -- "$captured"
-    return 1
-  fi
-  jq -c -s '.[0]' "$captured" > "$output"
-  rc=$?
-  rm -f -- "$captured"
-  if [ "$rc" -ne 0 ]; then
-    rm -f -- "$output"
-    return "$rc"
-  fi
-  return 0
+  local summary
+  summary=$(fm_home_summary_read "$1" "$2" 2>/dev/null) || return 1
+  printf '%s\n' "$summary" > "$3"
 }
-
 
 summary_file_oversized() {  # <file>
   local bytes
@@ -1524,22 +1615,6 @@ snapshot_cache_store() {  # <summary-json-file> <destination>
 prepare_remote_summary_collection() {  # <sampled-row-json-lines>
   local rows=$1 manifest collector row id home host cache_path remote_rows rc slot=0
   SNAPSHOT_COLLECT_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-fleet-ledgers.XXXXXX") || return 1
-  SNAPSHOT_SUMMARY_FILTER="$SNAPSHOT_COLLECT_DIR/summary-filter.jq"
-  cat > "$SNAPSHOT_SUMMARY_FILTER" <<'JQ'
-length == 1 and (.[0] |
-  .schema == "fm-secondmate-home-summary.v1"
-  and .hold_classifier_schema == "fm-captain-hold-buckets.v1"
-  and .home == $home
-  and (.generated | type) == "string"
-  and (.generated_epoch | type) == "number" and .generated_epoch >= 0 and (.generated_epoch | floor) == .generated_epoch
-  and (.valid | type) == "boolean" and (.state | type) == "string"
-  and (.invalidity | type) == "object" and (.invalidity.ids | type) == "array"
-  and (.active_children | type) == "array" and (.decisions_open | type) == "array"
-  and (.holds | type) == "array" and (.queued | type) == "array"
-  and (.landed | type) == "array" and (.endpoints | type) == "array"
-  and (.counts | type) == "object" and (.omitted | type) == "array"
-)
-JQ
   snapshot_cache_prepare || true
   manifest="$SNAPSHOT_COLLECT_DIR/manifest.jsonl"
   : > "$manifest"
@@ -1569,17 +1644,9 @@ set -u
 script_dir=$1
 manifest=$2
 out_dir=$3
-filter=$4
-max_bytes=$5
-
-valid_summary() {  # <file> <home>
-  local file=$1 home=$2 bytes
-  [ -f "$file" ] && [ ! -L "$file" ] || return 1
-  bytes=$(LC_ALL=C wc -c < "$file" | tr -d ' ')
-  case "$bytes" in ''|*[!0-9]*) return 1 ;; esac
-  [ "$bytes" -le "$max_bytes" ] || return 1
-  jq -e -s --arg home "$home" -f "$filter" "$file" >/dev/null 2>&1
-}
+max_bytes=$4
+FM_SNAPSHOT_SECONDMATE_MAX_BYTES=$max_bytes
+. "$script_dir/fm-home-summary-lib.sh"
 
 bounded_collect() {  # <output> <error> <command...>
   local output=$1 error=$2 producer_rc bytes
@@ -1602,11 +1669,11 @@ collect_one() {  # <manifest-row>
   status="$out_dir/$slot.status"
   if bounded_collect "$fetch" "$out_dir/$slot.fetch.err" \
       "$script_dir/fm-on.sh" "$id" fm-remote-file.sh get state/home-summary.json "$max_bytes" \
-      && valid_summary "$fetch" "$home"; then
+      && fm_home_summary_read "$fetch" "$home" >/dev/null 2>&1; then
     printf 'fresh\n' > "$status"
     return
   fi
-  if [ -n "$cache" ] && valid_summary "$cache" "$home"; then
+  if [ -n "$cache" ] && fm_home_summary_read "$cache" "$home" >/dev/null 2>&1; then
     printf 'cached\n' > "$status"
     return
   fi
@@ -1622,8 +1689,7 @@ BASH
   chmod 700 "$collector"
   SNAPSHOT_COLLECTION_TIMED_OUT=0
   if fm_run_timed "$FM_SNAPSHOT_BUDGET" bash "$collector" \
-      "$SCRIPT_DIR" "$manifest" "$SNAPSHOT_COLLECT_DIR" "$SNAPSHOT_SUMMARY_FILTER" \
-      "$FM_SNAPSHOT_SECONDMATE_MAX_BYTES"; then
+      "$SCRIPT_DIR" "$manifest" "$SNAPSHOT_COLLECT_DIR" "$FM_SNAPSHOT_SECONDMATE_MAX_BYTES"; then
     :
   else
     rc=$?
@@ -1644,7 +1710,6 @@ snapshot_summary_age() {  # <summary-json-file>
 snapshot_collection_cleanup() {
   [ -z "$SNAPSHOT_COLLECT_DIR" ] || rm -rf -- "$SNAPSHOT_COLLECT_DIR"
   SNAPSHOT_COLLECT_DIR=
-  SNAPSHOT_SUMMARY_FILTER=
 }
 snapshot_cleanup() {
   snapshot_task_cleanup
@@ -1653,8 +1718,12 @@ snapshot_cleanup() {
 }
 trap snapshot_cleanup EXIT
 
-bounded_parent_activities_json() {  # <status-file>
+bounded_parent_activities_json() {  # <status-file> <available>
   local f=$1 out rc reason script
+  if [ "$2" = false ]; then
+    jq -n '{records:[],available:false,input_truncated:false,retained_truncated:false,reasons:["read_failed"],lines_in_window:0,records_in_window:0}'
+    return
+  fi
   if [ ! -f "$f" ]; then
     jq -n '{records:[],available:true,input_truncated:false,retained_truncated:false,reasons:[],lines_in_window:0,records_in_window:0}'
     return 0
@@ -1739,11 +1808,16 @@ BASH
     '{records:[],available:false,input_truncated:false,retained_truncated:false,reasons:[$reason],lines_in_window:0,records_in_window:0}'
 }
 
-terminal_evidence_json() {  # <parent-task-json> <event-note> <evidence-contradicts>
-  local task=$1 note=$2 evidence_contradicts=$3 backend target exists expected out rc clean bytes lines seen=false contradiction=false reason='' remote_host id captured_meta
+terminal_evidence_json() {  # <parent-task-json> <event-note> <evidence-contradicts> <skip-reason>
+  local task=$1 note=$2 evidence_contradicts=$3 reason=$4 backend target exists expected out rc clean bytes lines seen=false contradiction=false remote_host id captured_meta
+  if [ -n "$reason" ]; then
+    jq -n --arg observed "$SNAPSHOT_NOW" --arg reason "$reason" \
+      '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:$reason,lines:0,bytes:0,event_note_seen:false,contradiction:false}'
+    return
+  fi
   backend=$(printf '%s' "$task" | jq -r '.backend // ""')
   target=$(printf '%s' "$task" | jq -r '.endpoint.target // ""')
-  exists=$(printf '%s' "$task" | jq -r '.endpoint.exists // "unknown"')
+  exists=$(printf '%s' "$task" | jq -r '.endpoint.exists')
   remote_host=$(printf '%s' "$task" | jq -r '.remote.host // ""')
   id=$(printf '%s' "$task" | jq -r '.id // ""')
   if [ -n "$remote_host" ]; then
@@ -1867,11 +1941,74 @@ parent_evidence_reconciliation_json() {  # <summary-json-file> <activities-json>
        inconclusive:any(($activity_results + $decision_results)[]; .verdict == "inconclusive")}'
 }
 
+# shellcheck disable=SC2016 # jq binds the appended definitions' parameters and filter variables.
+FM_SECONDMATE_DURABLE_JQ_DEFS="$FM_BACKLOG_INVENTORY_JQ_DEFS"'
+  def inventory_gap($surface):
+    [0, ((.counts[$surface] // 0) - (.[$surface] | length)),
+     (.omitted[] | select(.surface == $surface) | .count)] | max;
+  def inventory_count($gap; $rows):
+    if $gap > 0 then null else ($rows | length) end;
+  def inventory_unavailable($surface):
+    any(.omitted[] | objects; .surface == $surface and .count == null);
+  def withhold_inventory($surfaces):
+    reduce $surfaces[] as $surface (.; .[$surface] = [])
+    | mark_inventory_unavailable($surfaces);
+  def withhold_all_inventory:
+    withhold_inventory(["active_children","endpoints","decisions_open","holds","queued","landed"]);
+  def discard_current_evidence:
+    .current.reason as $reason
+    | .current.state = "unknown" | .reconcile_inventory = null | .contradiction = false
+    | del(.parent_event.reconciliation)
+    | .terminal_evidence += {captured:false,freshness:"unknown",reason:$reason,
+                             lines:0,bytes:0,event_note_seen:false,contradiction:false};
+  def retain_durable_inventory($backlog_readable):
+    inventory_unavailable("decisions_open") as $decisions_unavailable
+    | ((.provenance.parent_event_role != "fallback-only-not-current")
+       and (.counts.active_children != 0 or (.active_children | length) > 0)) as $may_hide_held_rows
+    | ([ ("queued", "holds") as $surface
+         | select($may_hide_held_rows or inventory_unavailable($surface)) | $surface ]) as $unavailable
+    | (inventory_gap("decisions_open") + (.decisions_open | length)) as $decisions_total
+    | (inventory_gap("holds") + (.holds | length)) as $holds_total
+    | (inventory_gap("queued") + (.queued | length)) as $queued_total
+    | .invalidity |= (if .kind == "missing_backlog" or .kind == "unstructured_current"
+                          or .kind == "orphan_in_flight" then . else null end)
+    | .decisions_open |= map(select($backlog_readable and .source == "backlog" and .verb == "captain-hold"))
+    | .queued |= map(select($backlog_readable and (.hold_bucket != null
+        or (has("hold_kind") and .hold_kind == null)
+        or (has("hold_reason") and .hold_reason == null))))
+    | ([(.queued[].id, .decisions_open[].id) | select(length <= 120 and (test("[[:space:]]") | not))]
+       | unique) as $durable_ids
+    | .holds |= map(select(.source == "backlog" and (.id as $id | $durable_ids | index($id) != null)))
+    | . as $inventory
+    | ($decisions_total - ($inventory.decisions_open | length)) as $decisions_gap
+    | ($holds_total - ($inventory.holds | length)) as $holds_gap
+    | ($queued_total - ($inventory.queued | length)) as $queued_gap
+    | .counts += {decisions_open:(if $decisions_unavailable then null else inventory_count($decisions_gap; $inventory.decisions_open) end),
+                  holds:inventory_count($holds_gap; $inventory.holds),
+                  queued:inventory_count($queued_gap; $inventory.queued),
+                  landed:($inventory.counts.landed // ($inventory.landed | length))}
+    | .omitted |= (map(select(.surface == "landed"))
+        + [({surface:"queued",count:$queued_gap}, {surface:"holds",count:$holds_gap}) | select(.count > 0)]
+        + [if $decisions_unavailable then {surface:"decisions_open",count:null}
+           elif $decisions_gap > 0 then {surface:"decisions_open",count:$decisions_gap} else empty end])
+    | withhold_inventory(["active_children","endpoints"])
+    | mark_inventory_unavailable($unavailable)
+    | disclose_backlog_gaps(.invalidity.kind)
+    | discard_current_evidence
+    | .provenance += {summary_valid:false,trust:"partial-structured",parent_event_role:"fallback-only-not-current"}
+    | .freshness.status = "stale";
+'
+
+FM_HOME_SUMMARY_INVALID_REASON_JQ='
+  def invalid_home_reason: "structured home state invalid: " + ((.reason | strings) // "unknown reason");
+'
+
 secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
   local tasks_file=$1 output_file=$2 registry_file union_file records_file rows total_registered total shown truncated
-  local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file event_raw event_note event_epoch event_age
-  local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity state terminal terminal_contradiction contradiction
+  local row id home host remote registered registry_error task sampled_spawn_gen status_file status_observation_file status_available event_raw event_note event_epoch event_age
+  local activity_scan activities decisions reconciliation provenance freshness reason summary_file summary_sampled summary_valid summary_invalidity summary_readable terminal terminal_contradiction contradiction
   local summary_source summary_age summary_observed summary_freshness cache_path collection_status collection_slot summary_index=0
+  local summary_historical terminal_skip_reason
   local seen_homes=''
   registry_file="$JSON_TRANSPORT_DIR/secondmate-registry.json"
   union_file="$JSON_TRANSPORT_DIR/secondmate-union.json"
@@ -1914,14 +2051,15 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     remote=$(printf '%s' "$row" | jq -r '.remote // false')
     registered=$(printf '%s' "$row" | jq -r '.registered')
     registry_error=$(printf '%s' "$row" | jq -r '.registry_error // ""')
-    task=$(printf '%s' "$row" | jq -c '.parent_task // {}')
+    task=$(printf '%s' "$row" | jq -c '.parent_task')
     sampled_spawn_gen=$(printf '%s' "$task" | jq -r '.spawn_gen // ""')
     status_file=$(printf '%s' "$task" | jq -r '.paths.status_log.path // ""')
     status_observation_file=
     if [ -n "$status_file" ]; then status_observation_file="$SNAPSHOT_TASK_DIR/$id.status"; fi
+    status_available=$(printf '%s' "$task" | jq -r '.paths.status_log.available != false')
     event_raw=$(printf '%s' "$task" | jq -r '.paths.status_log.last_event.raw // ""')
     event_note=$(printf '%s' "$task" | jq -r '.paths.status_log.last_event.note // ""')
-    activity_scan=$(bounded_parent_activities_json "$status_observation_file")
+    activity_scan=$(bounded_parent_activities_json "$status_observation_file" "$status_available")
     activities=$(printf '%s' "$activity_scan" | jq -c '.records')
     decisions=$(printf '%s' "$task" | jq -c '.hints.open_decisions // []')
     event_epoch=$(file_mtime_epoch "$status_observation_file")
@@ -1937,6 +2075,8 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
     printf '{}\n' > "$summary_file" || return 1
     summary_sampled=false
     summary_valid=false
+    summary_historical=false
+    summary_readable=true
     if [ -z "$reason" ] && [ -z "$home" ]; then reason="no recorded secondmate home"; fi
     if [ -z "$reason" ]; then
       case "$home" in
@@ -1995,44 +2135,58 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         summary_observed=$(jq -r '.generated' "$summary_file")
       fi
     fi
-    if [ -z "$reason" ]; then
+    if [ -z "$reason" ] && [ "$remote" = false ] && [ "$task" != null ]; then
+      if jq -e "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS"' durable_inventory_valid' "$summary_file" >/dev/null 2>&1; then
+        reason="structured home ledger has no receipt bound to the current launch"
+        summary_historical=true
+      else
+        reason="structured home ledger is missing, unreadable, or invalid"
+      fi
+    fi
+    if [ -z "$reason" ] || [ "$summary_historical" = true ]; then
       summary_sampled=true
       summary_valid=$(jq -r '.valid' "$summary_file")
       if [ "$summary_valid" != true ]; then
         summary_invalidity=$(jq -r '.invalidity.kind // "unknown"' "$summary_file")
         case "$summary_invalidity" in
           child_current_unavailable|orphan_in_flight|unowned_current|terminal_in_flight) : ;;
-          *) reason="structured home state invalid" ;;
+          *) summary_readable=false ;;
         esac
+      fi
+      if [ "$summary_historical" = false ] && [ "$summary_readable" = false ]; then
+        reason="structured home state invalid"
       fi
     fi
 
-    if [ -z "$reason" ]; then
-      state=$(jq -r '.state' "$summary_file")
-      reconciliation=$(parent_evidence_reconciliation_json "$summary_file" "$activities" "$decisions")
-      contradiction=$(printf '%s' "$reconciliation" | jq -r '.contradiction')
-      terminal_contradiction=$(printf '%s' "$reconciliation" | jq -r --arg note "$event_note" '
-        any(.activities[]; .verdict == "contradicts" and .summary == $note)')
-      if [ "$terminal_contradiction" = true ]; then
-        terminal=$(terminal_evidence_json "$task" "$event_note" true)
-      else
-        terminal=$(jq -n --arg observed "$SNAPSHOT_NOW" \
-          '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:"no useful contradiction check",lines:0,bytes:0,event_note_seen:false,contradiction:false}')
+    if [ -z "$reason" ] || [ "$summary_historical" = true ]; then
+      reconciliation=null
+      contradiction=false
+      terminal_contradiction=false
+      if [ "$summary_historical" = false ]; then
+        reconciliation=$(parent_evidence_reconciliation_json "$summary_file" "$activities" "$decisions")
+        contradiction=$(printf '%s' "$reconciliation" | jq -r '.contradiction')
+        terminal_contradiction=$(printf '%s' "$reconciliation" | jq -r --arg note "$event_note" '
+          any(.activities[]; .verdict == "contradicts" and .summary == $note)')
       fi
+      terminal_skip_reason=
+      if [ "$terminal_contradiction" = false ]; then terminal_skip_reason="no useful contradiction check"; fi
+      terminal=$(terminal_evidence_json "$task" "$event_note" "$terminal_contradiction" "$terminal_skip_reason")
       if printf '%s' "$terminal" | jq -e '.contradiction == true' >/dev/null; then contradiction=true; fi
       jq -n \
-        --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg state "$state" --arg observed "$summary_observed" \
+        --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg observed "$summary_observed" \
+        --arg reason "$reason" --argjson summary_historical "$summary_historical" --argjson summary_readable "$summary_readable" \
         --arg summary_source "$summary_source" --arg summary_freshness "$summary_freshness" --argjson summary_age "$summary_age" \
         --arg spawn_gen "$sampled_spawn_gen" \
         --argjson registered "$registered" --slurpfile summary "$summary_file" --argjson summary_valid "$summary_valid" --argjson decisions "$decisions" \
         --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
         --argjson reconciliation "$reconciliation" --argjson terminal "$terminal" --argjson contradiction "$contradiction" \
-        --arg event_raw "$event_raw" --arg event_note "$event_note" --argjson event_age "$event_age" '
+        --arg event_raw "$event_raw" --arg event_note "$event_note" --argjson event_age "$event_age" "$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
         ($summary[0]) as $summary
         |
         {id:$id,home:$home,host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
          spawn_gen:($spawn_gen | if . == "" then null else . end),
-         current:{state:$state,reason:(if $summary_valid then null else "structured home state invalid: " + ($summary.reason // "unknown reason") end)},invalidity:$summary.invalidity,
+         current:{state:$summary.state,reason:(if $summary_historical and $summary_readable then $reason
+           elif $summary_valid then null else ($summary | invalid_home_reason) end)},invalidity:$summary.invalidity,
          reconcile_inventory:$summary.invalidity,
          provenance:{selected:"structured-home",structured_home:$home,summary_source:$summary_source,summary_valid:$summary_valid,
            trust:(if $summary_valid then "complete" else "partial-structured" end),parent_event_role:"historical-only"},
@@ -2041,7 +2195,8 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
          decisions_open:$summary.decisions_open,holds:$summary.holds,queued:$summary.queued,
          landed:$summary.landed,endpoints:$summary.endpoints,counts:$summary.counts,omitted:$summary.omitted,
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan,reconciliation:$reconciliation},
-         terminal_evidence:$terminal,contradiction:$contradiction}' >> "$records_file" || return 1
+         terminal_evidence:$terminal,contradiction:$contradiction}
+        | if $summary_historical then retain_durable_inventory($summary_readable) else . end' >> "$records_file" || return 1
     else
       if [ -n "$event_raw" ]; then
         provenance='parent-event-fallback'
@@ -2050,29 +2205,37 @@ secondmate_current_json() {  # <parent-tasks-json-file> <output-file>
         provenance=unknown
         freshness=unknown
       fi
-      if [ -n "$event_raw" ]; then
-        terminal=$(terminal_evidence_json "$task" "$event_note" false)
-      else
-        terminal=$(jq -n --arg observed "$SNAPSHOT_NOW" \
-          '{provenance:"parent-direct-report-terminal",trust:"untrusted-supplement",captured:false,observed_at:$observed,freshness:"not-collected",reason:"no parent event to compare",lines:0,bytes:0,event_note_seen:false,contradiction:false}')
+      terminal_skip_reason=
+      if [ "$remote" = false ]; then
+        terminal_skip_reason=$reason
+      elif [ -z "$event_raw" ]; then
+        terminal_skip_reason="no parent event to compare"
       fi
+      terminal=$(terminal_evidence_json "$task" "$event_note" false "$terminal_skip_reason")
       jq -n \
         --arg id "$id" --arg home "$home" --arg host "$host" --argjson remote "$remote" --arg reason "$reason" --arg observed "$SNAPSHOT_NOW" \
         --arg spawn_gen "$sampled_spawn_gen" \
         --arg provenance "$provenance" --arg freshness "$freshness" --arg event_raw "$event_raw" --arg event_note "$event_note" \
         --argjson registered "$registered" --argjson event_age "$event_age" --argjson activities "$activities" --argjson activity_scan "$activity_scan" \
-        --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" --argjson summary_sampled "$summary_sampled" '
+        --argjson decisions "$decisions" --argjson terminal "$terminal" --slurpfile summary "$summary_file" \
+        --argjson summary_sampled "$summary_sampled" "$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_HOME_SUMMARY_INVALID_REASON_JQ"'
         ($summary[0]) as $summary
         |
         {id:$id,home:($home | if . == "" then null else . end),host:($host | if . == "" then null else . end),remote:$remote,registered:$registered,
          spawn_gen:($spawn_gen | if . == "" then null else . end),
-         current:{state:"unknown",reason:(if $summary_sampled then "structured home state invalid: " + ($summary.reason // "unknown reason") else $reason end)},invalidity:null,
+         current:{state:"unknown",reason:(if $summary_sampled then ($summary | invalid_home_reason) else $reason end)},invalidity:null,
          reconcile_inventory:(if $summary_sampled then $summary.invalidity else null end),
          provenance:{selected:$provenance,structured_home:($home | if . == "" then null else . end),parent_event_role:"fallback-only-not-current"},
          freshness:{status:$freshness,observed_at:$observed,age_seconds:$event_age},
          active_children:[],decisions_open:[],holds:[],queued:[],landed:[],endpoints:[],counts:{active_children:0,decisions_open:0,holds:0,queued:0,landed:0,endpoints:0},omitted:[],
          parent_event:{raw:$event_raw,note:$event_note,age_seconds:$event_age,open_activities:$activities,open_decisions:$decisions,activity_scan:$activity_scan},
-         terminal_evidence:$terminal,contradiction:false}' >> "$records_file" || return 1
+         terminal_evidence:$terminal,contradiction:false}
+        | if ($remote | not) then withhold_all_inventory
+          elif $summary_sampled and ($summary | inventory_unavailable("decisions_open")) then withhold_inventory(["decisions_open"])
+          else . end
+        | if $remote and .reconcile_inventory.kind == "unstructured_current" then mark_inventory_unavailable(["landed"])
+          else . end
+        | disclose_backlog_gaps(.reconcile_inventory.kind)' >> "$records_file" || return 1
     fi
   done <<EOF
 $rows
@@ -2088,6 +2251,150 @@ EOF
     "$records_file" > "$output_file"
 }
 
+snapshot_read_checkout() {
+  local deadline=$1 now remaining
+  shift
+  now=$(fm_monotonic_ms) || return 1
+  remaining=$((deadline - now))
+  [ "$remaining" -gt 0 ] || return 1
+  fm_run_timed --kill "$(fm_timeout_seconds "$remaining")" \
+    node "$SCRIPT_DIR/fm-checkout-observation.mjs" "$@" 2>/dev/null
+}
+
+snapshot_observe_checkouts() {
+  local rows=$1 deadline=$2 id branch head receipt now total=0
+  local i=0 end batches batch_deadline
+  local concurrency=$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))
+  local -a ids=() branches=() heads=() pids
+  while IFS=$'\t' read -r id branch head; do
+    [ -n "$id" ] && [ -n "$head" ] || continue
+    ids+=("$id")
+    branches+=("$branch")
+    heads+=("$head")
+    total=$((total + 1))
+  done <<< "$rows"
+  while [ "$i" -lt "$total" ]; do
+    now=$(fm_monotonic_ms) && [ "$now" -lt "$deadline" ] || break
+    batches=$(( (total - i + concurrency - 1) / concurrency ))
+    batch_deadline=$((now + (deadline - now) / batches))
+    end=$((i + concurrency))
+    pids=()
+    for ((; i<total && i<end; i++)); do
+      id=${ids[i]}
+      receipt="$JSON_TRANSPORT_DIR/$id.checkout.json"
+      (trap - EXIT
+       snapshot_read_checkout "$batch_deadline" observe "$(meta_value "$SNAPSHOT_TASK_DIR/$id.meta" worktree)" \
+         "${branches[i]}" "${heads[i]}" "$SCRIPT_DIR/fm-nm-run-lib.sh" || true) > "$receipt" &
+      pids+=("$!")
+    done
+    snapshot_wait_current_reads "${pids[@]}" || return 1
+  done
+}
+
+snapshot_revalidate_task_observations() {  # <tasks-file> [secondmate-current-file]
+  local tasks_file=$1 current_file=${2:-} rows no_status='{}' no_activities
+  local rows_file="$JSON_TRANSPORT_DIR/acceptance-rows" accepted="$JSON_TRANSPORT_DIR/acceptance.json"
+  local receipt started confirm_deadline
+  local -a receipts=()
+  local budget_ms=$((10#$FM_SNAPSHOT_CREW_STATE_TIMEOUT * 1000))
+  rows=$(jq -nr \
+    --slurpfile tasks "$tasks_file" --slurpfile current "${current_file:-/dev/null}" '
+    [ ($tasks[0][] | select(.kind != null and .remote == null)
+         | [.id, .current_state.run_checkout.branch, .current_state.run_checkout.head]),
+      ($current[0].records[]? | select(.remote == false) | [.id]) ]
+    | unique_by(.[0])[] | @tsv
+  ') || return 1
+  printf '%s\n' "$rows" > "$rows_file" || return 1
+  : > "$UNVERIFIED_TASK_IDS_FILE" || return 1
+  started=$(fm_monotonic_ms) || return 1
+  local reserve_ms=$((budget_ms >= 4000 ? 1000 : budget_ms / 4))
+  confirm_deadline=$((started + budget_ms - reserve_ms / 2))
+  snapshot_observe_checkouts "$rows" "$((started + budget_ms - 2 * reserve_ms))" || return 1
+  for receipt in "$JSON_TRANSPORT_DIR/"*.checkout.json; do
+    [ ! -s "$receipt" ] || receipts+=("$receipt")
+  done
+  (
+    export -f backlog_json
+    export BACKLOG SNAPSHOT_TODAY SNAPSHOT_NOW FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS
+    node "$SCRIPT_DIR/fm-checkout-observation.mjs" confirm "$((10#$FM_SNAPSHOT_LOCAL_READ_CONCURRENCY))" \
+      "$((confirm_deadline - reserve_ms / 2))" "$((confirm_deadline - reserve_ms / 8))" \
+      "$rows_file" "$SNAPSHOT_TASK_DIR" "$STATE" "$BACKLOG_AFTER_JSON_FILE" ${receipts[@]+"${receipts[@]}"}
+  ) > "$accepted" 2>/dev/null || return 1
+  jq -r --rawfile rows "$rows_file" '
+    (.metadata // {}) as $verified
+    | $rows | split("\n")[] | select(length > 0) | split("\t")[0] as $id
+    | select($verified[$id].state != "current") | $id
+  ' "$accepted" > "$UNVERIFIED_TASK_IDS_FILE" || return 1
+  if [ -s "$UNVERIFIED_TASK_IDS_FILE" ]; then
+    no_status=$(status_event_json "") || return 1
+  fi
+
+  jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --argjson no_status "$no_status" \
+    --slurpfile accepted "$accepted" "$FM_REFUSED_METADATA_JQ"'
+    ($unverified | split("\n")) as $ids
+    | (($accepted[0].checkouts // []) | map({key:.,value:true}) | from_entries) as $checkouts
+    | ($accepted[0].metadata // {}) as $metadata
+    | def restore_decisions:
+        .current_state.durable_decisions as $open
+        | .hints += {open_decisions:$open,pending_decision:any($open[]; .verb == "needs-decision"),
+                     blocked_event:any($open[]; .verb == "blocked")};
+    map(if $metadata[.id].state == "refused" then
+        refused_task($no_status; .current_state.observed_at)
+      elif .kind != null and .remote == null and (.id as $id | $ids | index($id) != null) then
+        .current_state += {state:"unknown",source:"none",raw:""}
+        | .endpoint += {exists:null,agent_alive:"unknown",status:"unknown"}
+        | .paths.report.present = false
+        | .hints.scout_report_present = false
+        | if $metadata[.id].state == "replaced" then
+            .current_state.detail = "task generation changed during snapshot"
+            | .paths.status_log += ($no_status | del(.path))
+            | if .pr.source == "status_event" then .pr = {url:null,source:"absent"} else . end
+            | .hints += {pending_decision:false,blocked_event:false,open_decisions:[],last_event_text:""}
+          else
+            .current_state.detail = "task generation could not be revalidated during snapshot"
+            | restore_decisions
+          end
+      elif .current_state.run_checkout != null and $checkouts[.id] != true then
+        if .current_state.state == "blocked" and .current_state.source == "status-log" then .
+          else .current_state += {state:"unknown",source:"none",detail:"worktree checkout could not be revalidated",raw:""} end
+        | restore_decisions
+      else . end | del(.current_state.run_checkout,.current_state.durable_decisions))
+  ' "$tasks_file" > "$tasks_file.checked" && mv -- "$tasks_file.checked" "$tasks_file" || return 1
+  [ -n "$current_file" ] || return 0
+  [ -s "$UNVERIFIED_TASK_IDS_FILE" ] || return 0
+  no_activities=$(bounded_parent_activities_json "" false) || return 1
+  jq --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" --slurpfile tasks "$tasks_file" --slurpfile accepted "$accepted" \
+    --argjson no_activities "$no_activities" \
+    "$FM_HOME_SUMMARY_DURABLE_JQ_DEFS$FM_SECONDMATE_DURABLE_JQ_DEFS$FM_REFUSED_METADATA_JQ"'
+    ($unverified | split("\n")) as $ids
+    | ($tasks[0] | map(select(.current_state.state == "unknown")
+       | {key:.id,value:.current_state.detail}) | from_entries) as $reasons
+    | ($accepted[0].metadata // {}) as $metadata
+    | .records |= map(if .remote == false and (.id as $id | $ids | index($id) != null) then
+        $metadata[.id].state as $generation
+        | ($generation == "replaced" or $generation == "refused") as $replaced
+        | .current = {state:"unknown",reason:($reasons[.id] //
+            (if $generation == "refused" then metadata_refused_reason
+             elif $replaced then "task generation changed during snapshot"
+             else "task generation could not be revalidated during snapshot" end))}
+        | if .provenance.summary_source == "local-ledger" and (durable_inventory_valid | not) then
+            .provenance = {selected:"unknown",structured_home:.home,parent_event_role:"fallback-only-not-current"}
+            | .freshness += {status:"unknown",age_seconds:null}
+            | . + {invalidity:null,omitted:[]}
+          else . end
+        | if .provenance.summary_source == "local-ledger" then retain_durable_inventory(true)
+          else withhold_all_inventory | discard_current_evidence end
+        | if $replaced then .parent_event = {raw:"",note:"",age_seconds:null,open_activities:[],
+                           open_decisions:[],activity_scan:$no_activities}
+          else .parent_event.open_activities = [] end
+        | if .provenance.selected == "parent-event-fallback" then
+            .provenance.selected = "unknown"
+            | .freshness += {status:"unknown",age_seconds:null}
+          else . end
+      else . end)
+  ' "$current_file" > "$current_file.checked" && mv -- "$current_file.checked" "$current_file"
+}
+
 secondmate_landed_from_current_json() {  # <secondmate-current-json-file> <output-file>
   jq -n --slurpfile current "$1" '
     ($current[0]) as $current
@@ -2097,7 +2404,7 @@ secondmate_landed_from_current_json() {  # <secondmate-current-json-file> <outpu
       | $mate.landed[]
       | . + {home:$mate.home,home_id:$mate.id,remote:$mate.remote}],
      truncated:[ $current.records[]
-       | select(.provenance.selected == "structured-home" and (.counts.landed > (.landed | length)))
+       | select(.provenance.selected == "structured-home" and .counts.landed > (.landed | length))
        | .home],
      unreadable:[ $current.records[]
        | select(.current.state == "unknown" and .provenance.selected != "structured-home")
@@ -2131,39 +2438,58 @@ for SNAPSHOT_ATTEMPT in 1 2 3; do
   prefetch_task_current_states || { echo "fm-fleet-snapshot: task observation failed" >&2; exit 1; }
   TASKS_JSON=$(task_json_lines) || { echo "fm-fleet-snapshot: task snapshot failed" >&2; exit 1; }
   PENDING_TEARDOWNS_JSON=$(snapshot_pending_teardowns_json) || { echo "fm-fleet-snapshot: teardown observation failed" >&2; exit 1; }
+
   BACKLOG_AFTER_JSON=$(backlog_json) || { echo "fm-fleet-snapshot: backlog read failed" >&2; exit 1; }
-  [ "$BACKLOG_JSON" != "$BACKLOG_AFTER_JSON" ] || break
+  if [ "$BACKLOG_JSON" = "$BACKLOG_AFTER_JSON" ]; then
+    JSON_TRANSPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.XXXXXX") \
+      || { echo "fm-fleet-snapshot: temporary transport directory creation failed" >&2; exit 1; }
+    BACKLOG_JSON_FILE="$JSON_TRANSPORT_DIR/backlog.json"
+    BACKLOG_AFTER_JSON_FILE="$JSON_TRANSPORT_DIR/backlog-after.json"
+    TASKS_JSON_FILE="$JSON_TRANSPORT_DIR/tasks.json"
+    UNVERIFIED_TASK_IDS_FILE="$JSON_TRANSPORT_DIR/unverified-task-ids"
+    printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
+      || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
+    printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
+      || { echo "fm-fleet-snapshot: temporary task file write failed" >&2; exit 1; }
+    REGISTERED_CHECK_IDS=$(registered_check_ids_json "$BACKLOG_JSON_FILE") \
+      || { echo "fm-fleet-snapshot: registered check observation failed" >&2; exit 1; }
+
+    if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
+      snapshot_revalidate_task_observations "$TASKS_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
+    else
+      SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
+      SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
+      scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
+      secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
+      snapshot_revalidate_task_observations "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
+        || { echo "fm-fleet-snapshot: task observation validation failed" >&2; exit 1; }
+    fi
+
+    if [ "$BACKLOG_JSON" = "$(<"$BACKLOG_AFTER_JSON_FILE")" ] \
+      && jq -e '.backlogChanged == false' "$JSON_TRANSPORT_DIR/acceptance.json" >/dev/null; then
+      break
+    fi
+    cleanup_json_files || exit 1
+  fi
   if [ "$SNAPSHOT_ATTEMPT" = 3 ]; then
     echo "fm-fleet-snapshot: backlog changed during task observations; snapshot unavailable" >&2
     exit 1
   fi
 done
 
-JSON_TRANSPORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-fleet-snapshot.XXXXXX") \
-  || { echo "fm-fleet-snapshot: temporary transport directory creation failed" >&2; exit 1; }
-BACKLOG_JSON_FILE="$JSON_TRANSPORT_DIR/backlog.json"
-TASKS_JSON_FILE="$JSON_TRANSPORT_DIR/tasks.json"
-MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
-SCOUT_REPORTS_JSON_FILE="$JSON_TRANSPORT_DIR/scout-reports.json"
-SECONDMATE_CURRENT_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-current.json"
-SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
-printf '%s\n' "$BACKLOG_JSON" > "$BACKLOG_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: temporary backlog file write failed" >&2; exit 1; }
-printf '%s\n' "$TASKS_JSON" > "$TASKS_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: temporary task file write failed" >&2; exit 1; }
-
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
-  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" \
+  secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
   exit 0
 fi
 
-scout_report_lines > "$SCOUT_REPORTS_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: scout report snapshot failed" >&2; exit 1; }
-main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" > "$MAIN_INVENTORY_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
-secondmate_current_json "$TASKS_JSON_FILE" "$SECONDMATE_CURRENT_JSON_FILE" \
-  || { echo "fm-fleet-snapshot: registered secondmate aggregation failed" >&2; exit 1; }
+MAIN_INVENTORY_JSON_FILE="$JSON_TRANSPORT_DIR/main-inventory.json"
+SECONDMATE_LANDED_JSON_FILE="$JSON_TRANSPORT_DIR/secondmate-landed.json"
+main_inventory_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" "$REGISTERED_CHECK_IDS" "$SECONDMATE_CURRENT_JSON_FILE" \
+  > "$MAIN_INVENTORY_JSON_FILE" || { echo "fm-fleet-snapshot: main inventory summary failed" >&2; exit 1; }
 secondmate_landed_from_current_json "$SECONDMATE_CURRENT_JSON_FILE" "$SECONDMATE_LANDED_JSON_FILE" \
   || { echo "fm-fleet-snapshot: secondmate landed projection failed" >&2; exit 1; }
 
@@ -2179,17 +2505,20 @@ jq -n \
   --slurpfile tasks "$TASKS_JSON_FILE" \
   --slurpfile main_inventory "$MAIN_INVENTORY_JSON_FILE" \
   --slurpfile scout_reports "$SCOUT_REPORTS_JSON_FILE" \
+  --rawfile unverified "$UNVERIFIED_TASK_IDS_FILE" \
   --slurpfile secondmate_current "$SECONDMATE_CURRENT_JSON_FILE" \
   --slurpfile secondmate_landed "$SECONDMATE_LANDED_JSON_FILE" \
   '($backlog[0]) as $backlog
    | ($tasks[0]) as $tasks
    | ($main_inventory[0]) as $main_inventory
    | ($scout_reports[0]) as $scout_reports
+   | ($unverified | split("\n")) as $unverified_ids
    | ($secondmate_current[0]) as $secondmate_current
    | ($secondmate_landed[0]) as $secondmate_landed
    | def backlog_by_id($id): ($backlog.records[]? | select(.structured == true and .id == $id) | .) // null;
-   def task_by_id($id): ($tasks[]? | select(.id == $id) | .) // null;
-   def report_kind($id): (task_by_id($id).kind // backlog_by_id($id).kind // "scout");
+   def report_kind($id):
+     ((if ($unverified_ids | index($id)) == null then ($tasks[]? | select(.id == $id) | .kind) // null
+       else null end) // backlog_by_id($id).kind // "scout");
    {
      schema:"fm-fleet-snapshot.v1",
      generated:$generated,

@@ -8,7 +8,7 @@ Herdr provides the terminal session while Treehouse continues to provide task wo
 
 ## Setup
 
-Pick Herdr when you want native busy, idle, and blocked state and accept the active limits below.
+Pick Herdr for native agent state and watcher events, subject to the [worker reporting and lifecycle rules](architecture.md#busy-state-is-semantic-per-adapter).
 
 Prerequisites:
 

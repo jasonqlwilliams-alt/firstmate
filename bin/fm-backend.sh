@@ -360,6 +360,49 @@ fm_meta_get() {  # <meta-file> <key>
   printf '%s' "$value"
 }
 
+fm_backend_metadata_parent_is_observable() {  # <metadata-path>
+  local metadata=$1 state_dir state_parent
+  [[ "$metadata" = /* ]] || metadata="$PWD/$metadata"
+  state_dir=${metadata%/*}
+  state_dir=${state_dir:-/}
+  if [ -d "$state_dir" ]; then
+    [ -x "$state_dir" ]
+  else
+    state_parent=${state_dir%/*}
+    state_parent=${state_parent:-/}
+    [ -d "$state_parent" ] && [ -x "$state_parent" ] \
+      && [ ! -e "$state_dir" ] && [ ! -L "$state_dir" ]
+  fi
+}
+
+fm_backend_metadata_is_refused() {  # <metadata-path>
+  [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }
+}
+
+fm_backend_metadata_generation_is_current() {  # <captured-meta> <live-meta>
+  local captured_meta=$1 current_meta=$2 captured_gen current_gen captured_contents current_contents
+  [ ! -f "$captured_meta.refused" ] || return 3
+  if fm_backend_metadata_is_refused "$captured_meta" || fm_backend_metadata_is_refused "$current_meta"; then
+    return 3
+  fi
+  fm_backend_metadata_parent_is_observable "$current_meta" || return 2
+  if [ ! -e "$captured_meta" ]; then
+    [ ! -e "$current_meta" ]
+    return
+  fi
+  [ -e "$current_meta" ] || return 1
+  [ -f "$captured_meta" ] && [ -f "$current_meta" ] || return 2
+  captured_gen=$(fm_meta_get "$captured_meta" spawn_gen)
+  if [ -n "$captured_gen" ]; then
+    current_gen=$(sed -n '/^spawn_gen=/p' "$current_meta") || return 2
+    [ "${current_gen##*$'\n'}" = "spawn_gen=$captured_gen" ]
+  else
+    captured_contents=$(sed '/^pr=/d; /^pr_head=/d' "$captured_meta") || return 2
+    current_contents=$(sed '/^pr=/d; /^pr_head=/d' "$current_meta") || return 2
+    [ "$current_contents" = "$captured_contents" ]
+  fi
+}
+
 # fm_task_tmp_private_root: the single ownership check for a task's recorded
 # private temp root (meta tasktmp=). Prints its device:inode and physical path
 # on separate lines for an owned, non-legacy directory.
@@ -1029,16 +1072,12 @@ fm_backend_worktree_path() {  # <backend> <worktree-id>
 # fm_backend_busy_state: semantic busy/idle/unknown for backends that expose
 # native agent-state (herdr-addendum "busy state" row - the first backend
 # where this gets real semantics beyond pane-regex). Backends with no such
-# primitive (tmux) report unknown. Callers own the fallback policy: fm-watch.sh
-# uses unknown as the cue for harness-scoped pane-tail detection, while
-# fm-crew-state.sh also corroborates native idle verdicts with the recorded
-# harness's signature before treating a no-run crew as not busy.
+# primitive (tmux) report unknown.
 fm_backend_busy_state() {  # <backend> <target>
-  local backend=$1
-  shift
+  local backend=$1 target=$2
   fm_backend_source "$backend" || { printf 'unknown'; return 0; }
   case "$backend" in
-    herdr) fm_backend_herdr_busy_state "$@" ;;
+    herdr) fm_backend_herdr_busy_state "$target" ;;
     *) printf 'unknown' ;;
   esac
 }
@@ -1268,12 +1307,10 @@ fm_backend_codex_agent_pid() {  # <backend> <target>
     comm=$(LC_ALL=C ps -p "$pid" -o comm= 2>/dev/null) || return 1
     comm=${comm#"${comm%%[![:space:]]*}"}
     comm=${comm%"${comm##*[![:space:]]}"}
-    case "${comm##*/}" in
-      codex|codex-rs|codex-cli)
-        [ -z "$selected" ] || return 1
-        selected=$pid
-        ;;
-    esac
+    if fm_agent_process_is_native_codex "$comm"; then
+      [ -z "$selected" ] || return 1
+      selected=$pid
+    fi
   done
   [ -n "$selected" ] || return 1
   [ "$(fm_backend_agent_state "$backend" "$target")" = alive ] || return 1
@@ -1374,6 +1411,86 @@ fm_backend_agent_state() {  # <backend> <target> [<expected-home>]
   esac
 }
 
+fm_backend_secondmate_recorded_home() {  # <meta-file>
+  local meta=$1 line path canonical='' resolved
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      home=*|worktree=*) path=${line#*=} ;;
+      *) continue ;;
+    esac
+    case "$path" in
+      '') continue ;;
+      /*) resolved=$(cd -- "$path" 2>/dev/null && pwd -P) || return 1 ;;
+      *) return 1 ;;
+    esac
+    [ -z "$canonical" ] || [ "$canonical" = "$resolved" ] || return 1
+    canonical=$resolved
+  done < "$meta"
+  [ -n "$canonical" ] && printf '%s' "$canonical"
+}
+
+fm_backend_observed_agent_state() {  # <local-secondmate-meta> <id> <registry> [registry-max-bytes]
+  local meta=$1 id=$2 registry=$3 registry_limit=${4:-} backend target harness home observation
+  [ -f "$meta" ] && [ ! -L "$meta" ] || { printf 'unverified'; return 0; }
+  [ "$(fm_backend_meta_exact_value "$meta" kind)" = secondmate ] \
+    && [ -z "$(fm_meta_get "$meta" remote_host)" ] || { printf 'unverified'; return 0; }
+  backend=$(fm_backend_of_meta "$meta")
+  target=$(fm_backend_meta_exact_value "$meta" window) || { printf 'unverified'; return 0; }
+  case "$backend" in
+    tmux|herdr|zellij) ;;
+    *) printf 'unverified'; return 0 ;;
+  esac
+  fm_backend_source "$backend" || { printf 'unverified'; return 0; }
+  case "$backend" in
+    zellij)
+      observation=$(fm_backend_zellij_report_endpoint_state "$target" "fm-$id")
+      case "$observation" in
+        present|missing) printf '%s' "$observation" ;;
+        *) printf 'unverified' ;;
+      esac
+      ;;
+    tmux)
+      harness=$(fm_backend_meta_exact_value "$meta" harness) || harness=
+      case "$(fm_backend_tmux_observed_agent_state "$target")" in
+        present)
+          case "$harness" in
+            claude|codex|grok|opencode) ;;
+            *) printf 'present'; return 0 ;;
+          esac
+          printf 'present\n'
+          ;;
+        missing) printf 'missing'; return 0 ;;
+        *) printf 'unverified'; return 0 ;;
+      esac
+      home=$(fm_backend_secondmate_recorded_home "$meta") || home=
+      # shellcheck source=bin/fm-ff-lib.sh
+      . "$FM_BACKEND_LIB_DIR/fm-ff-lib.sh"
+      if [ -n "$home" ] \
+        && secondmate_registry_validate_bindings "$registry" resolve_path "$id" "" "$registry_limit" \
+        && [ "$SECONDMATE_REGISTRY_MATCH_REMOTE" -eq 0 ] \
+        && validate_secondmate_home "$id" "$SECONDMATE_REGISTRY_MATCH_HOME" \
+        && [ "$home" = "$VALIDATED_HOME" ]; then
+        fm_backend_tmux_observed_agent_state "$target" "$harness" "$home"
+      else
+        fm_backend_tmux_observed_agent_state "$target"
+      fi
+      ;;
+    herdr)
+      if fm_backend_herdr_parse_target "$target"; then
+        case "$(fm_backend_herdr_pane_identity_state "$FM_BACKEND_HERDR_SESSION" "$FM_BACKEND_HERDR_PANE" cwd "$meta" secondmate-meta)" in
+          match) printf 'present'; return 0 ;;
+          missing|mismatch) printf 'missing'; return 0 ;;
+        esac
+        if [ "$(fm_backend_herdr_server_running_state "$FM_BACKEND_HERDR_SESSION")" = stopped ]; then
+          printf 'missing'
+          return 0
+        fi
+      fi
+      printf 'unverified'
+      ;;
+  esac
+}
+
 # Backward-compatible three-state view for existing callers. An
 # authoritatively missing endpoint is confidently not a live agent, while every
 # ambiguous, unreadable, or unverified result stays unknown.
@@ -1411,6 +1528,15 @@ fm_backend_endpoint_state() {  # <backend> <target> <expected-label>
     zellij) fm_backend_zellij_endpoint_state "$target" "$expected_label" ;;
     *) printf 'unreadable' ;;
   esac
+}
+
+fm_backend_report_endpoint_state() {  # <backend> <target> <expected-label>
+  if [ "$1" = zellij ]; then
+    fm_backend_source zellij || { printf 'unreadable'; return 0; }
+    fm_backend_zellij_report_endpoint_state "$2" "$3"
+  else
+    fm_backend_endpoint_state "$@"
+  fi
 }
 
 # --- native event push (backend-extensible) ---------------------------------

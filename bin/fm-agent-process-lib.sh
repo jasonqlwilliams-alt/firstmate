@@ -18,6 +18,72 @@
 # shellcheck source=bin/fm-gemini-lib.sh
 . "$(dirname -- "${BASH_SOURCE[0]}")/fm-gemini-lib.sh"
 
+fm_agent_process_is_native_codex() {  # <executable>
+  case "${1##*/}" in
+    codex|codex-rs|codex-cli) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_agent_process_matches_harness() {  # <expected-harness> <name> <argv0>
+  local expected=$1 path base
+  case "$expected" in
+    codex)
+      fm_agent_process_is_native_codex "$2" || fm_agent_process_is_native_codex "$3" \
+        || [ "${2##*/}" = codex-aarch64-apple-darwin ] || [ "${3##*/}" = codex-aarch64-apple-darwin ]
+      return
+      ;;
+  esac
+  for path in "$2" "$3"; do
+    base=${path##*/}
+    case "$expected:${base#-}" in
+      claude:claude|opencode:opencode|grok:grok)
+        return 0 ;;
+      claude:[0-9]*)
+        [[ "$path" =~ /share/claude/versions/[0-9]+\.[0-9]+\.[0-9]+$ ]] && return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+fm_agent_process_cwd() {  # <pid> <proc-directory> <use-proc>
+  local cwd
+  if [ "$3" -eq 1 ]; then
+    cwd=$2/cwd
+  else
+    cwd=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p') || return 1
+    [[ "$cwd" = /* && "$cwd" != *$'\n'* ]] || return 1
+  fi
+  cd -- "$cwd" 2>/dev/null && pwd -P
+}
+
+fm_agent_process_state_at_home() {  # <pid> <expected-harness> <canonical-home>
+  local pid=$1 harness=$2 home=$3 proc start name argv0='' cwd verdict use_proc=0
+  [ -n "$home" ] && [ -n "$harness" ] || return 1
+  start=$(fm_pid_start_time "$pid") || return 1
+  proc=${FM_PROC_ROOT_OVERRIDE:-/proc}/$pid
+  if [ -r "$proc/comm" ]; then use_proc=1; fi
+  cwd=$(fm_agent_process_cwd "$pid" "$proc" "$use_proc") || return 1
+  [ "$cwd" = "$home" ] && fm_session_lock_start_matches "$pid" "$start" || return 1
+  if [ "$use_proc" -eq 1 ]; then
+    IFS= read -r name < "$proc/comm" || return 1
+    IFS= read -r -d '' argv0 < "$proc/cmdline" || return 1
+  else
+    name=$(LC_ALL=C ps -p "$pid" -o ucomm= 2>/dev/null) || return 1
+    name=${name#"${name%%[![:space:]]*}"}
+  fi
+  if [ "$(fm_agent_process_classify "$name" "$argv0" '')" = shell ]; then
+    verdict=shell
+  elif fm_agent_process_matches_harness "$harness" "$name" "$argv0"; then
+    verdict=agent
+  else
+    return 1
+  fi
+  cwd=$(fm_agent_process_cwd "$pid" "$proc" "$use_proc") || return 1
+  [ "$cwd" = "$home" ] && fm_session_lock_start_matches "$pid" "$start" && printf '%s' "$verdict"
+}
+
 # fm_agent_process_classify_name: the single owner of the process-name
 # vocabulary shared by every liveness signal - `agent` for a verified harness,
 # `shell` for an idle login/interactive shell, `other` for anything else.

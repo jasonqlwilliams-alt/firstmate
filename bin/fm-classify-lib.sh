@@ -154,6 +154,59 @@ status_is_terminal_verb() {
   esac
 }
 
+status_requires_current_launch_evidence() {  # <backend>
+  case "$1" in
+    tmux|herdr|zellij|orca|cmux) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+status_reports_daemon_socket_down() {  # <line> [daemon-status]
+  local line
+  line=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  if [ "${2:-}" = daemon-status ]; then
+    case "$line" in
+      'connection refused'|'socket is missing'|'daemon is not running'|'daemon not running') return 0 ;;
+    esac
+  fi
+  case "$line" in
+    *daemon*|*no-mistakes*) ;;
+    *) return 1 ;;
+  esac
+  case "$line" in
+    *"connection refused"*|*"connections refused"*|*"socket refused connection"*|*"socket refuses connection"*|*"socket refusing connection"*|*"socket missing"*|*"socket is missing"*|*"missing socket"*) return 0 ;;
+  esac
+  return 1
+}
+
+status_daemon_socket_blocker_note() {  # <key-tab-verb-tab-note> [history|qualified-only]
+  local fields=${1#*$'\t'} key=${1%%$'\t'*} note lowered
+  [ "${fields%%$'\t'*}" = blocked ] || return 1
+  note=${fields#*$'\t'}
+  lowered=$(printf '%s' "$note" | tr '[:upper:]' '[:lower:]')
+  case "$lowered" in
+    'no-mistakes daemon '*|'no-mistakes daemon:'*)
+      while [[ "$lowered" == 'no-mistakes daemon '* || "$lowered" == 'no-mistakes daemon:'* ]]; do
+        lowered=${lowered#'no-mistakes daemon'}
+        lowered=${lowered#:}
+        lowered=${lowered#"${lowered%%[![:space:]]*}"}
+      done ;;
+    *)
+      case "${2:-}:$key:$lowered" in
+        history:default:'daemon is not running'|history:default:'daemon not running'|\
+        history:pipeline:'daemon is not running'|history:pipeline:'daemon not running'|\
+        ':pipeline:daemon is not running'|':pipeline:daemon not running') ;;
+        *) return 1 ;;
+      esac ;;
+  esac
+  case "$lowered" in
+    'daemon is not running'|'daemon not running'|'connection refused'*|'connections refused'*|'socket connection refused'*|\
+    'socket refused connection'*|'socket refuses connection'*|'socket refusing connection'*|\
+    'socket missing'*|'socket is missing'*|'missing socket'*) printf '%s' "$note" ;;
+    *) return 1 ;;
+  esac
+}
+
 # 0 if the given (last) status line matches a captain-relevant verb.
 # Verb-aware by default: terminal verbs always match; nonterminal progress verbs
 # (working, resolved, captain-held) and paused never match from free-text prose;
@@ -536,16 +589,60 @@ _fm_decision_fold_line() {  # <open-set> <status-line> <resolve-verb> <held-verb
 # before any read - a cheap builtin, unlike fm_wake_latest_event's O_NOFOLLOW
 # subprocess read, which exists for that function's much narrower payload-driven
 # path resolution rather than this directory-local glob.
-status_open_decisions() {  # <status-file>
-  local f=$1 line resolve held open=''
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+status_open_decisions() {  # <status-file> [with-outage-history]
+  local f=$1 mode=${2:-} line resolve held open='' outage_history=no opening
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
-  while IFS= read -r line || [ -n "$line" ]; do
-    _fm_decision_may_transition "$line" "$resolve" "$held" || continue
-    open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held")
-  done < "$f"
+  if [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      _fm_decision_may_transition "$line" "$resolve" "$held" || continue
+      open=$(_fm_decision_fold_line "$open" "$line" "$resolve" "$held")
+      if [ "$mode:$outage_history" = with-outage-history:no ]; then
+        opening=${open%$'\n'}
+        if status_daemon_socket_blocker_note "${opening##*$'\n'}" history >/dev/null; then
+          outage_history=yes
+        fi
+      fi
+    done < "$f"
+  fi
+  if [ "$mode" = with-outage-history ]; then
+    printf '%s\n' "$outage_history"
+  fi
   printf '%s' "$open"
+}
+
+status_capture_file() {  # <source> <private-destination>
+  local source=$1 destination=$2
+  [ -e "$source" ] || [ -L "$source" ] || return 0
+  [ ! -L "$source" ] && [ -f "$source" ] && [ -r "$source" ] || return 1
+  node - "$source" "$destination" 2>/dev/null <<'NODE' && return 0
+const fs = require('node:fs');
+const { pipeline } = require('node:stream');
+const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+const [source, destination] = process.argv.slice(2);
+
+// Open without following links, then validate and read the same descriptor.
+if (!O_NOFOLLOW || !O_NONBLOCK) process.exit(1);
+const descriptor = fs.openSync(source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+const facts = fs.fstatSync(descriptor);
+if (!facts.isFile()) {
+  fs.closeSync(descriptor);
+  process.exit(1);
+}
+pipeline(
+  fs.createReadStream(null, { fd: descriptor }),
+  fs.createWriteStream(destination, { flags: 'wx', mode: 0o600 }),
+  (error) => {
+    if (error) {
+      process.exitCode = 1;
+      return;
+    }
+    fs.utimesSync(destination, facts.atime, facts.mtime);
+  }
+);
+NODE
+  rm -f -- "$destination"
+  return 1
 }
 
 # 0 when <key> has a record in a folded "<key>\t<verb>\t<note>" open set.
@@ -1942,7 +2039,7 @@ status_span_has_actionable() {  # <status-file> <start-offset>
 crew_absorb_class() {  # <id>
   local id=$1 line state src
   [ -n "$id" ] || { printf 'none'; return; }
-  line=$("$FM_CREW_STATE_BIN" "$id" 2>/dev/null) || true
+  line=$("$FM_CREW_STATE_BIN" "$id" action 2>/dev/null) || true
   case "$line" in state:*) ;; *) printf 'none'; return ;; esac
   state=${line#state: }; state=${state%% *}
   if [ "$state" = paused ]; then printf 'paused'; return; fi

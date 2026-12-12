@@ -2510,7 +2510,7 @@ fm_backend_herdr_server_running_state() {  # <session>
 # creation, independent of the shell's cwd, the agent process, and labels.
 # Secondmates launch directly in their home, so use canonical creation cwd.
 # A missing or malformed identity never confirms ownership or absence.
-fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding]
+fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <expected> [binding|secondmate-meta]
   local session=$1 pane=$2 field=$3 expected=$4 detail=${5:-} info actual rc=0
   info=$(fm_backend_herdr_cli "$session" pane get "$pane" 2>&1) || rc=$?
   actual=$(printf '%s' "$info" | jq -esr --arg pane "$pane" --arg field "$field" --argjson rc "$rc" '
@@ -2527,6 +2527,9 @@ fm_backend_herdr_pane_identity_state() {  # <session> <pane> <terminal_id|cwd> <
   actual=${actual#value=}
   case "$field" in
     cwd)
+      if [ "$detail" = secondmate-meta ]; then
+        expected=$(fm_backend_secondmate_recorded_home "$expected") || { printf 'unreadable'; return 0; }
+      fi
       case "$expected" in /*) ;; *) printf 'unreadable'; return 0 ;; esac
       case "$actual" in /*) ;; *) printf 'unreadable'; return 0 ;; esac
       expected=$(cd -- "$expected" 2>/dev/null && pwd -P) || { printf 'unreadable'; return 0; }

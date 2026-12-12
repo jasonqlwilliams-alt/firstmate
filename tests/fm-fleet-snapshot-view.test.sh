@@ -11,12 +11,33 @@ VIEW="$ROOT/bin/fm-fleet-view.sh"
 TMP_ROOT=$(fm_test_tmproot fm-fleet-snapshot)
 
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
+FM_TEST_REAL_PS=$(command -v ps)
+export FM_TEST_REAL_PS
 
 make_fakebin() {  # <dir>
-  local fb
+  local fb meta cwd
   fb=$(fm_fakebin "$1")
+  for meta in "$1"/state/*.meta; do
+    grep -qx 'kind=secondmate' "$meta" 2>/dev/null || continue
+    cwd=$(sed -n 's/^worktree=//p' "$meta")
+    [ -d "$cwd" ] || continue
+    fm_test_record_proc "$fb/proc" 1001 codex "$cwd"
+    break
+  done
+  cat > "$fb/ps" <<'SH'
+#!/usr/bin/env bash
+if [ "$1 ${2:-}" = '-t fm-view-fixture' ]; then
+  name=$(cat "$FM_PROC_ROOT_OVERRIDE/1001/comm") || exit 1
+  printf '1001 1001 1001 %s\n' "$name"
+else
+  exec "$FM_TEST_REAL_PS" "$@"
+fi
+SH
   cat > "$fb/no-mistakes" <<'SH'
 #!/usr/bin/env bash
+if [ "$*" = 'axi status' ] && [ -f .git/fm-fixture-run ]; then
+  cat .git/fm-fixture-run
+fi
 exit 0
 SH
   cat > "$fb/tmux" <<'SH'
@@ -39,8 +60,10 @@ case "${1:-}" in
       *) sed -n 's/^window=[^:]*://p' "${FM_HOME:?}"/state/*.meta ;;
     esac
     ;;
+  list-panes) printf '%%1\n' ;;
   display-message)
     case "$*" in
+      *pane_tty*) if [ -f "${FM_PROC_ROOT_OVERRIDE:-/nonexistent}/1001/stat" ]; then printf '/dev/fm-view-fixture\n'; fi ;;
       *pane_current_command*)
         case "$target" in
           *dead-secondmate*) printf 'zsh\n' ;;
@@ -59,7 +82,7 @@ case "${1:-}" in
 esac
 exit 0
 SH
-  chmod +x "$fb/no-mistakes" "$fb/tmux"
+  chmod +x "$fb/no-mistakes" "$fb/tmux" "$fb/ps"
   printf '%s\n' "$fb"
 }
 
@@ -76,9 +99,17 @@ record_claude_idle() {  # <state-dir> <id>
     --source claude-hook --event stop
 }
 
+register_fixture_mate() {  # <parent> <id> <home>
+  mkdir -p "$3/bin"
+  printf '# Seeded Firstmate home\n' > "$3/AGENTS.md"
+  printf '%s\n' "$2" > "$3/.fm-secondmate-home"
+  printf -- '- %s - Fixture (home: %s; scope: local fixture; projects: alpha; added 2026-07-11)\n' \
+    "$2" "$3" >> "$1/data/secondmates.md"
+}
+
 write_fixture() {  # <home>
   local home=$1 fixture_gen
-  mkdir -p "$home/projects/alpha-worktree" "$home/projects/scout-worktree" "$home/secondmate-home"
+  mkdir -p "$home/projects/alpha-worktree" "$home/projects/scout-worktree"
   cat > "$home/data/backlog.md" <<EOF
 ## In flight
 - [ ] scout-task - Scout Task data/scout-task/report.md (repo: alpha) (kind: scout) (since 2026-07-07)
@@ -104,9 +135,6 @@ EOF
     "yolo=off" \
     "pr=https://github.com/kunchenguid/firstmate/pull/9"
   printf 'needs-decision: choose an API shape\n' > "$home/state/ship-task.status"
-  # A working ship task proves it through its own semantic busy-state record
-  # (bin/fm-busy-lib.sh), which is what the snapshot's current-state read
-  # consults; rendered pane text is no longer a state source.
   fixture_gen=$("$ROOT/bin/fm-busy-event.sh" arm "$home/state" ship-task)
   "$ROOT/bin/fm-busy-event.sh" apply "$home/state" ship-task busy --gen "$fixture_gen" \
     --source claude-hook --event user-prompt-submit
@@ -119,14 +147,15 @@ EOF
     "mode=scout" \
     "yolo=off"
   printf 'done: report ready\n' > "$home/state/scout-task.status"
+  register_fixture_mate "$home" secondmate-task "$home-secondmate"
   fm_write_meta "$home/state/secondmate-task.meta" \
     "window=firstmate:fm-secondmate-task" \
-    "worktree=$home/secondmate-home" \
-    "project=$home/secondmate-home" \
+    "worktree=$home-secondmate" \
+    "project=$home-secondmate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$home-secondmate" \
     "projects=alpha, beta, gamma, "
   printf 'working: watching delegated scope\n' > "$home/state/secondmate-task.status"
   fm_write_meta "$home/state/cmux-task.meta" \
@@ -163,6 +192,8 @@ test_fixture_snapshot_json() {
   home=$(make_home fixture)
   write_fixture "$home"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e . >/dev/null || fail "snapshot must be valid JSON"
   ids=$(printf '%s' "$out" | jq -r '.tasks | map(.id) | join(",")')
@@ -170,13 +201,13 @@ test_fixture_snapshot_json() {
     || fail "task ordering must be stable by id, got $ids"
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "ship-task")
-    | .current_state.state == "working"
+    | .current_state.state == "unknown"
       and .current_state.source == "pane"
       and .pr.url == "https://github.com/kunchenguid/firstmate/pull/9"
       and .backlog.body_excerpt == "Preserve this detail for bearings."
-      and .hints.pending_decision == false
+      and .hints.pending_decision == true
       and .paths.status_log.kind == "event_history"
-  ' >/dev/null || fail "ship task state, PR, body, and stale event hints wrong"
+  ' >/dev/null || fail "ship task state, PR, body, and open decision hints wrong"
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "scout-task")
     | .paths.report.present == true
@@ -471,16 +502,16 @@ test_event_hints_follow_reconciled_current_state() {
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '
     def task($id): (.tasks[] | select(.id == $id));
-    task("active-decision").current_state.state == "parked"
+    task("active-decision").current_state.state == "unknown"
       and task("active-decision").hints.pending_decision == true
-      and task("active-blocked").current_state.state == "blocked"
+      and task("active-blocked").current_state.state == "unknown"
       and task("active-blocked").hints.blocked_event == true
-      and task("stale-decision").current_state.state == "working"
-      and task("stale-decision").hints.pending_decision == false
-      and task("stale-blocked").current_state.state == "working"
-      and task("stale-blocked").hints.blocked_event == false
-  ' >/dev/null || fail "event hints must follow reconciled current state"
-  pass "snapshot event hints follow reconciled current state"
+      and task("stale-decision").current_state.state == "unknown"
+      and task("stale-decision").hints.pending_decision == true
+      and task("stale-blocked").current_state.state == "unknown"
+      and task("stale-blocked").hints.blocked_event == true
+  ' >/dev/null || fail "unbound turn evidence cannot supersede open decisions"
+  pass "snapshot preserves open decisions when turn evidence is unbound"
 }
 
 test_scout_reports_include_teardown_reports() {
@@ -635,7 +666,7 @@ EOF
       and .paths.report.present == true
   ' >/dev/null || fail "bold task did not join to override-backed backlog and report"
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_DATA_OVERRIDE="$data" FM_PROJECTS_OVERRIDE="$projects" "$VIEW")
-  assert_contains "$view" "| bold-task | done / status-log | scout | alpha | tmux | present | $data/bold-task/report.md" \
+  assert_contains "$view" "| bold-task | unknown / pane | scout | alpha | tmux | present | $data/bold-task/report.md" \
     "view should render bold in-flight row from snapshot"
   assert_contains "$view" "| blocked-reason | Blocked Reason | beta | ship | queued-comma - waits on queued-comma | - |" \
     "view should render blocked reason without title metadata"
@@ -743,8 +774,10 @@ test_view_renders_snapshot() {
   home=$(make_home view)
   write_fixture "$home"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
-  assert_contains "$view" "| ship-task | working / pane | ship | alpha | tmux | present | https://github.com/kunchenguid/firstmate/pull/9" \
+  assert_contains "$view" "| ship-task | unknown / pane | ship | alpha | tmux | present | https://github.com/kunchenguid/firstmate/pull/9" \
     "view should render ship row from snapshot"
   assert_contains "$view" "| queued-task | Queued Task | alpha | ship | ship-task | -" \
     "view should render queued backlog row"
@@ -752,7 +785,7 @@ test_view_renders_snapshot() {
     "view should render done backlog row"
   assert_contains "$view" "bin/fm-send.sh fm-secondmate-task" \
     "view should show secondmate send guidance"
-  assert_contains "$view" "| secondmate-task | working / status-log | secondmate | $home/secondmate-home | tmux | present / alive |" \
+  assert_contains "$view" "| secondmate-task | unknown / none | secondmate | $home-secondmate | tmux | present / alive |" \
     "view should show secondmate endpoint agent liveness"
   assert_not_contains "$view" "fm-peek.sh fm-secondmate-task" \
     "view must not tell firstmate to routinely peek secondmates"
@@ -764,19 +797,25 @@ test_view_renders_dead_secondmate_agent_status() {
   home=$(make_home dead-secondmate)
   fm_write_meta "$home/state/dead-secondmate.meta" \
     "window=firstmate:fm-dead-secondmate" \
-    "project=$home/secondmate-home" \
+    "project=$home-secondmate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$home-secondmate" \
     "projects=alpha, beta"
   printf 'working: watching delegated scope\n' > "$home/state/dead-secondmate.status"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
+  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 zsh "$home"
   view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
-  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home/secondmate-home | tmux | present / dead |" \
+  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home-secondmate | tmux | present / unknown | - | $home-secondmate (absent) |" \
+    "view should leave agent state unknown when the recorded home is absent"
+  register_fixture_mate "$home" dead-secondmate "$home-secondmate"
+  fm_test_record_proc "$FM_PROC_ROOT_OVERRIDE" 1001 zsh "$home-secondmate"
+  view=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$VIEW")
+  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home-secondmate | tmux | present / dead |" \
     "view should distinguish a present secondmate endpoint from a dead agent"
-  assert_contains "$view" "| dead-secondmate | unknown / none | secondmate | $home/secondmate-home | tmux | present / dead | - | $home/secondmate-home (absent) |" \
-    "view should show a recorded missing secondmate home path"
   pass "fleet view renders secondmate agent liveness"
 }
 
@@ -816,18 +855,20 @@ test_open_decision_survives_later_unrelated_event() {
 test_secondmate_open_decision_survives_live_endpoint() {
   local home fakebin out
   home=$(make_home active-secondmate)
-  mkdir -p "$home/secondmate-home"
+  register_fixture_mate "$home" active-secondmate "$home-secondmate"
   fm_write_meta "$home/state/active-secondmate.meta" \
     "window=firstmate:fm-active-secondmate" \
-    "worktree=$home/secondmate-home" \
-    "project=$home/secondmate-home" \
+    "worktree=$home-secondmate" \
+    "project=$home-secondmate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$home-secondmate" \
     "projects=alpha"
   printf 'needs-decision [key=race]: choose ordering\n' > "$home/state/active-secondmate.status"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "active-secondmate")
@@ -891,14 +932,6 @@ test_open_decision_clears_on_keyed_resolution() {
   pass "durable fold clears a decision only on a keyed resolution"
 }
 
-# A COMPLETED scout report must never be read as a pending decision. A scout that
-# raised a needs-decision and then finished (done) - its report delivered, its
-# decision either answered or captured in the report for the captain - must surface
-# only as a report POINTER, not a reopened pending decision, even when the report
-# body and the stale status line contain decision-like prose. This is the Lavish-103
-# defect: a terminal single-owner task's stale, never-keyed-resolved needs-decision
-# must not linger as pending. Decisions come purely from the keyed fold reconciled
-# against the crew lifecycle; report prose never opens or reopens a decision.
 test_completed_scout_report_is_pointer_not_pending() {
   local home fakebin out
   home=$(make_home completed-scout)
@@ -911,8 +944,8 @@ test_completed_scout_report_is_pointer_not_pending() {
     "kind=scout" \
     "mode=scout"
   record_claude_idle "$home/state" lavish-103
-  # Stale needs-decision, then the scout finished (done). No keyed resolution.
-  printf 'needs-decision: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'needs-decision [key=approach]: adopt approach A or B for Lavish issue 103\n' > "$home/state/lavish-103.status"
+  printf 'resolved [key=approach]: selected approach A\n' >> "$home/state/lavish-103.status"
   printf 'done: report ready at data/lavish-103/report.md\n' >> "$home/state/lavish-103.status"
   # Completed report whose PROSE reads like the decision.
   printf '# Lavish 103\nThe open question is whether to adopt approach A or B.\nThis needs a captain decision. Recommendation: A.\n' > "$home/data/lavish-103/report.md"
@@ -920,12 +953,12 @@ test_completed_scout_report_is_pointer_not_pending() {
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '
     .tasks[] | select(.id == "lavish-103")
-    | .current_state.state == "done"
+    | .current_state.state == "unknown"
       and .hints.pending_decision == false
       and (.hints.open_decisions | length) == 0
       and .hints.scout_report_present == true
   ' >/dev/null || fail "a completed scout report must be a pointer, not a pending decision: $out"
-  pass "a completed scout's stale decision surfaces as a report pointer, not pending"
+  pass "the scout report stays visible after its decision is resolved"
 }
 
 # The complementary safety property: a scout still PARKED at a decision (its last
@@ -959,9 +992,13 @@ test_parked_scout_decision_stays_pending() {
 # in-flight children. They have no backlog rows, so they must not produce
 # unowned_current or terminal_in_flight. Ordinary crew/ship metas still do.
 test_home_summary_excludes_secondmate_from_child_inventory() {
-  local home fakebin out
+  local home mate fakebin out
   home=$(make_home summary-secondmate-only)
-  mkdir -p "$home/secondmate-home" "$home/projects/unowned" "$home/projects/terminal"
+  mate=$(make_home summary-secondmate-child)
+  mate=$(cd "$mate" && pwd -P)
+  mkdir -p "$mate/bin" "$home/projects/unowned" "$home/projects/terminal"
+  printf 'mate\n' > "$mate/.fm-secondmate-home"
+  printf '# Seeded Firstmate home\n' > "$mate/AGENTS.md"
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
 
@@ -969,26 +1006,34 @@ test_home_summary_excludes_secondmate_from_child_inventory() {
 
 ## Done
 EOF
+  cp "$home/data/backlog.md" "$mate/data/backlog.md"
+  printf -- '- mate - Fixture (home: %s; scope: delegated work; projects: alpha; added 2026-07-11)\n' \
+    "$mate" > "$home/data/secondmates.md"
   fm_write_meta "$home/state/mate.meta" \
     "window=firstmate:fm-mate" \
-    "worktree=$home/secondmate-home" \
-    "project=$home/secondmate-home" \
+    "worktree=$mate" \
+    "project=$mate" \
     "harness=codex" \
     "kind=secondmate" \
     "mode=secondmate" \
-    "home=$home/secondmate-home" \
+    "home=$mate" \
     "projects=alpha"
   printf 'working: watching delegated scope\n' > "$home/state/mate.status"
   fakebin=$(make_fakebin "$home")
+  local FM_PROC_ROOT_OVERRIDE="$fakebin/proc"
+  export FM_PROC_ROOT_OVERRIDE
+  PATH="$fakebin:$PATH" FM_HOME="$mate" "$ROOT/bin/fm-home-summary-refresh.sh" \
+    || fail "child ledger publication failed"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
     .schema == "fm-secondmate-home-summary.v1"
-      and .valid == true
-      and .reason == null
-      and .invalidity == {kind:null,ids:[]}
+      and .valid == false
+      and .invalidity == {kind:"child_current_unavailable",ids:["mate"]}
+      and any(.endpoints[]; .id == "mate" and .state == "unknown" and .source == "none"
+        and .endpoint.agent_alive == "alive")
       and (.invalidity.kind != "unowned_current")
       and (.invalidity.kind != "terminal_in_flight")
-  ' >/dev/null || fail "secondmate-only home with a clean backlog must be VALID: $out"
+  ' >/dev/null || fail "the live mate must keep its launch-unbound state unknown: $out"
 
   cat > "$home/data/backlog.md" <<'EOF'
 ## In flight
@@ -1001,11 +1046,10 @@ EOF
   printf 'done: delegated scope complete\n' > "$home/state/mate.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
-    .valid == true
-      and .reason == null
-      and .invalidity == {kind:null,ids:[]}
+    .valid == false
+      and .invalidity == {kind:"child_current_unavailable",ids:["mate"]}
       and (.invalidity.kind != "terminal_in_flight")
-  ' >/dev/null || fail "terminal secondmate with a matching in-flight row must not produce terminal_in_flight: $out"
+  ' >/dev/null || fail "historical completion with a matching in-flight row must not produce terminal_in_flight: $out"
 
   fm_write_meta "$home/state/unowned-ship.meta" \
     "window=firstmate:fm-unowned-ship" \
@@ -1014,7 +1058,7 @@ EOF
     "harness=claude" \
     "kind=ship" \
     "mode=no-mistakes"
-  record_claude_idle "$home/state" unowned-ship
+  fm_fixture_run_status "$home/projects/unowned" awaiting_approval
   printf 'needs-decision [key=unowned-ship]: choose a route\n' > "$home/state/unowned-ship.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
@@ -1040,7 +1084,7 @@ EOF
     "harness=claude" \
     "kind=ship" \
     "mode=no-mistakes"
-  record_claude_idle "$home/state" terminal-ship
+  fm_fixture_run_status "$home/projects/terminal" completed passed
   printf 'done: complete\n' > "$home/state/terminal-ship.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '
@@ -1073,7 +1117,7 @@ MD
   record_claude_idle "$home/state" terminal
   printf 'done: PR %s checks green\n' "$pr" > "$home/state/terminal.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "an old green event without an attributable run cannot exempt a task: $out"
 
   # Exercise the authoritative no-mistakes current-state path over a real repo.
@@ -1081,6 +1125,7 @@ MD
   git -C "$home/projects/terminal" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m init
   head=$(git -C "$home/projects/terminal" rev-parse HEAD)
   branch=$(git -C "$home/projects/terminal" symbolic-ref --short HEAD)
+  printf 'pr_head=%s\n' "$head" >> "$home/state/terminal.meta"
   cat > "$home/run.txt" <<RUN
 run:
   id: "green-run"
@@ -1105,10 +1150,8 @@ SH
   printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and (.tasks[0].current_state.detail | startswith("checks green:"))' >/dev/null \
     || fail "fixture must prove terminal green from its own run: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "authoritative green run awaiting merge must not disagree: $out"
-  sed '/^pr=/d' "$home/state/terminal.meta" > "$home/state/rewrite"
-  mv "$home/state/rewrite" "$home/state/terminal.meta"
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+    || fail "a historical green run with matching registration must remain terminal: $out"
   cat > "$home/run.txt" <<RUN
 run:
   id: "01M3GR70EX70VVN3BP9CGPK1QC"
@@ -1133,29 +1176,18 @@ run:
 RUN
   printf 'all CI checks passed - still monitoring until merged or closed\n' > "$home/ci.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and (.tasks[0].current_state.detail | startswith("checks green:")) and (.tasks[0].current_state.detail | endswith("run PR: https://github.com/kunchenguid/firstmate/pull/9")) and .tasks[0].pr.source == "absent" and .tasks[0].pr.url == null and .backlog.records[0].hold_kind == null' >/dev/null \
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step"
+    and (.tasks[0].current_state.detail | startswith("checks green in attributed run (CI monitor running)"))
+    and .tasks[0].pr.source == "meta" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"
+    and .backlog.records[0].hold_kind == null' >/dev/null \
     || fail "native-shaped current CI run must be attributed to the task: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "native-shaped current green run awaiting merge must not disagree: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}
+    and any(.active_children[]; .id == "terminal" and .state == "working" and .source == "run-step")' >/dev/null \
+    || fail "an active native CI monitor should stay in flight: $out"
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     printf '%s\n' "$out" > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-native-green-summary.json"
   fi
-  cp "$home/run.txt" "$home/run-with-pr.txt"
-  sed '/^  pr:/d' "$home/run-with-pr.txt" > "$home/run.txt"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a green current run without a PR cannot exempt an unregistered task: $out"
-  mv "$home/run-with-pr.txt" "$home/run.txt"
-  printf 'pr=%s\n' "$pr" >> "$home/state/terminal.meta"
-  sed 's|/pull/9|/pull/10|' "$home/run.txt" > "$home/run-other-pr.txt"
-  mv "$home/run-other-pr.txt" "$home/run.txt"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
-    || fail "fixture must prove a green run with the original PR still registered: $out"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a green run for another PR must not exempt the registered task: $out"
   cat > "$home/run.txt" <<RUN
 run:
   id: "no-checks-run"
@@ -1166,15 +1198,16 @@ run:
 RUN
   printf 'no CI checks reported - still monitoring until merged or closed\n' > "$home/ci.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "run-step" and (.tasks[0].current_state.detail | contains("no CI checks reported"))' >/dev/null \
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step"
+    and (.tasks[0].current_state.detail | contains("no CI checks reported (CI monitor running)"))' >/dev/null \
     || fail "fixture must prove the current run has no reported checks: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "no reported CI checks must not exempt a registered PR: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}
+    and any(.active_children[]; .id == "terminal" and .state == "working" and .source == "run-step")' >/dev/null \
+    || fail "an active CI monitor should stay in flight with no reported checks: $out"
   if [ -n "${FM_SNAPSHOT_TEST_EVIDENCE_DIR:-}" ]; then
     printf '%s\n' "$out" > "$FM_SNAPSHOT_TEST_EVIDENCE_DIR/scripted-no-checks-summary.json"
   fi
-  # Coarse run attribution appends monitoring evidence to the same green note.
   printf 'running %s %.7s 2026-07-11 18:00 %s\n' "$branch" "$head" "$pr" > "$home/coarse.txt"
   cat > "$fakebin/no-mistakes" <<'SH'
 #!/usr/bin/env bash
@@ -1192,53 +1225,30 @@ SH
   printf '{"state":"OPEN","headRefOid":"%s","statusCheckRollup":[{"__typename":"CheckRun","status":"COMPLETED","conclusion":"SUCCESS"}]}\n' "$head" > "$home/pr-view.json"
   printf 'done: PR %s checks green\n' "$pr" > "$home/state/terminal.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "status-log" and (.tasks[0].current_state.detail | contains("run still monitoring PR"))' >/dev/null \
-    || fail "fixture must prove green status with a monitoring suffix: $out"
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step"' >/dev/null \
+    || fail "the coarse run remains working despite the retained green event: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a coarse row and old green event lack current-run green evidence: $out"
-  printf 'running %s %.7s 2026-07-11 18:00 %s\n' "$branch" "$head" "${pr%9}10" > "$home/coarse.txt"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "status-log" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
-    || fail "fixture must prove the old green event and new coarse run coexist: $out"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a later coarse run for another PR must not inherit old green evidence: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
+    || fail "the coarse run must remain valid active work: $out"
   printf 'running %s %.7s 2026-07-12 18:00 %s\ncompleted %s %.7s 2026-07-11 18:00 %s\n' \
     "$branch" "$head" "$pr" "$branch" "$head" "$pr" > "$home/coarse.txt"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
-  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "done" and .tasks[0].current_state.source == "status-log" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
+  printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "working" and .tasks[0].current_state.source == "run-step" and .tasks[0].pr.url == "https://github.com/kunchenguid/firstmate/pull/9"' >/dev/null \
     || fail "fixture must prove a later same-PR same-head run retains the old event: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a later pending same-PR same-head run must not inherit old green evidence: $out"
+  printf '%s' "$out" | jq -e '.valid and .invalidity == {kind:null,ids:[]}' >/dev/null \
+    || fail "a later working run must remain active despite historical green evidence: $out"
   [ ! -e "$home/gh-called" ] || fail "snapshot must not query live GitHub checks for a coarse run"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$fakebin/no-mistakes"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"child_current_unavailable",ids:["terminal"]}' >/dev/null \
     || fail "an unavailable run must not validate an old green status event: $out"
 
-  printf 'done: PR %s0 checks green\n' "$pr" > "$home/state/terminal.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "a different PR in the green event must not exempt the registered task: $out"
-
-  # Remove only green evidence: a registered PR alone cannot exempt a terminal task.
-  printf 'done: implementation complete\n' > "$home/state/terminal.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "registered PR without green evidence must still disagree: $out"
-  printf 'failed: checks failed\n' > "$home/state/terminal.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "failed registered task must still disagree: $out"
-  printf 'done: PR %s checks green\n' "$pr" > "$home/state/terminal.status"
-  sed '/^pr=/d' "$home/state/terminal.meta" > "$home/state/rewrite"
-  mv "$home/state/rewrite" "$home/state/terminal.meta"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.invalidity == {kind:"terminal_in_flight",ids:["terminal"]}' >/dev/null \
-    || fail "historical status URL cannot substitute for PR registration: $out"
-
+  printf 'run:\n  branch: %s\n  head: %s\n  status: failed\n' "$branch" "$head" > "$home/run.txt"
+  cat > "$fakebin/no-mistakes" <<'SH'
+#!/usr/bin/env bash
+[ "$*" != 'axi status' ] || cat "$FM_HOME/run.txt"
+SH
   # Use the transition owner's producer, matching teardown's actual receipt.
   (
     . "$ROOT/bin/fm-backlog-transition-lib.sh"
@@ -1276,13 +1286,12 @@ SH
   pass "green registered PR and validated pending teardown avoid false mismatches while contradictions remain visible"
 }
 
-test_cancelled_run_with_registered_green_pr_is_not_terminal_in_flight() {
-  local home fakebin out pr other_pr head branch state read_command
+test_cancelled_run_with_unbound_green_pr_stays_terminal_in_flight() {
+  local home fakebin out pr head branch state
   home=$(make_home cancelled-open-pr)
   fakebin=$(make_fakebin "$home")
   state=$home/state
   pr=https://github.com/kunchenguid/firstmate/pull/46
-  other_pr=https://github.com/kunchenguid/firstmate/pull/47
   mkdir -p "$home/projects/cancelled"
   git -C "$home/projects/cancelled" init -q
   git -C "$home/projects/cancelled" -c user.name=fixture -c user.email=fixture@example.invalid commit -q --allow-empty -m init
@@ -1321,19 +1330,7 @@ SH
   cat > "$fakebin/gh" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_HOME/forge-reads"
-case "$*" in
-  *" --json headRefOid "*) printf '%s\n' "$TEST_PR_HEAD" ;;
-  *" --json state "*)
-    if [ -s "$FM_HOME/state-reads" ]; then
-      printf 'OPEN\n'
-    else
-      "$TEST_PR_CHECK" cancelled "$TEST_PR_URL" > "$FM_HOME/rearm.log" 2>&1 || exit 1
-      printf 'CLOSED\n'
-    fi
-    printf '%s\n' "$*" >> "$FM_HOME/state-reads"
-    ;;
-  *) exit 1 ;;
-esac
+exit 1
 SH
   chmod +x "$fakebin/gh"
   ln -s gh "$fakebin/gh-axi"
@@ -1347,8 +1344,8 @@ SH
       and .tasks[0].pr.source == "meta"' >/dev/null \
     || fail "a cancelled validation must stay a failed run-step: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "a cancelled validation with a recorded green PR must stay in flight: $out"
+  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
+    || fail "a PR-only green event must not exempt a cancellation: $out"
 
   printf 'blocked: waiting for guidance\n' >> "$state/cancelled.status"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
@@ -1356,93 +1353,11 @@ SH
     '.tasks[0].current_state.detail == $detail' >/dev/null \
     || fail "a cancelled validation must supersede a blocked event with the exact detail: $out"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "the superseded cancellation detail must stay in flight: $out"
-
-  sed '/^pr=/d' "$state/cancelled.meta" > "$state/rewrite"
-  mv "$state/rewrite" "$state/cancelled.meta"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
-    || fail "a cancelled validation with no recorded PR must stay terminal: $out"
-  fm_write_meta "$state/cancelled.meta" \
-    "window=firstmate:fm-cancelled" "worktree=$home/projects/cancelled" \
-    "project=alpha" "harness=claude" "kind=ship" "mode=no-mistakes" \
-    "pr=$pr"
+    || fail "the superseded cancellation detail must stay terminal: $out"
 
-  printf 'done: PR %s checks green\nblocked: waiting for guidance\n' "$other_pr" > "$state/cancelled.status"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
-    || fail "a checks-green event for another PR must stay terminal: $out"
   printf 'done: PR %s checks green\n' "$pr" > "$state/cancelled.status"
 
-  (
-    . "$ROOT/bin/fm-pr-lib.sh"
-    fm_pr_poll_merge_mark_notified "$state" cancelled github github.com kunchenguid/firstmate 46
-  ) || fail "could not record the matching PR merge in the fixture"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
-    || fail "a recorded merge must end the exemption: $out"
-  rm -f "$state/cancelled.pr-poll-merge-notified"
-  [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge before any poll"
-
-  cat > "$state/z-cycle-end.check.sh" <<'SH'
-#!/usr/bin/env bash
-if [ "$(wc -l < "$FM_HOME/state-reads")" -eq 2 ]; then
-  printf 'poll-cycle-end\n'
-fi
-SH
-  chmod 0700 "$state/z-cycle-end.check.sh"
-  FM_HOME="$home" "$ROOT/bin/fm-check-register.sh" z-cycle-end >/dev/null \
-    || fail "could not register the poll-cycle control check"
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
-    "$ROOT/bin/fm-pr-check.sh" cancelled "$pr" >"$home/register.log" 2>&1 \
-    || fail "could not register the PR with the watcher: $(cat "$home/register.log")"
-  # Keep the existing checks-green event from waking the watcher between the
-  # two forge polls, then put it back before observing the snapshot.
-  mv "$state/cancelled.status" "$home/checks-green.status"
-  : > "$home/state-reads"
-  touch "$state/home-summary.json"
-  out=$(TEST_PR_HEAD="$head" TEST_PR_URL="$pr" TEST_PR_CHECK="$ROOT/bin/fm-pr-check.sh" \
-    FM_HOME="$home" FM_CHECK_INTERVAL=0 FM_CHECK_TIMEOUT=15 FM_POLL=0.1 FM_SIGNAL_GRACE=0 \
-    PATH="$fakebin:$PATH" "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 30) \
-    || fail "watcher failed: $out"$'\n'"$(cat "$home/forge-reads" "$home/rearm.log" 2>/dev/null)"
-  case "$out" in
-    check:*z-cycle-end.check.sh:*poll-cycle-end) ;;
-    *) fail "watcher did not continue after the observed closure: $out" ;;
-  esac
-  read_command="pr view $pr --repo kunchenguid/firstmate --json state -q .state"
-  [ "$(cat "$home/state-reads")" = "$read_command"$'\n'"$read_command" ] \
-    || fail "watcher did not poll the exact PR through its closure and reopening: $out"
-  mv "$home/checks-green.status" "$state/cancelled.status"
-  : > "$home/forge-reads"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge"
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
-    || fail "a polled closed-unmerged PR must end the exemption: $out"
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
-    "$ROOT/bin/fm-pr-check.sh" cancelled "$other_pr" >"$home/register.log" 2>&1 \
-    || fail "could not register the replacement PR: $(cat "$home/register.log")"
-  printf 'done: PR %s checks green\n' "$other_pr" > "$state/cancelled.status"
-  : > "$home/forge-reads"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a replacement PR"
-  printf '%s' "$out" | jq -e '.valid == true and .invalidity == {kind:null,ids:[]}' >/dev/null \
-    || fail "a closed outcome for a different PR must preserve the exemption: $out"
-
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
-    "$ROOT/bin/fm-pr-check.sh" cancelled "$pr" >"$home/register.log" 2>&1 \
-    || fail "could not re-register the closed PR: $(cat "$home/register.log")"
-  printf 'done: PR %s checks green\n' "$pr" > "$state/cancelled.status"
-  : > "$home/forge-reads"
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-  [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a re-registered PR"
-  printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
-    || fail "re-registering the PR lost its recorded closure: $out"
-
-  TEST_PR_HEAD="$head" PATH="$fakebin:$PATH" FM_HOME="$home" \
-    "$ROOT/bin/fm-pr-check.sh" cancelled "$other_pr" >"$home/register.log" 2>&1 \
-    || fail "could not re-register the other PR: $(cat "$home/register.log")"
-  printf 'done: PR %s checks green\n' "$other_pr" > "$state/cancelled.status"
   cat > "$home/run.txt" <<RUN
 run:
   id: "failed-run"
@@ -1451,7 +1366,6 @@ run:
   status: failed
   outcome: failed
 RUN
-  : > "$home/forge-reads"
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
   printf '%s' "$out" | jq -e '.tasks[0].current_state.state == "failed"
       and .tasks[0].current_state.detail == "run failed"' >/dev/null \
@@ -1459,8 +1373,8 @@ RUN
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
   printf '%s' "$out" | jq -e '.valid == false and .invalidity == {kind:"terminal_in_flight",ids:["cancelled"]}' >/dev/null \
     || fail "a validation failure without cancellation must stay terminal in flight: $out"
-  [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a failed validation"
-  pass "a cancelled validation with a recorded green PR awaiting merge is not terminal in flight"
+  [ ! -s "$home/forge-reads" ] || fail "snapshot queried the forge for a cancelled or failed validation"
+  pass "a cancelled validation with an unbound green PR event stays terminal in flight"
 }
 
 test_teardown_backlog_change_during_capture_is_resampled() {
@@ -1501,7 +1415,7 @@ MD
     # remove metadata, close backlog rows, then retire their pending receipts.
     cat > "$fakebin/cp" <<'SH'
 #!/usr/bin/env bash
-if [ "${2:-}" = "$FM_HOME/state/first.meta" ]; then
+if [ "$#" -ge 2 ] && [ "${@: -2:1}" = "$FM_HOME/state/first.meta" ]; then
   rm "$FM_HOME/state/first.meta" "$FM_HOME/state/second.meta"
   "$FM_TEST_REAL_CP" "$FM_HOME/closed.md" "$FM_HOME/data/backlog.md"
   rm "$FM_HOME/state/first.backlog-close" "$FM_HOME/state/second.backlog-close"
@@ -1528,10 +1442,10 @@ SH
 test_teardown_backlog_change_during_capture_is_resampled
 
 test_green_registered_pr_and_teardown_inventory
-test_cancelled_run_with_registered_green_pr_is_not_terminal_in_flight
+test_cancelled_run_with_unbound_green_pr_stays_terminal_in_flight
 
 test_held_children_and_registered_watch_inventory() {
-  local home fakebin out state section failures=0
+  local home fakebin out state section outcome failures=0
   for section in 'In flight' Queued; do
     for state in "done" failed unknown; do
       home=$(make_home "held-${section// /-}-$state")
@@ -1542,11 +1456,12 @@ test_held_children_and_registered_watch_inventory() {
         "window=firstmate:fm-held" "worktree=$home/projects/held" \
         "project=alpha" "harness=claude" "kind=ship" "mode=ship"
       [ "$state" = unknown ] || {
-        record_claude_idle "$home/state" held
-        printf '%s: worker stopped\n' "$state" > "$home/state/held.status"
+        outcome=$state
+        [ "$state" != 'done' ] || outcome=passed
+        fm_fixture_run_status "$home/projects/held" completed "$outcome"
       }
       out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --secondmate-home-summary)
-      if ! printf '%s' "$out" | jq -e '.valid and ([.queued[].id] == ["held"]) and ([.endpoints[].id] == ["held"])' >/dev/null; then
+      if ! printf '%s' "$out" | jq -e --arg state "$state" '.valid and ([.queued[].id] == ["held"]) and ([.endpoints[] | {id,state}] == [{id:"held",state:$state}])' >/dev/null; then
         printf 'REPRO held %s/%s: %s\n' "$section" "$state" "$(printf '%s' "$out" | jq -c '{valid,invalidity}')"
         failures=$((failures + 1))
       fi
